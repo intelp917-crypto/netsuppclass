@@ -1,0 +1,498 @@
+//! Local persistence (SQLite).
+//!
+//! One database per installation: the console keeps classrooms, devices and
+//! settings; the agent keeps its session history. Everything is local — no
+//! classroom feature depends on a server, and nothing leaves the LAN.
+//!
+//! SQLite is used with:
+//! * WAL journaling and `synchronous=NORMAL` (crash-safe, no fsync per write);
+//! * a single connection behind a `Mutex` — the access pattern is dozens of
+//!   tiny queries per second, far below what a pool would be worth;
+//! * prepared statements and bound parameters everywhere (no string-built SQL).
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+pub const SCHEMA_VERSION: i64 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error("خطای پایگاه داده: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("خطای ورودی/خروجی: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("نسخه پایگاه داده پشتیبانی نمی‌شود: {0}")]
+    UnsupportedSchema(i64),
+}
+
+pub type Result<T> = std::result::Result<T, StorageError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceRecord {
+    pub device_id: String,
+    pub display_name: String,
+    pub public_key: Option<Vec<u8>>,
+    pub os_name: String,
+    pub os_build: u32,
+    pub arch: String,
+    pub profile: String,
+    pub authorized: bool,
+    pub blocked: bool,
+    pub classroom_id: Option<i64>,
+    pub student_name: Option<String>,
+    pub last_ip: Option<String>,
+    pub last_seen: Option<i64>,
+    pub agent_version: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Fields refreshed by every discovery announcement. Authorisation flags are
+/// deliberately absent: a device can never authorise itself by announcing.
+#[derive(Debug, Clone)]
+pub struct DiscoveryRecord<'a> {
+    pub device_id: &'a str,
+    pub display_name: &'a str,
+    pub os_name: &'a str,
+    pub os_build: u32,
+    pub arch: &'a str,
+    pub profile: &'a str,
+    pub last_ip: Option<&'a str>,
+    pub last_seen: i64,
+    pub agent_version: &'a str,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClassroomRecord {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub created_at: i64,
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        if let Some(parent) = path.as_ref().parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::configure(&conn)?;
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    pub fn open_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn configure(conn: &Connection) -> Result<()> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        // WAL is not available for in-memory databases; ignore the error there.
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(())
+    }
+
+    fn migrate(&self) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS classrooms (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                name        TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                created_at  INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS devices (
+                device_id     TEXT PRIMARY KEY,
+                display_name  TEXT NOT NULL,
+                public_key    BLOB,
+                os_name       TEXT NOT NULL DEFAULT '',
+                os_build      INTEGER NOT NULL DEFAULT 0,
+                arch          TEXT NOT NULL DEFAULT '',
+                profile       TEXT NOT NULL DEFAULT 'modern',
+                authorized    INTEGER NOT NULL DEFAULT 0,
+                blocked       INTEGER NOT NULL DEFAULT 0,
+                classroom_id  INTEGER REFERENCES classrooms(id) ON DELETE SET NULL,
+                student_name  TEXT,
+                last_ip       TEXT,
+                last_seen     INTEGER,
+                agent_version TEXT,
+                created_at    INTEGER NOT NULL,
+                updated_at    INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_devices_classroom ON devices(classroom_id);
+            CREATE TABLE IF NOT EXISTS sessions (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id  TEXT NOT NULL,
+                actor      TEXT NOT NULL DEFAULT '',
+                started_at INTEGER NOT NULL,
+                ended_at   INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            "#,
+        )?;
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![SCHEMA_VERSION.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> Result<i64> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let value: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    /// Insert or refresh a discovered device. Existing authorisation and
+    /// classroom assignment are preserved.
+    pub fn upsert_discovered(&self, rec: &DiscoveryRecord<'_>) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            r#"
+            INSERT INTO devices (
+                device_id, display_name, os_name, os_build, arch, profile,
+                last_ip, last_seen, agent_version, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?8)
+            ON CONFLICT(device_id) DO UPDATE SET
+                display_name  = excluded.display_name,
+                os_name       = excluded.os_name,
+                os_build      = excluded.os_build,
+                arch          = excluded.arch,
+                profile       = excluded.profile,
+                last_ip       = excluded.last_ip,
+                last_seen     = excluded.last_seen,
+                agent_version = excluded.agent_version,
+                updated_at    = excluded.updated_at
+            "#,
+            params![
+                rec.device_id,
+                rec.display_name,
+                rec.os_name,
+                rec.os_build,
+                rec.arch,
+                rec.profile,
+                rec.last_ip,
+                rec.last_seen,
+                rec.agent_version
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            "SELECT device_id, display_name, public_key, os_name, os_build, arch, profile,
+                    authorized, blocked, classroom_id, student_name, last_ip, last_seen,
+                    agent_version, created_at, updated_at
+             FROM devices WHERE device_id = ?1",
+            params![device_id],
+            row_to_device,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn devices(&self) -> Result<Vec<DeviceRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT device_id, display_name, public_key, os_name, os_build, arch, profile,
+                    authorized, blocked, classroom_id, student_name, last_ip, last_seen,
+                    agent_version, created_at, updated_at
+             FROM devices ORDER BY display_name COLLATE NOCASE",
+        )?;
+        let rows = stmt
+            .query_map([], row_to_device)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_authorized(&self, device_id: &str, authorized: bool) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE devices SET authorized = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, authorized as i64, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_blocked(&self, device_id: &str, blocked: bool) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE devices SET blocked = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, blocked as i64, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_public_key(&self, device_id: &str, key: &[u8]) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE devices SET public_key = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, key, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn public_key(&self, device_id: &str) -> Result<Option<Vec<u8>>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            "SELECT public_key FROM devices WHERE device_id = ?1",
+            params![device_id],
+            |row| row.get::<_, Option<Vec<u8>>>(0),
+        )
+        .optional()
+        .map(|v| v.flatten())
+        .map_err(Into::into)
+    }
+
+    pub fn rename_device(&self, device_id: &str, name: &str, student: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE devices SET display_name = ?2, student_name = COALESCE(?3, student_name),
+             updated_at = ?4 WHERE device_id = ?1",
+            params![device_id, name, student, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn assign_classroom(&self, device_id: &str, classroom_id: Option<i64>) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE devices SET classroom_id = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, classroom_id, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_classroom(&self, name: &str, description: &str) -> Result<i64> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO classrooms(name, description, created_at) VALUES(?1, ?2, ?3)",
+            params![name, description, now()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn classrooms(&self) -> Result<Vec<ClassroomRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt =
+            conn.prepare("SELECT id, name, description, created_at FROM classrooms ORDER BY name")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(ClassroomRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_classroom(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute("DELETE FROM classrooms WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn start_session(&self, device_id: &str, actor: &str, started_at: i64) -> Result<i64> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO sessions(device_id, actor, started_at) VALUES(?1, ?2, ?3)",
+            params![device_id, actor, started_at],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn end_session(&self, id: i64, ended_at: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE sessions SET ended_at = ?2 WHERE id = ?1",
+            params![id, ended_at],
+        )?;
+        Ok(())
+    }
+}
+
+fn row_to_device(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
+    Ok(DeviceRecord {
+        device_id: row.get(0)?,
+        display_name: row.get(1)?,
+        public_key: row.get(2)?,
+        os_name: row.get(3)?,
+        os_build: row.get::<_, i64>(4)? as u32,
+        arch: row.get(5)?,
+        profile: row.get(6)?,
+        authorized: row.get::<_, i64>(7)? != 0,
+        blocked: row.get::<_, i64>(8)? != 0,
+        classroom_id: row.get(9)?,
+        student_name: row.get(10)?,
+        last_ip: row.get(11)?,
+        last_seen: row.get(12)?,
+        agent_version: row.get(13)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
+    })
+}
+
+fn now() -> i64 {
+    netsupp_core::jalali::unix_seconds_now()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn discovery<'a>(id: &'a str, name: &'a str) -> DiscoveryRecord<'a> {
+        DiscoveryRecord {
+            device_id: id,
+            display_name: name,
+            os_name: "Windows 11",
+            os_build: 26100,
+            arch: "x86_64",
+            profile: "modern",
+            last_ip: Some("192.168.1.20"),
+            last_seen: now(),
+            agent_version: "0.2.0",
+        }
+    }
+
+    #[test]
+    fn stores_and_updates_devices() {
+        let store = Store::open_memory().unwrap();
+        store
+            .upsert_discovered(&discovery("aabbccdd00112233aabbccdd00112233", "LAB-01"))
+            .unwrap();
+        store
+            .upsert_discovered(&discovery("aabbccdd00112233aabbccdd00112233", "LAB-01-renamed"))
+            .unwrap();
+        let devices = store.devices().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].display_name, "LAB-01-renamed");
+        assert!(!devices[0].authorized);
+    }
+
+    #[test]
+    fn discovery_never_authorizes() {
+        let store = Store::open_memory().unwrap();
+        let id = "00112233445566778899aabbccddeeff";
+        store.upsert_discovered(&discovery(id, "LAB-02")).unwrap();
+        store.set_authorized(id, true).unwrap();
+        store.upsert_discovered(&discovery(id, "LAB-02")).unwrap();
+        assert!(store.device(id).unwrap().unwrap().authorized);
+    }
+
+    #[test]
+    fn pins_public_keys() {
+        let store = Store::open_memory().unwrap();
+        let id = "11112222333344445555666677778888";
+        store.upsert_discovered(&discovery(id, "LAB-03")).unwrap();
+        store.set_public_key(id, &[7u8; 32]).unwrap();
+        assert_eq!(store.public_key(id).unwrap(), Some(vec![7u8; 32]));
+    }
+
+    #[test]
+    fn manages_classrooms_and_assignment() {
+        let store = Store::open_memory().unwrap();
+        let id = "22223333444455556666777788889999";
+        store.upsert_discovered(&discovery(id, "LAB-04")).unwrap();
+        let room = store.create_classroom("آزمایشگاه شبکه", "طبقه دوم").unwrap();
+        store.assign_classroom(id, Some(room)).unwrap();
+        assert_eq!(store.classrooms().unwrap().len(), 1);
+        assert_eq!(
+            store.device(id).unwrap().unwrap().classroom_id,
+            Some(room)
+        );
+        store.delete_classroom(room).unwrap();
+        assert_eq!(store.device(id).unwrap().unwrap().classroom_id, None);
+    }
+
+    #[test]
+    fn settings_roundtrip() {
+        let store = Store::open_memory().unwrap();
+        assert!(store.setting("enrollment_code").unwrap().is_none());
+        store.set_setting("enrollment_code", "ABC123").unwrap();
+        store.set_setting("enrollment_code", "XYZ789").unwrap();
+        assert_eq!(
+            store.setting("enrollment_code").unwrap().as_deref(),
+            Some("XYZ789")
+        );
+    }
+
+    #[test]
+    fn persistent_database_survives_reopen() {
+        let dir = std::env::temp_dir().join(format!(
+            "netsupp-store-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("console.db");
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .upsert_discovered(&discovery("33334444555566667777888899990000", "LAB-05"))
+                .unwrap();
+        }
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.devices().unwrap().len(), 1);
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

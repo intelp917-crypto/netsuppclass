@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/netsupp-core",
+    "crates/netsupp-protocol",
+    "crates/netsupp-security",
+    "crates/netsupp-discovery",
+    "crates/netsupp-network",
+    "crates/netsupp-storage",
+    "crates/netsupp-audit",
+    "crates/netsupp-windows-compat",
+    "crates/netsupp-localization",
+    "apps/netsupp-agent",
+    "apps/netsupp-console",
+]
+# The kernel driver is a *separate* cargo workspace: it needs the WDK and cannot
+# be built with a plain MSVC Rust toolchain. See drivers/README.md.
+exclude = ["drivers/netsupp-driver"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Siamak Roitvand Ghiasvand"]
+license = "LicenseRef-Proprietary-Institutional"
+
+[workspace.dependencies]
+netsupp-core = { path = "crates/netsupp-core" }
+netsupp-protocol = { path = "crates/netsupp-protocol" }
+netsupp-security = { path = "crates/netsupp-security" }
+netsupp-discovery = { path = "crates/netsupp-discovery" }
+netsupp-network = { path = "crates/netsupp-network" }
+netsupp-storage = { path = "crates/netsupp-storage" }
+netsupp-audit = { path = "crates/netsupp-audit" }
+netsupp-windows-compat = { path = "crates/netsupp-windows-compat" }
+netsupp-localization = { path = "crates/netsupp-localization" }
+
+# Performance profile: this product ships as a small native binary and must run
+# on 2 GB / dual-core lab machines, so we pay the (one-time) link cost for a
+# single optimized codegen unit and strip symbols.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false
+incremental = false
+
+[profile.release.package."*"]
+opt-level = 3
+
+# Benchmarks / heavy diagnostics get a fast-to-build profile.
+[profile.bench]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
+
+[profile.dev]
+# Keep debug builds usable on low-end dev machines.
+debug = 1
+incremental = true

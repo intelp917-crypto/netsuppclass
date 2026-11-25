@@ -1,0 +1,17 @@
+[package]
+name = "netsupp-network"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytes = "1.12.2"
+getrandom = "0.4.3"
+netsupp-core = { path = "../netsupp-core" }
+netsupp-protocol = { path = "../netsupp-protocol" }
+netsupp-security = { path = "../netsupp-security" }
+serde = "1.0.229"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tracing = "0.1.44"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }

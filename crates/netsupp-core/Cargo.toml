@@ -1,0 +1,10 @@
+[package]
+name = "netsupp-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+getrandom = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"

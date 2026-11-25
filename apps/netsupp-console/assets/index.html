@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>نت‌ساپ کلاس — سامانه مدیریت کلاس درس</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="ناوبری اصلی">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">ن</div>
+        <div class="brand-text">
+          <strong>نت‌ساپ کلاس</strong>
+          <span>مدیریت و پایش کلاس درس</span>
+        </div>
+      </div>
+
+      <nav class="nav" role="tablist">
+        <button class="nav-item is-active" data-view="dashboard" role="tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z"/></svg>
+          <span>داشبورد</span>
+        </button>
+        <button class="nav-item" data-view="devices" role="tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v11H3V4Zm2 2v7h14V6H5Zm5 11h4l1 3H9l1-3Z"/></svg>
+          <span>دستگاه‌ها</span>
+        </button>
+        <button class="nav-item" data-view="classrooms" role="tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Zm-8 9v5l8 4 8-4v-5l-8 4-8-4Z"/></svg>
+          <span>کلاس‌ها</span>
+        </button>
+        <button class="nav-item" data-view="events" role="tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-3-7 3V3Zm3 4v2h8V7H8Zm0 4v2h8v-2H8Z"/></svg>
+          <span>رویدادها</span>
+        </button>
+        <button class="nav-item" data-view="about" role="tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 15h-2v-6h2v6Zm0-8h-2V7h2v2Z"/></svg>
+          <span>درباره</span>
+        </button>
+      </nav>
+
+      <div class="enroll-card">
+        <div class="enroll-title">کد ثبت دستگاه</div>
+        <div class="enroll-code" id="enroll-code" dir="ltr">—</div>
+        <p class="enroll-help">این کد را یک بار در عامل دانش‌آموز وارد کنید.</p>
+        <button class="btn btn-ghost btn-sm" id="rotate-code">صدور کد جدید</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <span id="app-version">نسخه —</span>
+        <span class="dot-sep">•</span>
+        <span id="build-number">ساخت —</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">داشبورد</h1>
+          <p id="page-subtitle">وضعیت زنده رایانه‌های کلاس</p>
+        </div>
+        <div class="topbar-meta">
+          <div class="pill pill-code" title="کد یک‌بارمصرف ثبت دستگاه">
+            <span class="muted">کد ثبت</span><b id="enroll-code-top" dir="ltr">—</b>
+          </div>
+          <div class="pill" id="discovery-pill" title="وضعیت کشف خودکار شبکه">
+            <span class="dot"></span><span id="discovery-text">کشف شبکه</span>
+          </div>
+          <div class="clock">
+            <span id="clock-time">—</span>
+            <span id="clock-date">—</span>
+          </div>
+          <button class="icon-btn" id="theme-toggle" title="تغییر پوسته" aria-label="تغییر پوسته">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="view" id="view-dashboard">
+        <div class="stats" id="stats"></div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 1 0 4.9 14.3l5 5 1.4-1.4-5-5A8 8 0 0 0 10 2Zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12Z"/></svg>
+            <input id="search" type="search" placeholder="جستجوی نام دستگاه، کاربر یا نشانی شبکه…" autocomplete="off">
+          </div>
+          <div class="chips" id="filters" role="group" aria-label="پالایش دستگاه‌ها">
+            <button class="chip is-active" data-filter="all">همه</button>
+            <button class="chip" data-filter="online">متصل</button>
+            <button class="chip" data-filter="offline">قطع</button>
+            <button class="chip" data-filter="pending">در انتظار تأیید</button>
+          </div>
+          <button class="btn btn-ghost" id="refresh">به‌روزرسانی</button>
+        </div>
+
+        <div class="device-grid" id="device-grid" aria-live="polite"></div>
+        <div class="empty" id="empty-state" hidden>
+          <div class="empty-mark" aria-hidden="true">⌘</div>
+          <h2>هنوز دستگاهی شناسایی نشده است</h2>
+          <p>عامل دانش‌آموز را روی رایانه‌های آزمایشگاه اجرا کنید. دستگاه‌ها به‌صورت خودکار در همین شبکه پیدا می‌شوند و پس از تأیید شما قابل پایش خواهند بود.</p>
+          <p class="muted">کد ثبت: <span class="ltr" id="empty-code">—</span></p>
+        </div>
+      </section>
+
+      <section class="view" id="view-devices" hidden>
+        <div class="table-wrap">
+          <table class="data-table" id="device-table">
+            <thead>
+              <tr>
+                <th>نام دستگاه</th><th>دانش‌آموز</th><th>نشانی شبکه</th><th>سیستم‌عامل</th>
+                <th>وضعیت</th><th>پردازنده</th><th>حافظه</th><th>آخرین فعالیت</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" id="view-classrooms" hidden>
+        <div class="two-col">
+          <div class="panel">
+            <h2>کلاس‌های تعریف‌شده</h2>
+            <ul class="classroom-list" id="classroom-list"></ul>
+          </div>
+          <div class="panel">
+            <h2>ایجاد کلاس جدید</h2>
+            <form id="classroom-form" class="form">
+              <label>نام کلاس<input name="name" required maxlength="60" placeholder="مثلاً آزمایشگاه شبکه — شنبه ۱۰ صبح"></label>
+              <label>توضیح<input name="description" maxlength="120" placeholder="اختیاری"></label>
+              <button class="btn btn-primary" type="submit">ایجاد کلاس</button>
+            </form>
+            <p class="muted small">دستگاه‌ها را می‌توانید از پنل جزئیات هر دستگاه به کلاس اختصاص دهید.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-events" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>گزارش رویدادها</h2>
+            <span class="badge" id="audit-status">در حال بررسی…</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="audit-table">
+              <thead><tr><th>زمان</th><th>کاربر</th><th>رویداد</th><th>دستگاه</th><th>توضیح</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-about" hidden>
+        <div class="two-col">
+          <div class="panel about-card">
+            <h2>شناسنامه نرم‌افزار</h2>
+            <dl class="about-list" id="about-list"></dl>
+          </div>
+          <div class="panel">
+            <h2>وضعیت سامانه در این رایانه</h2>
+            <dl class="about-list" id="system-list"></dl>
+            <p class="muted small" id="compat-note"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="detail" id="detail" hidden aria-label="جزئیات دستگاه">
+      <div class="detail-head">
+        <div>
+          <h2 id="detail-name">—</h2>
+          <p id="detail-sub" class="muted">—</p>
+        </div>
+        <button class="icon-btn" id="detail-close" aria-label="بستن">✕</button>
+      </div>
+
+      <div class="preview" id="detail-preview">
+        <img id="detail-image" alt="پیش‌نمایش صفحه دستگاه" hidden>
+        <div class="preview-placeholder" id="preview-placeholder">پیش‌نمایشی موجود نیست</div>
+      </div>
+
+      <div class="detail-actions">
+        <button class="btn btn-primary" data-action="watch">پایش زنده</button>
+        <button class="btn" data-action="message">ارسال پیام</button>
+        <button class="btn" data-action="lock">قفل صفحه</button>
+        <button class="btn" data-action="inventory">دریافت مشخصات</button>
+        <button class="btn btn-danger" data-action="shutdown">خاموش کردن</button>
+        <button class="btn btn-danger" data-action="restart">راه‌اندازی مجدد</button>
+        <button class="btn btn-danger" data-action="logoff">خروج کاربر</button>
+        <button class="btn" data-action="approve" id="approve-btn">تأیید دستگاه</button>
+        <button class="btn btn-ghost" data-action="block" id="block-btn">مسدود کردن</button>
+      </div>
+
+      <dl class="detail-list" id="detail-list"></dl>
+
+      <div class="detail-rename">
+        <label>نام دستگاه<input id="rename-input" maxlength="64"></label>
+        <label>نام دانش‌آموز<input id="student-input" maxlength="64"></label>
+        <button class="btn btn-sm" id="rename-save">ذخیره</button>
+      </div>
+
+      <label class="detail-classroom">کلاس
+        <select id="classroom-select"></select>
+      </label>
+    </aside>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <dialog id="confirm-dialog" class="dialog">
+    <form method="dialog">
+      <h2 id="confirm-title">تأیید عملیات</h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button class="btn" value="cancel">انصراف</button>
+        <button class="btn btn-danger" id="confirm-ok" value="ok">ادامه</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="message-dialog" class="dialog">
+    <form method="dialog" id="message-form">
+      <h2>ارسال پیام به دستگاه</h2>
+      <label>متن پیام<textarea id="message-text" rows="4" maxlength="500" required></textarea></label>
+      <div class="dialog-actions">
+        <button class="btn" value="cancel">انصراف</button>
+        <button class="btn btn-primary" value="send" id="message-send">ارسال</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

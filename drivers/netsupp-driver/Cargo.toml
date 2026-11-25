@@ -1,0 +1,28 @@
+# NOTE: this crate is intentionally NOT part of the main workspace (see the
+# `exclude` list in ../../Cargo.toml). It needs the WDK, which is not installed
+# on the development machine, so including it would break `cargo build`.
+#
+# Build with:  cargo wdk build
+[package]
+name = "netsupp-driver"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wdk = "0.3"
+wdk-sys = "0.3"
+wdf-ldr = "0.3"
+
+[features]
+default = []
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true

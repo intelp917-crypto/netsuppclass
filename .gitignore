@@ -1,0 +1,23 @@
+# Build output
+/target/
+/drivers/netsupp-driver/target/
+
+# Local test data (console/agent data dirs, screenshots, logs)
+/.tmp/
+
+# Secrets and machine-specific configuration must never be committed
+*.dpapi
+identity.bin
+agent.json
+console.json
+audit.jsonl
+*.db
+*.db-wal
+*.db-shm
+
+# Editor / OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.log

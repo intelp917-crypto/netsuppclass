@@ -1,0 +1,7 @@
+[package]
+name = "netsupp-localization"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+netsupp-core = { path = "../netsupp-core" }

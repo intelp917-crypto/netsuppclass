@@ -1,0 +1,760 @@
+//! Student agent.
+//!
+//! Runs on every classroom computer. Responsibilities in this release:
+//! * announce its presence on the LAN (UDP) and answer console probes instantly;
+//! * accept one authenticated, encrypted session from the teacher console;
+//! * report health, answer administrative commands, and stream low-rate
+//!   thumbnails when the teacher opens this device;
+//! * write a tamper-evident audit log of every administrative action.
+//!
+//! It never hides: monitoring is always shown in the session, and the code that
+//! touches the display is limited to capture. Input injection and policy
+//! enforcement land in Phase 4/6 (see `docs/ROADMAP.md`).
+
+mod trust;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use netsupp_audit::{AuditAction, AuditLog};
+use netsupp_core::config::{AgentConfig, AgentConfig as Config};
+use netsupp_core::persian;
+use netsupp_discovery::{Announcement, AnnouncerConfig, spawn_announcer};
+use netsupp_network::handshake::ServerOptions;
+use netsupp_network::session::SessionSender;
+use netsupp_network::{NetworkError, Session};
+use netsupp_protocol::{
+    AgentCommand, CommandRequest, CommandResult, HealthReport, InventoryReport, Message,
+    ScreenFrame,
+};
+use netsupp_security::keystore::{DpapiScope, Keystore};
+use netsupp_security::Identity;
+use netsupp_windows_compat as win;
+use tokio::net::TcpListener;
+use tracing::{error, info, warn};
+
+#[derive(Parser)]
+#[command(
+    name = "netsupp-agent",
+    about = "عامل دانش‌آموز نت‌ساپ — سامانه مدیریت کلاس درس",
+    version
+)]
+struct Cli {
+    /// مسیر فایل پیکربندی
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// اجرای عامل (حالت پیش‌فرض)
+    Run,
+    /// نمایش وضعیت دستگاه و اتصال
+    Status,
+    /// ثبت دستگاه با کد دریافتی از کنسول استاد
+    Enroll {
+        /// کد شش‌رقمی ثبت
+        #[arg(long)]
+        code: String,
+    },
+    /// نصب عامل به‌عنوان سرویس ویندوز
+    InstallService {
+        #[arg(long)]
+        code: Option<String>,
+    },
+    /// حذف سرویس ویندوز
+    UninstallService,
+    /// گزارش کامل سازگاری و امکانات
+    Diagnostics,
+    /// گرفتن یک تصویر آزمایشی از صفحه و ذخیره آن
+    Capture {
+        #[arg(long, default_value = "thumbnail.jpg")]
+        out: PathBuf,
+    },
+    /// پاک کردن کلید کنسول ثبت‌شده (ثبت مجدد)
+    ForgetConsole,
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    win::init_process_dpi_awareness();
+    // `--config` names the *data directory* (same convention as the console); the
+    // file inside it is always `agent.json`.
+    let data_dir = cli
+        .config
+        .clone()
+        .unwrap_or_else(netsupp_core::config::default_agent_data_dir);
+    let config_path = AgentConfig::config_path(&data_dir);
+
+    match cli.command.unwrap_or(Command::Run) {
+        Command::Run => run(config_path),
+        Command::Status => status(&config_path),
+        Command::Enroll { code } => enroll(&config_path, &code),
+        Command::InstallService { code } => install_service(&config_path, code.as_deref()),
+        Command::UninstallService => uninstall_service(),
+        Command::Diagnostics => diagnostics(&config_path),
+        Command::Capture { out } => capture_command(&out),
+        Command::ForgetConsole => forget_console(&config_path),
+    }
+}
+
+fn status(config_path: &PathBuf) -> anyhow::Result<()> {
+    let config = AgentConfig::load_or_default(config_path)?;
+    let keystore = Keystore::new(&config.data_dir, DpapiScope::Machine);
+    println!("{}\n", netsupp_localization::ui::APP_SUBTITLE);
+    println!("{}", netsupp_localization::ui::OFFLINE_MODE);
+    println!("فایل پیکربندی: {}", config_path.display());
+    println!("پوشه داده: {}", config.data_dir.display());
+    if keystore.exists() {
+        let identity = keystore.load()?;
+        let trust = trust::AgentTrust::load(config_path, &config);
+        println!("{}", trust::describe(&identity, &trust));
+        if let Some(at) = trust.enrolled_at() {
+            let date = netsupp_core::jalali::from_unix_seconds(at);
+            println!("تاریخ ثبت: {}", date.format_fa());
+        }
+    } else {
+        println!("هویت دستگاه هنوز ایجاد نشده است (اولین اجرا آن را می‌سازد).");
+    }
+    let service = win::service::status();
+    println!("سرویس ویندوز: {}", service.label_fa());
+    let free_mb = win::metrics::disk_free_mb();
+    println!(
+        "فضای آزاد دیسک: {}",
+        persian::format_bytes_fa(u64::from(free_mb) * 1024 * 1024)
+    );
+    Ok(())
+}
+
+fn enroll(config_path: &PathBuf, code: &str) -> anyhow::Result<()> {
+    let mut config = AgentConfig::load_or_default(config_path)?;
+    config.enrollment_code = Some(code.trim().to_uppercase());
+    config.save(config_path)?;
+    // Persist the code in a file readable only by administrators/SYSTEM.
+    println!("کد ثبت ذخیره شد. عامل را اجرا کنید تا اتصال برقرار شود.");
+    println!("{}", netsupp_localization::messages::ENROLLED);
+    Ok(())
+}
+
+fn forget_console(config_path: &PathBuf) -> anyhow::Result<()> {
+    let config = AgentConfig::load_or_default(config_path)?;
+    let trust_store = trust::AgentTrust::load(config_path, &config);
+    trust_store.forget_console()?;
+    println!("کلید کنسول ثبت‌شده پاک شد؛ برای ثبت مجدد به کد جدید نیاز است.");
+    Ok(())
+}
+
+fn install_service(config_path: &PathBuf, code: Option<&str>) -> anyhow::Result<()> {
+    if !win::is_elevated() {
+        anyhow::bail!("برای نصب سرویس، خط فرمان را با دسترسی مدیر اجرا کنید.");
+    }
+    if let Some(code) = code {
+        enroll(config_path, code)?;
+    }
+    let exe = std::env::current_exe().context("مسیر فایل اجرایی شناسایی نشد")?;
+    let args = format!("--config \"{}\"", config_path.display());
+    win::service::install(&exe, &args).map_err(anyhow::Error::msg)?;
+    win::service::start().map_err(anyhow::Error::msg)?;
+    println!("سرویس «{}» نصب و راه‌اندازی شد.", win::service::SERVICE_DISPLAY_FA);
+    Ok(())
+}
+
+fn uninstall_service() -> anyhow::Result<()> {
+    if !win::is_elevated() {
+        anyhow::bail!("برای حذف سرویس، خط فرمان را با دسترسی مدیر اجرا کنید.");
+    }
+    win::service::uninstall().map_err(anyhow::Error::msg)?;
+    println!("سرویس حذف شد.");
+    Ok(())
+}
+
+fn diagnostics(config_path: &PathBuf) -> anyhow::Result<()> {
+    let config = AgentConfig::load_or_default(config_path)?;
+    let caps = win::detect();
+    let inventory = win::inventory::collect();
+    let report = serde_json::json!({
+        "about": netsupp_core::version::AboutInfo::official(),
+        "os": caps.os,
+        "profile": caps.profile.as_str(),
+        "profile_fa": persian::compat_profile_fa(caps.profile),
+        "capture": caps.capture.as_str(),
+        "capture_chain": caps.capture_chain.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+        "hardware_encode": caps.hardware_encode,
+        "driver_loaded": caps.driver_loaded,
+        "driver_version": caps.driver_version,
+        "capabilities": caps.capability_strings(),
+        "service": format!("{:?}", win::service::status()),
+        "inventory": {
+            "computer_name": inventory.computer_name,
+            "cpu_model": inventory.cpu_model,
+            "cpu_cores": inventory.cpu_cores,
+            "memory_total_mb": inventory.memory_total_mb,
+            "mac_addresses": inventory.mac_addresses,
+            "ip_addresses": inventory.ip_addresses,
+        },
+        "session_user": win::session::console_user_or_placeholder(),
+        "session_id": win::session::active_session_id(),
+        "config_path": config_path.display().to_string(),
+        "session_port": config.session_port,
+        "data_dir": config.data_dir.display().to_string(),
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    println!("\n{}", netsupp_localization::messages::DRIVER_ABSENT);
+    Ok(())
+}
+
+fn capture_command(out: &PathBuf) -> anyhow::Result<()> {
+    let shot = win::capture_primary_thumbnail(960, 70)?;
+    std::fs::write(out, &shot.jpeg)?;
+    println!(
+        "تصویر {}×{} ذخیره شد: {} ({})",
+        shot.width,
+        shot.height,
+        out.display(),
+        persian::format_bytes_fa(shot.byte_len() as u64)
+    );
+    Ok(())
+}
+
+/// Everything a session handler needs, cloned per connection.
+#[derive(Clone)]
+struct AgentContext {
+    identity: Arc<Identity>,
+    config: Arc<Config>,
+    trust: Arc<trust::AgentTrust>,
+    audit: Arc<AuditLog>,
+    capabilities: Arc<win::Capabilities>,
+    sessions: Arc<AtomicU32>,
+    started_at: std::time::Instant,
+}
+
+fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
+    use tracing_subscriber::EnvFilter;
+    std::fs::create_dir_all(&config.data_dir)?;
+    let log_path = config.data_dir.join("agent.log");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+    let filter = EnvFilter::try_from_env("NETSUPP_LOG")
+        .unwrap_or_else(|_| EnvFilter::new(config.log_level.clone()));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::sync::Mutex::new(file))
+        .with_ansi(false)
+        .with_target(false)
+        .init();
+    info!(path = %log_path.display(), "گزارش‌گیری آغاز شد");
+    Ok(())
+}
+
+fn run(config_path: PathBuf) -> anyhow::Result<()> {
+    let mut config = AgentConfig::load_or_default(&config_path)?;
+    config.normalize()?;
+    init_logging(&config)?;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        // Two worker threads are plenty: the agent is I/O bound, and lab machines
+        // are often dual-core. Tokio's default (one per core) is fine too, but
+        // capping keeps the thread count predictable for the benchmark suite.
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+
+    runtime.block_on(async move {
+        let config = Arc::new(config);
+        let keystore = Keystore::new(&config.data_dir, DpapiScope::Machine);
+        let identity = Arc::new(keystore.load_or_create()?);
+        let audit = Arc::new(AuditLog::open(config.data_dir.join("audit.jsonl"))?);
+        let trust_store = Arc::new(trust::AgentTrust::load(&config_path, &config));
+        let capabilities = Arc::new(win::detect());
+
+        audit.append(
+            "عامل",
+            AuditAction::AgentStarted,
+            Some(&identity.device_id().to_hex()),
+            &format!(
+                "نسخه {} — سازگاری {} — تصویربرداری {}",
+                env!("CARGO_PKG_VERSION"),
+                capabilities.profile.as_str(),
+                capabilities.capture.as_str()
+            ),
+        )?;
+
+        if capabilities.profile == netsupp_core::CompatProfile::Unsupported {
+            warn!(
+                os = %capabilities.os.name,
+                build = capabilities.os.build,
+                "این نسخه ویندوز پشتیبانی نمی‌شود؛ امکانات پایه فعال می‌ماند"
+            );
+        }
+
+        let display_name = if config.device_name.trim().is_empty() {
+            netsupp_core::config::host_name()
+        } else {
+            config.device_name.clone()
+        };
+
+        // --- Discovery ---------------------------------------------------
+        if config.discovery.enabled {
+            let announcer = AnnouncerConfig {
+                listen_port: netsupp_discovery::AGENT_DISCOVERY_PORT,
+                console_port: config.discovery.port,
+                interval: Duration::from_secs(config.discovery.announce_interval_secs.max(3)),
+                multicast_group: config
+                    .discovery
+                    .multicast_group_v4
+                    .parse()
+                    .unwrap_or(netsupp_core::config::DEFAULT_MULTICAST_GROUP.parse().unwrap()),
+                use_broadcast: config.discovery.use_broadcast,
+                use_multicast: config.discovery.use_multicast,
+                use_loopback: true,
+                relay_endpoints: config
+                    .discovery
+                    .relay_endpoints
+                    .iter()
+                    .filter_map(|e| netsupp_discovery::parse_discovery_endpoint(
+                        e,
+                        netsupp_core::config::DEFAULT_DISCOVERY_PORT,
+                    ))
+                    .collect(),
+            };
+            let announcement = Announcement {
+                device_id: identity.device_id(),
+                display_name: display_name.clone(),
+                os: capabilities.os.clone(),
+                agent_version: env!("CARGO_PKG_VERSION").to_string(),
+                build_number: netsupp_core::version::BUILD_NUMBER.to_string(),
+                session_port: config.session_port,
+                enrolled: trust_store.is_enrolled(),
+                capabilities: capabilities.capability_strings(),
+            };
+            match spawn_announcer(announcer, announcement) {
+                Ok(_handle) => info!("اعلام حضور در شبکه آغاز شد"),
+                Err(err) => warn!(%err, "آغاز اعلام حضور ناموفق بود؛ اتصال دستی ممکن است"),
+            }
+        }
+
+        // --- Session listener --------------------------------------------
+        let bind = SocketAddr::from(([0, 0, 0, 0], config.session_port));
+        let listener = TcpListener::bind(bind)
+            .await
+            .with_context(|| format!("شنود روی {bind} ناموفق بود"))?;
+        info!(%bind, "عامل آماده است");
+
+        let context = AgentContext {
+            identity: identity.clone(),
+            config: config.clone(),
+            trust: trust_store.clone(),
+            audit: audit.clone(),
+            capabilities,
+            sessions: Arc::new(AtomicU32::new(0)),
+            started_at: std::time::Instant::now(),
+        };
+
+        let mut limiter = netsupp_security::FailureLimiter::default_for_agent();
+
+        loop {
+            let (stream, peer) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(err) => {
+                    error!(%err, "پذیرش اتصال ناموفق بود");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+            };
+            let now = std::time::Instant::now();
+            if !limiter.allow(peer.ip(), now) {
+                warn!(%peer, "اتصال به دلیل تلاش‌های ناموفق رد شد");
+                continue;
+            }
+            let context = context.clone();
+            tokio::spawn(async move {
+                match handle_session(stream, peer, context).await {
+                    Ok(()) => {}
+                    Err(err) => {
+                        warn!(%peer, %err, "نشست پایان یافت");
+                    }
+                }
+            });
+        }
+    })
+}
+
+async fn handle_session(
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+    context: AgentContext,
+) -> anyhow::Result<()> {
+    let options = ServerOptions::new(netsupp_core::config::host_name());
+    let (stream, established) = match netsupp_network::accept(
+        stream,
+        context.identity.as_ref(),
+        context.trust.as_ref(),
+        &options,
+    )
+    .await
+    {
+        Ok(established) => established,
+        Err(err) => {
+            let action = match &err {
+                NetworkError::BadEnrollmentCode | NetworkError::HandshakeRejected(_) => {
+                    AuditAction::EnrollmentRejected
+                }
+                _ => AuditAction::AuthFailure,
+            };
+            let _ = context.audit.append(
+                "شبکه",
+                action,
+                None,
+                &format!("{peer} — {err}"),
+            );
+            return Err(err.into());
+        }
+    };
+
+    if established.enrolled_now {
+        info!(%peer, "کنسول جدید ثبت شد");
+        let _ = context.audit.append(
+            "کنسول",
+            AuditAction::AgentEnrolled,
+            Some(&established.peer.device_id.to_hex()),
+            &format!("ثبت از {peer}"),
+        );
+    }
+
+    let console_id = established.peer.device_id;
+    let console_name = established.peer.display_name.clone();
+    let _ = context.audit.append(
+        &console_name,
+        AuditAction::SessionOpened,
+        Some(&console_id.to_hex()),
+        &format!("از {peer}"),
+    );
+    let sessions = context.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+
+    let mut session = Session::start(stream, established);
+    // Sending goes through a cloneable handle so the receive future can hold the
+    // session mutably while the heartbeat branch sends independently.
+    let sender = session.sender.clone();
+    let mut sampler = win::SystemSampler::new();
+    let mut watch: Option<ScreenWatch> = None;
+
+    send_health(&sender, &context, &mut sampler, sessions).await?;
+
+    let mut health_tick = tokio::time::interval(Duration::from_secs(5));
+    health_tick.tick().await;
+
+    loop {
+        tokio::select! {
+            _ = health_tick.tick() => {
+                send_health(&sender, &context, &mut sampler, sessions).await?;
+            }
+            message = session.recv() => {
+                let Some(message) = message else { break };
+                match message {
+                    Message::Command(request) => {
+                        let result = handle_command(&sender, &context, request, &mut watch).await;
+                        sender.send(Message::CommandResult(result)).await?;
+                    }
+                    Message::Error { message, .. } => {
+                        warn!(%message, "کنسول خطا گزارش کرد");
+                    }
+                    other => {
+                        tracing::debug!(kind = other.kind_fa(), "پیام نادیده‌گرفته شد");
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(watch) = watch.take() {
+        watch.stop();
+    }
+    context.sessions.fetch_sub(1, Ordering::Relaxed);
+    let _ = context.audit.append(
+        &console_name,
+        AuditAction::SessionClosed,
+        Some(&console_id.to_hex()),
+        &format!("نشست با {peer} بسته شد"),
+    );
+    session.close();
+    Ok(())
+}
+
+async fn send_health(
+    sender: &SessionSender,
+    context: &AgentContext,
+    sampler: &mut win::SystemSampler,
+    sessions: u32,
+) -> anyhow::Result<()> {
+    let sample = sampler.sample();
+    let (width, height) = win::capture::screen_size();
+    let ipv4 = netsupp_discovery::list_interfaces()
+        .into_iter()
+        .find_map(|i| i.primary_ipv4().map(|ip| ip.to_string()));
+    let report = HealthReport {
+        ts_unix: netsupp_core::jalali::unix_seconds_now(),
+        uptime_secs: context.started_at.elapsed().as_secs(),
+        cpu_percent: sample.cpu_percent,
+        memory_used_mb: sample.memory_used_mb,
+        memory_total_mb: sample.memory_total_mb,
+        process_memory_mb: sample.process_memory_mb,
+        logged_in_user: win::session::console_user_or_placeholder(),
+        screen_width: width.max(0) as u32,
+        screen_height: height.max(0) as u32,
+        ipv4,
+        agent_version: env!("CARGO_PKG_VERSION").to_string(),
+        active_sessions: sessions,
+        driver_loaded: context.capabilities.driver_loaded,
+        disk_free_mb: sample.disk_free_mb,
+    };
+    sender.send(Message::Health(report)).await?;
+    Ok(())
+}
+
+async fn handle_command(
+    sender: &SessionSender,
+    context: &AgentContext,
+    request: CommandRequest,
+    watch: &mut Option<ScreenWatch>,
+) -> CommandResult {
+    let id = request.id;
+    let audit_issued = |detail: &str| {
+        let _ = context.audit.append(
+            "کنسول",
+            AuditAction::CommandIssued,
+            Some(&context.identity.device_id().to_hex()),
+            detail,
+        );
+    };
+
+    // Every command except read-only ones is gated by the administrator's
+    // configuration and audited *before* execution.
+    let outcome: Result<String, String> = match request.command {
+        AgentCommand::Ping => Ok("پاسخ داده شد".to_string()),
+        AgentCommand::RequestInventory => {
+            let inventory = win::inventory::collect();
+            let report = InventoryReport {
+                computer_name: inventory.computer_name,
+                os: context.capabilities.os.clone(),
+                cpu_model: inventory.cpu_model,
+                cpu_cores: inventory.cpu_cores,
+                memory_total_mb: inventory.memory_total_mb,
+                mac_addresses: inventory.mac_addresses,
+                ip_addresses: inventory.ip_addresses,
+                agent_version: env!("CARGO_PKG_VERSION").to_string(),
+                build_number: netsupp_core::version::BUILD_NUMBER.to_string(),
+                driver_version: context.capabilities.driver_version.clone(),
+                profile: context.capabilities.profile.as_str().to_string(),
+            };
+            match sender.send(Message::Inventory(report)).await {
+                Ok(()) => Ok("گزارش سخت‌افزار ارسال شد".to_string()),
+                Err(err) => Err(err.to_string()),
+            }
+        }
+        AgentCommand::ShowMessage {
+            title,
+            body,
+            timeout_secs,
+        } => {
+            audit_issued(&format!("نمایش پیام: {title}"));
+            match tokio::task::spawn_blocking(move || {
+                win::actions::send_session_message(&title, &body, timeout_secs)
+            })
+            .await
+            {
+                Ok(Ok(())) => Ok("پیام نمایش داده شد".to_string()),
+                Ok(Err(err)) => Err(err),
+                Err(err) => Err(err.to_string()),
+            }
+        }
+        AgentCommand::LockSession => {
+            if !context.config.allow_admin_commands {
+                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+            } else {
+                audit_issued("قفل نشست");
+                win::actions::lock_workstation().map(|()| "نشست قفل شد".to_string())
+            }
+        }
+        AgentCommand::Logoff => {
+            if !context.config.allow_admin_commands {
+                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+            } else {
+                audit_issued("خروج کاربر");
+                win::actions::logoff().map(|()| "کاربر از سیستم خارج می‌شود".to_string())
+            }
+        }
+        AgentCommand::Shutdown { delay_secs } => {
+            if !context.config.allow_admin_commands {
+                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+            } else {
+                audit_issued("خاموش کردن دستگاه");
+                if delay_secs > 0 {
+                    tokio::time::sleep(Duration::from_secs(delay_secs as u64)).await;
+                }
+                win::actions::shutdown().map(|()| "دستگاه خاموش می‌شود".to_string())
+            }
+        }
+        AgentCommand::Restart { delay_secs } => {
+            if !context.config.allow_admin_commands {
+                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+            } else {
+                audit_issued("راه‌اندازی مجدد دستگاه");
+                if delay_secs > 0 {
+                    tokio::time::sleep(Duration::from_secs(delay_secs as u64)).await;
+                }
+                win::actions::restart().map(|()| "دستگاه راه‌اندازی مجدد می‌شود".to_string())
+            }
+        }
+        AgentCommand::StartScreenWatch {
+            max_width,
+            fps,
+            quality,
+        } => {
+            if !context.config.allow_screen_monitoring {
+                Err("نمایش صفحه در تنظیمات این دستگاه غیرفعال است".into())
+            } else {
+                audit_issued("آغاز پایش صفحه");
+                if let Some(previous) = watch.take() {
+                    previous.stop();
+                }
+                let settings = netsupp_core::config::ThumbnailSettings {
+                    max_width: max_width.max(120),
+                    fps: fps.max(1),
+                    quality: quality.clamp(20, 90),
+                    min_interval_ms: context.config.thumbnail.min_interval_ms,
+                };
+                *watch = Some(ScreenWatch::start(sender.clone(), settings, context.clone()));
+                // Transparency requirement: the student can always tell when the
+                // teacher is watching.
+                if context.config.activity_notifications {
+                    let _ = tokio::task::spawn_blocking(|| {
+                        win::actions::send_session_message(
+                            "پایش صفحه",
+                            "این رایانه اکنون توسط استاد مشاهده می‌شود.",
+                            4,
+                        )
+                    })
+                    .await;
+                }
+                let _ = context.audit.append(
+                    "کنسول",
+                    AuditAction::ScreenWatchStarted,
+                    Some(&context.identity.device_id().to_hex()),
+                    "پایش صفحه آغاز شد",
+                );
+                Ok("پایش صفحه آغاز شد".to_string())
+            }
+        }
+        AgentCommand::StopScreenWatch => {
+            if let Some(previous) = watch.take() {
+                previous.stop();
+            }
+            let _ = context.audit.append(
+                "کنسول",
+                AuditAction::ScreenWatchStopped,
+                Some(&context.identity.device_id().to_hex()),
+                "پایش صفحه پایان یافت",
+            );
+            Ok("پایش صفحه پایان یافت".to_string())
+        }
+    };
+
+    let (ok, detail) = match outcome {
+        Ok(detail) => (true, detail),
+        Err(detail) => (false, detail),
+    };
+    let _ = context.audit.append(
+        "کنسول",
+        if ok {
+            AuditAction::CommandSucceeded
+        } else {
+            AuditAction::CommandFailed
+        },
+        Some(&context.identity.device_id().to_hex()),
+        &detail,
+    );
+    CommandResult { id, ok, detail }
+}
+
+/// Background thumbnail pump for one session.
+struct ScreenWatch {
+    stop: Arc<AtomicBool>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl ScreenWatch {
+    fn start(
+        sender: netsupp_network::session::SessionSender,
+        settings: netsupp_core::config::ThumbnailSettings,
+        context: AgentContext,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = tokio::spawn(async move {
+            let interval = Duration::from_millis(
+                (1000u64 / settings.fps.max(1) as u64).max(settings.min_interval_ms),
+            );
+            let mut seq = 0u32;
+            let mut failures = 0u32;
+            while !flag.load(Ordering::Relaxed) {
+                let width = settings.max_width;
+                let quality = settings.quality;
+                let shot =
+                    tokio::task::spawn_blocking(move || win::capture_primary_thumbnail(width, quality))
+                        .await;
+                match shot {
+                    Ok(Ok(thumb)) => {
+                        failures = 0;
+                        seq = seq.wrapping_add(1);
+                        let frame = ScreenFrame {
+                            seq,
+                            width: thumb.width as u16,
+                            height: thumb.height as u16,
+                            captured_ms: thumb.captured_ms,
+                            jpeg: thumb.jpeg,
+                            backend: thumb.backend.to_string(),
+                        };
+                        if !sender.send_droppable(Message::ScreenFrame(frame)) {
+                            // The link is saturated; skipping is correct.
+                            tracing::trace!("قاب تصویر حذف شد");
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        failures += 1;
+                        warn!(%err, "گرفتن تصویر ناموفق بود");
+                        if failures >= 10 {
+                            let _ = context.audit.append(
+                                "عامل",
+                                AuditAction::ScreenWatchStopped,
+                                None,
+                                &format!("توقف پایش پس از خطاهای پی‌درپی: {err}"),
+                            );
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        warn!(%err, "وظیفه تصویربرداری ناموفق بود");
+                        break;
+                    }
+                }
+                tokio::time::sleep(interval).await;
+            }
+        });
+        Self { stop, handle }
+    }
+
+    fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.handle.abort();
+    }
+}
+
