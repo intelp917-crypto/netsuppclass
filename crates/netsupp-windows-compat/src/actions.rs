@@ -189,3 +189,53 @@ mod tests {
         let _ = super::send_session_message("آزمون", "متن", 1);
     }
 }
+
+/// Mute or unmute the default playback device of the interactive session.
+///
+/// Uses the documented Core Audio endpoint API (`IAudioEndpointVolume::SetMute`)
+/// instead of synthesising the volume-mute key, so the operation is idempotent:
+/// asking for mute twice leaves the device muted instead of toggling it back.
+/// On a machine without a playback device it returns a clear error and the
+/// console shows it; nothing is guessed.
+pub fn set_system_mute(mute: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{
+            IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+        };
+        use windows::Win32::System::Com::{
+            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        };
+
+        // SAFETY: COM is initialised and torn down on this same thread; every
+        // interface pointer is owned by the local variables and released before
+        // CoUninitialize.
+        unsafe {
+            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let result = (|| -> Result<(), String> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                        .map_err(|e| format!("سرویس صدا در دسترس نیست: {e}"))?;
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|e| format!("دستگاه پخش صدا یافت نشد: {e}"))?;
+                let volume: IAudioEndpointVolume = device
+                    .Activate(CLSCTX_ALL, None)
+                    .map_err(|e| format!("کنترل صدا در دسترس نیست: {e}"))?;
+                volume
+                    .SetMute(mute, std::ptr::null())
+                    .map_err(|e| format!("تغییر وضعیت صدا ناموفق بود: {e}"))
+            })();
+            if init.is_ok() {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mute;
+        Err("Windows only".into())
+    }
+}

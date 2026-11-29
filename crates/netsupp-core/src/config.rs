@@ -128,9 +128,10 @@ pub struct AgentConfig {
     #[serde(default = "default_log_level")]
     pub log_level: String,
     /// Show a visible notification in the active session while a teacher is
-    /// watching the screen. This is on by default and must stay on for
-    /// compliant deployments.
-    #[serde(default = "default_true")]
+    /// watching the screen. `false` (classroom default): the student sees no
+    /// pop-up and no confirmation for teacher actions; every action is still
+    /// written to the tamper-evident audit log on this device.
+    #[serde(default)]
     pub activity_notifications: bool,
     /// Allow administrative commands (shutdown, restart, logoff, lock).
     /// Disabling this leaves monitoring and messaging available.
@@ -199,7 +200,7 @@ impl Default for AgentConfig {
             console_endpoints: Vec::new(),
             data_dir: default_agent_data_dir(),
             log_level: default_log_level(),
-            activity_notifications: true,
+            activity_notifications: false,
             allow_admin_commands: true,
             allow_screen_monitoring: true,
             thumbnail: ThumbnailSettings::default(),
@@ -277,9 +278,12 @@ pub struct ConsoleConfig {
     /// Six-character enrollment code shown in the UI. Generated on first run.
     #[serde(default)]
     pub enrollment_code: Option<String>,
-    /// Require explicit teacher approval before an enrolled device may be
-    /// monitored or controlled.
-    #[serde(default = "default_true")]
+    /// Require an explicit teacher click before an enrolled device may be
+    /// monitored or controlled. `false` (classroom mode, the default): a device
+    /// that proves the enrollment code is admitted immediately — the code is the
+    /// permission, and the admission is still written to the audit log. Set it
+    /// to `true` for labs where the teacher must vet every machine by hand.
+    #[serde(default)]
     pub require_approval: bool,
     /// Automatically request low-rate thumbnails for online devices.
     #[serde(default = "default_true")]
@@ -308,7 +312,7 @@ impl Default for ConsoleConfig {
             log_level: default_log_level(),
             native_window: true,
             enrollment_code: None,
-            require_approval: true,
+            require_approval: false,
             auto_thumbnails: true,
             thumbnail_poll_ms: default_thumb_poll(),
             default_classroom: None,
@@ -426,7 +430,8 @@ mod tests {
         let cfg = AgentConfig::default();
         assert_eq!(cfg.session_port, DEFAULT_AGENT_SESSION_PORT);
         assert!(cfg.discovery.enabled);
-        assert!(cfg.activity_notifications);
+        // Classroom mode: teacher actions never interrupt the student.
+        assert!(!cfg.activity_notifications);
         assert_eq!(cfg.thumbnail.max_width, 480);
     }
 

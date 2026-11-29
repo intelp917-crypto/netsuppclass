@@ -52,6 +52,7 @@ pub enum AuditAction {
     AgentEnrolled,
     EnrollmentRejected,
     DeviceAuthorized,
+    DeviceAutoAuthorized,
     DeviceBlocked,
     DeviceRemoved,
     AuthFailure,
@@ -67,6 +68,8 @@ pub enum AuditAction {
     ClassroomDeleted,
     SettingChanged,
     DriverStatus,
+    BroadcastStarted,
+    BroadcastStopped,
 }
 
 impl AuditAction {
@@ -77,6 +80,7 @@ impl AuditAction {
             AuditAction::AgentEnrolled => "agent_enrolled",
             AuditAction::EnrollmentRejected => "enrollment_rejected",
             AuditAction::DeviceAuthorized => "device_authorized",
+            AuditAction::DeviceAutoAuthorized => "device_auto_authorized",
             AuditAction::DeviceBlocked => "device_blocked",
             AuditAction::DeviceRemoved => "device_removed",
             AuditAction::AuthFailure => "auth_failure",
@@ -92,6 +96,8 @@ impl AuditAction {
             AuditAction::ClassroomDeleted => "classroom_deleted",
             AuditAction::SettingChanged => "setting_changed",
             AuditAction::DriverStatus => "driver_status",
+            AuditAction::BroadcastStarted => "broadcast_started",
+            AuditAction::BroadcastStopped => "broadcast_stopped",
         }
     }
 
@@ -102,6 +108,7 @@ impl AuditAction {
             AuditAction::AgentEnrolled => "ثبت دستگاه جدید",
             AuditAction::EnrollmentRejected => "رد درخواست ثبت",
             AuditAction::DeviceAuthorized => "تأیید دستگاه",
+            AuditAction::DeviceAutoAuthorized => "پذیرش خودکار دستگاه",
             AuditAction::DeviceBlocked => "مسدودسازی دستگاه",
             AuditAction::DeviceRemoved => "حذف دستگاه",
             AuditAction::AuthFailure => "شکست احراز هویت",
@@ -117,6 +124,8 @@ impl AuditAction {
             AuditAction::ClassroomDeleted => "حذف کلاس",
             AuditAction::SettingChanged => "تغییر تنظیمات",
             AuditAction::DriverStatus => "وضعیت درایور هسته",
+            AuditAction::BroadcastStarted => "آغاز پخش صفحه استاد",
+            AuditAction::BroadcastStopped => "پایان پخش صفحه استاد",
         }
     }
 }

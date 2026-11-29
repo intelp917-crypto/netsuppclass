@@ -153,6 +153,12 @@ pub enum AgentCommand {
         quality: u8,
     },
     StopScreenWatch,
+    /// Cover the student's desktop with a full-screen notice (class lock /
+    /// exam mode). The student sees the text but gets no button and no prompt.
+    ShowOverlay { title: String, body: String },
+    DismissOverlay,
+    /// Idempotent system mute through the documented Core Audio endpoint API.
+    MuteAudio { mute: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +179,23 @@ pub struct ScreenFrame {
     pub jpeg: Vec<u8>,
     /// Capture backend that produced the frame (`gdi`, `dxgi`, `wgc`).
     pub backend: String,
+}
+
+/// Teacher's screen pushed to every authorised student. Sent console → agent on
+/// the screen channel, so it is dropped (never queued) when the link is slow:
+/// stale frames are worse than a lower frame rate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BroadcastFrame {
+    pub seq: u32,
+    pub width: u16,
+    pub height: u16,
+    pub quality: u8,
+    /// Unix milliseconds when the teacher's screen was captured.
+    pub captured_ms: u64,
+    /// JPEG image; empty on the final frame of a broadcast.
+    pub jpeg: Vec<u8>,
+    /// True for the last message, so the agent closes its viewer.
+    pub last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -204,6 +227,7 @@ pub enum Message {
     Chat(ChatMessage),
     Notice { level: NoticeLevel, text: String },
     ScreenFrame(ScreenFrame),
+    Broadcast(BroadcastFrame),
     Error { code: u16, message: String },
 }
 
@@ -227,7 +251,7 @@ impl Message {
 
     pub fn channel(&self) -> crate::Channel {
         match self {
-            Message::ScreenFrame(_) => crate::Channel::Screen,
+            Message::ScreenFrame(_) | Message::Broadcast(_) => crate::Channel::Screen,
             Message::Inventory(_) => crate::Channel::Bulk,
             _ => crate::Channel::Control,
         }
@@ -251,6 +275,7 @@ impl Message {
             Message::CommandResult(_) => "نتیجه فرمان",
             Message::Chat(_) => "پیام",
             Message::Notice { .. } => "اعلان",
+            Message::Broadcast(_) => "پخش صفحه استاد",
             Message::ScreenFrame(_) => "تصویر صفحه",
             Message::Error { .. } => "خطا",
         }

@@ -21,3 +21,6 @@ audit.jsonl
 Thumbs.db
 desktop.ini
 *.log
+
+# Built installers (rebuild with installers/build-setup.ps1)
+/dist/

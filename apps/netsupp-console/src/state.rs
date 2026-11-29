@@ -137,6 +137,48 @@ pub struct DeviceView {
     pub error: Option<String>,
 }
 
+/// Broadcast quality/size settings. Defaults are chosen for a 100 Mbit classroom
+/// switch: 1024 px at 2 fps is roughly 60–120 KB/s in total, regardless of how
+/// many students are watching, because the frame is encoded once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BroadcastSettings {
+    pub width: u16,
+    pub fps: u8,
+    pub quality: u8,
+}
+
+impl BroadcastSettings {
+    pub const DEFAULT: BroadcastSettings = BroadcastSettings {
+        width: 1024,
+        fps: 2,
+        quality: 55,
+    };
+
+    pub fn clamped(self) -> Self {
+        Self {
+            width: self.width.clamp(480, 1920),
+            fps: self.fps.clamp(1, 10),
+            quality: self.quality.clamp(25, 85),
+        }
+    }
+}
+
+impl Default for BroadcastSettings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BroadcastView {
+    pub active: bool,
+    pub viewers: usize,
+    pub seq: u32,
+    pub width: u16,
+    pub fps: u8,
+    pub quality: u8,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Stats {
     pub total: usize,
@@ -171,6 +213,9 @@ pub struct Snapshot {
     pub started_fa: String,
     pub classrooms: Vec<ClassroomView>,
     pub now_fa: String,
+    pub broadcast: BroadcastView,
+    /// True when a freshly enrolled device is admitted without a teacher click.
+    pub auto_accept: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +261,10 @@ pub struct Inner {
     pub capabilities: Vec<String>,
     pub started_at: Instant,
     pub discovery_running: std::sync::atomic::AtomicBool,
+    pub broadcast_active: AtomicBool,
+    pub broadcast_seq: std::sync::atomic::AtomicU32,
+    pub broadcast_viewers: std::sync::atomic::AtomicUsize,
+    pub broadcast_cfg: Mutex<BroadcastSettings>,
     runtimes: Mutex<HashMap<DeviceId, DeviceRuntime>>,
     connectors: Mutex<HashSet<DeviceId>>,
     pub shutdown: AtomicBool,
@@ -245,6 +294,10 @@ impl Inner {
             capabilities: caps.capability_strings(),
             started_at: Instant::now(),
             discovery_running: std::sync::atomic::AtomicBool::new(false),
+            broadcast_active: AtomicBool::new(false),
+            broadcast_seq: std::sync::atomic::AtomicU32::new(0),
+            broadcast_viewers: std::sync::atomic::AtomicUsize::new(0),
+            broadcast_cfg: Mutex::new(BroadcastSettings::DEFAULT),
             runtimes: Mutex::new(HashMap::new()),
             connectors: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
@@ -294,6 +347,16 @@ impl Inner {
             .expect("runtime lock")
             .get(device)
             .and_then(|rt| rt.thumbnail.clone())
+    }
+
+    /// Sessions that should receive teacher broadcasts: authorised, unblocked
+    /// and currently connected.
+    pub fn broadcast_targets(&self) -> Vec<SessionSender> {
+        let map = self.runtimes.lock().expect("runtime lock");
+        map.iter()
+            .filter(|(id, rt)| rt.sender.is_some() && self.is_authorized(id))
+            .filter_map(|(_, rt)| rt.sender.clone())
+            .collect()
     }
 
     pub fn sender(&self, device: &DeviceId) -> Option<SessionSender> {
@@ -422,6 +485,25 @@ impl Inner {
             {
                 Ok((stream, established)) => {
                     attempt = 0;
+                    // Classroom mode: the enrollment code *is* the permission, so a
+                    // device that just proved it is admitted immediately. The
+                    // admission is still audited; set `require_approval = true` in
+                    // console.json to go back to click-to-admit.
+                    if !self.config.require_approval && !self.is_authorized(&device) {
+                        if self.store.set_authorized(&device.to_hex(), true).is_ok() {
+                            let _ = self.audit.append(
+                                "استاد",
+                                AuditAction::DeviceAutoAuthorized,
+                                Some(&device.to_hex()),
+                                "پذیرش خودکار پس از اثبات کد ثبت",
+                            );
+                            info!(device = %device.short_hex(), "دستگاه به‌طور خودکار پذیرفته شد");
+                            self.toast(
+                                ToastLevel::Success,
+                                "دستگاه جدید بدون نیاز به تأیید به کلاس اضافه شد",
+                            );
+                        }
+                    }
                     let console = established.peer.display_name.clone();
                     let enrolled_now = established.enrolled_now;
                     info!(device = %device.short_hex(), %addr, "اتصال برقرار شد");
@@ -820,6 +902,8 @@ impl Inner {
             started_fa: persian::format_duration_fa(self.started_at.elapsed().as_secs()),
             classrooms: classroom_count,
             now_fa: netsupp_localization::now_fa(),
+            broadcast: self.broadcast_view(),
+            auto_accept: !self.config.require_approval,
         }
     }
 

@@ -109,13 +109,23 @@ s2c     = okm[32..64]    // عامل می‌نویسد، کنسول می‌خو�
 | سلامت | `Health(HealthReport)`, `Inventory(InventoryReport)` |
 | فرمان | `Command(CommandRequest)`, `CommandResult(CommandResult)` |
 | ارتباط | `Chat`, `Notice` |
-| صفحه | `ScreenFrame(ScreenFrame)` |
+| صفحه | `ScreenFrame(ScreenFrame)` (دانش‌آموز → استاد)، `Broadcast(BroadcastFrame)` (استاد → همه) |
 | خطا | `Error { code, message }` |
 
 نمونه: `CommandRequest { id: u64, command: AgentCommand }` و
 `AgentCommand::{Ping, RequestInventory, ShowMessage{…}, LockSession, Logoff,
-Shutdown{delay_secs}, Restart{delay_secs}, StartScreenWatch{width, fps, quality,
-monitor}, StopScreenWatch}`.
+Shutdown{delay_secs}, Restart{delay_secs}, StartScreenWatch{width, fps, quality},
+StopScreenWatch, ShowOverlay{title, body}, DismissOverlay, MuteAudio{mute}}`.
+
+`ShowOverlay` یک پوشش تمام‌صفحه بدون دکمه روی دسکتاپ دانش‌آموز است (قفل کلاس/آزمون)؛
+`DismissOverlay` آن را برمی‌دارد. `MuteAudio` از `IAudioEndpointVolume::SetMute`
+استفاده می‌کند و بنابراین idempotent است (برخلاف فشردن کلید قطع صدا).
+
+`BroadcastFrame { seq, width, height, quality, captured_ms, jpeg, last }` روی کانال
+`Screen` می‌رود. استاد صفحه را **یک‌بار** ضبط و JPEG می‌کند و همان پیام را با
+`send_droppable` به همه نشست‌های مجاز می‌فرستد؛ هزینه هر دانش‌آموز اضافه یک seal
+AEAD است، نه یک بار کدگذاری. فریم `last: true` (با JPEG خالی) پنجره نمایشگر را
+می‌بندد. کندی یک دستگاه فقط باعث حذف فریم همان دستگاه می‌شود.
 
 `CommandResult { id, ok, detail }` — `id` همان شناسه درخواست است تا پاسخ با فرمان جفت
 شود؛ هر فرمان در کنسول مهلت دارد.

@@ -8,6 +8,7 @@ const state = {
   snapshot: null,
   devices: new Map(),
   selected: null,
+  checked: new Set(),
   filter: 'all',
   search: '',
   theme: localStorage.getItem('netsupp-theme') || 'dark',
@@ -83,6 +84,20 @@ function deviceCard(device) {
   });
 
   const thumb = el('div', { class: 'thumb' });
+  const pick = el('input', {
+    type: 'checkbox',
+    class: 'pick',
+    'aria-label': `انتخاب ${device.name}`,
+    title: 'انتخاب برای اقدام گروهی',
+  });
+  pick.checked = state.checked.has(device.id);
+  pick.addEventListener('click', (event) => event.stopPropagation());
+  pick.addEventListener('change', () => {
+    if (pick.checked) state.checked.add(device.id);
+    else state.checked.delete(device.id);
+    renderTargets();
+  });
+  thumb.append(pick);
   if (device.thumbnail_version > 0 && device.watching) {
     thumb.append(
       el('img', {
@@ -201,6 +216,20 @@ function renderTable() {
     el(
       'tr',
       { class: state.selected === device.id ? 'is-selected' : '' },
+      el(
+        'td',
+        { class: 'check' },
+        (() => {
+          const box = el('input', { type: 'checkbox', 'aria-label': `انتخاب ${device.name}` });
+          box.checked = state.checked.has(device.id);
+          box.addEventListener('change', () => {
+            if (box.checked) state.checked.add(device.id);
+            else state.checked.delete(device.id);
+            renderTargets();
+          });
+          return box;
+        })(),
+      ),
       el('td', {}, el('button', { class: 'link-btn', text: device.name, onclick: () => openDetail(device.id) })),
       el('td', { text: device.student || '—' }),
       el('td', { class: 'ltr', text: device.ip || '—' }),
@@ -213,6 +242,10 @@ function renderTable() {
     ),
   );
   tbody.replaceChildren(...rows);
+  const selectAll = $('#select-all');
+  const visible = visibleDevices();
+  selectAll.checked = visible.length > 0 && visible.every((device) => state.checked.has(device.id));
+  selectAll.indeterminate = !selectAll.checked && visible.some((device) => state.checked.has(device.id));
 }
 
 function renderAbout(snapshot) {
@@ -330,7 +363,7 @@ function renderDetail() {
 
   for (const button of document.querySelectorAll('.detail-actions .btn[data-action]')) {
     const action = button.dataset.action;
-    if (['message', 'lock', 'inventory', 'shutdown', 'restart', 'logoff', 'watch'].includes(action)) {
+    if (['message', 'lock', 'inventory', 'shutdown', 'restart', 'logoff', 'watch', 'overlay', 'overlay_off', 'mute', 'unmute'].includes(action)) {
       button.disabled = !device.authorized || !device.connected;
     }
   }
@@ -351,17 +384,49 @@ function renderAll() {
   $('#discovery-pill').className = `pill ${state.snapshot.network.discovery_enabled ? 'is-on' : 'is-off'}`;
   $('#discovery-text').textContent = state.snapshot.network.discovery_enabled ? 'کشف خودکار فعال' : 'کشف خودکار غیرفعال';
   $('#clock-date').textContent = state.snapshot.now_fa;
+  renderBroadcast(state.snapshot.broadcast);
+  renderTargets();
+  const autoPill = $('#auto-pill');
+  if (autoPill) autoPill.hidden = !state.snapshot.auto_accept;
+}
+
+function renderBroadcast(broadcast) {
+  if (!broadcast) return;
+  const button = $('#broadcast-toggle');
+  const pill = $('#broadcast-pill');
+  const active = Boolean(broadcast.active);
+  button.textContent = active ? 'پایان پخش' : 'پخش صفحه';
+  button.classList.toggle('is-live', active);
+  pill.className = `pill ${active ? 'is-on' : 'is-off'}`;
+  $('#broadcast-text').textContent = active
+    ? `پخش فعال — ${broadcast.viewers} دستگاه`
+    : 'پخش غیرفعال';
+}
+
+async function toggleBroadcast() {
+  const current = state.snapshot?.broadcast;
+  const active = !(current && current.active);
+  try {
+    const result = await api('/api/broadcast', { active });
+    if (state.snapshot) state.snapshot.broadcast = result;
+    renderBroadcast(result);
+    toast('success', active ? 'پخش صفحه استاد آغاز شد' : 'پخش صفحه استاد پایان یافت');
+  } catch (error) {
+    toast('error', `پخش صفحه ناموفق بود: ${error.message}`);
+  }
 }
 
 function applySnapshot(snapshot) {
   state.snapshot = snapshot;
   state.devices = new Map(snapshot.devices.map((device) => [device.id, device]));
+  for (const id of [...state.checked]) if (!state.devices.has(id)) state.checked.delete(id);
   if (state.selected && !state.devices.has(state.selected)) state.selected = null;
   renderAll();
 }
 
 function applyDevice(device) {
   state.devices.set(device.id, device);
+  if (!device.authorized || !device.connected) state.checked.delete(device.id);
   const card = document.querySelector(`.device-card[data-id="${CSS.escape(device.id)}"]`);
   const shouldShow = visibleDevices().some((item) => item.id === device.id);
   if (card && shouldShow) card.replaceWith(deviceCard(device));
@@ -381,6 +446,7 @@ function applyDevice(device) {
     state.snapshot.stats = stats;
     renderStats(state.snapshot);
   }
+  renderTargets();
 }
 
 /* ------------------------------------------------------------------ */
@@ -435,6 +501,7 @@ async function runCommand(command, extra = {}) {
   if (!id) return;
   const device = state.devices.get(id);
   const labels = {
+    overlay: ['قفل کلاس', 'صفحه این دستگاه با یک پوشش تمام‌صفحه پوشانده می‌شود. ادامه می‌دهید؟'],
     lock: ['قفل صفحه', 'صفحه این دستگاه قفل می‌شود. ادامه می‌دهید؟'],
     shutdown: ['خاموش کردن دستگاه', 'این رایانه خاموش می‌شود و کار دانش‌آموز از دست می‌رود. ادامه می‌دهید؟'],
     restart: ['راه‌اندازی مجدد', 'این رایانه راه‌اندازی مجدد می‌شود. ادامه می‌دهید؟'],
@@ -446,6 +513,64 @@ async function runCommand(command, extra = {}) {
     if (!ok) return;
   }
   await api(`/api/device/${id}/command`, { command, ...extra }).catch(() => {});
+}
+
+/* ------------------------------------------------------------------ */
+/* classroom-wide actions                                              */
+/* ------------------------------------------------------------------ */
+
+function groupTargets() {
+  const checked = [...state.checked].filter((id) => {
+    const device = state.devices.get(id);
+    return device && device.authorized && device.connected;
+  });
+  if (checked.length) return checked;
+  return [...state.devices.values()]
+    .filter((device) => device.authorized && device.connected)
+    .map((device) => device.id);
+}
+
+function renderTargets() {
+  const label = $('#class-targets');
+  if (!label) return;
+  const checked = groupTargets().length;
+  const total = [...state.devices.values()].filter((device) => device.authorized && device.connected).length;
+  label.textContent = state.checked.size
+    ? `انتخاب‌شده: ${fa(checked)} دستگاه`
+    : `همه دستگاه‌های متصل (${fa(total)})`;
+}
+
+async function groupCommand(command, extra = {}, confirmInfo = null) {
+  const ids = groupTargets();
+  if (!ids.length) {
+    toast('warning', 'هیچ دستگاه متصل و مجازی وجود ندارد');
+    return;
+  }
+  if (confirmInfo) {
+    const ok = await confirmAction(confirmInfo[0], `${confirmInfo[1]}\n\nدستگاه‌ها: ${fa(ids.length)}`);
+    if (!ok) return;
+  }
+  try {
+    const result = await api('/api/group/command', { ids, command, ...extra });
+    toast(
+      result.failed ? 'warning' : 'success',
+      `فرمان برای ${fa(result.sent)} دستگاه ارسال شد${result.failed ? `، ${fa(result.failed)} دستگاه ناموفق` : ''}`,
+    );
+  } catch (error) {
+    toast('error', `اجرای گروهی ناموفق بود: ${error.message}`);
+  }
+}
+
+async function watchAll() {
+  const ids = groupTargets();
+  if (!ids.length) {
+    toast('warning', 'هیچ دستگاه متصل و مجازی وجود ندارد');
+    return;
+  }
+  for (const id of ids) {
+    await api(`/api/device/${id}/watch`, { width: 400, fps: 1, quality: 45 }).catch(() => {});
+  }
+  toast('success', `درخواست پایش برای ${fa(ids.length)} دستگاه ارسال شد`);
 }
 
 async function removeClassroom(id) {
@@ -574,6 +699,45 @@ function bindUi() {
     renderTable();
   });
   $('#refresh').addEventListener('click', () => refresh());
+  $('#attendance').addEventListener('click', () => {
+    window.location.href = '/api/attendance.csv';
+  });
+  $('#lock-class').addEventListener('click', () =>
+    groupCommand('overlay', {}, [
+      'قفل کلاس',
+      'یک پوشش تمام‌صفحه روی دستگاه‌های انتخاب‌شده نمایش داده می‌شود. دانش‌آموز تأییدی نمی‌بیند. ادامه می‌دهید؟',
+    ]),
+  );
+  $('#unlock-class').addEventListener('click', () => groupCommand('overlay_off'));
+  $('#group-watch').addEventListener('click', watchAll);
+  $('#group-shutdown').addEventListener('click', () =>
+    groupCommand('shutdown', {}, ['خاموش کردن گروهی', 'دستگاه‌های انتخاب‌شده خاموش می‌شوند. ادامه می‌دهید؟']),
+  );
+  $('#group-restart').addEventListener('click', () =>
+    groupCommand('restart', {}, ['راه‌اندازی مجدد گروهی', 'دستگاه‌های انتخاب‌شده راه‌اندازی مجدد می‌شوند. ادامه می‌دهید؟']),
+  );
+  $('#group-message').addEventListener('click', () => {
+    $('#group-message-text').value = '';
+    $('#group-message-dialog').showModal();
+  });
+  $('#group-message-send').addEventListener('click', async (event) => {
+    const text = $('#group-message-text').value.trim();
+    if (!text) {
+      event.preventDefault();
+      return;
+    }
+    await groupCommand('message', { title: 'پیام استاد', body: text, timeout_secs: 30 });
+  });
+  $('#select-all').addEventListener('change', (event) => {
+    for (const device of visibleDevices()) {
+      if (event.target.checked) state.checked.add(device.id);
+      else state.checked.delete(device.id);
+    }
+    renderGrid();
+    renderTable();
+    renderTargets();
+  });
+  $('#broadcast-toggle').addEventListener('click', toggleBroadcast);
   $('#theme-toggle').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
   $('#detail-close').addEventListener('click', () => closeDetail());
   $('#rotate-code').addEventListener('click', async () => {

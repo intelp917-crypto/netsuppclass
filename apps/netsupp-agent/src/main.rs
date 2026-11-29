@@ -7,11 +7,17 @@
 //!   thumbnails when the teacher opens this device;
 //! * write a tamper-evident audit log of every administrative action.
 //!
-//! It never hides: monitoring is always shown in the session, and the code that
-//! touches the display is limited to capture. Input injection and policy
-//! enforcement land in Phase 4/6 (see `docs/ROADMAP.md`).
+//! The classroom build is tray-only: one notification-area icon, no window, no
+//! confirmation prompt for any teacher action, and no "exit" command. A SYSTEM
+//! watchdog (`watch` subcommand) relaunches it if it is killed; see
+//! `docs/SECURITY_MODEL.md` for the honest limits of that protection.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod broadcast;
+mod overlay;
+mod tray;
 mod trust;
+mod watchdog;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -48,6 +54,9 @@ struct Cli {
     /// مسیر فایل پیکربندی
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// اجرا بدون آیکون سینی (آزمون خودکار و عیب‌یابی)
+    #[arg(long, global = true)]
+    no_tray: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -56,6 +65,8 @@ struct Cli {
 enum Command {
     /// اجرای عامل (حالت پیش‌فرض)
     Run,
+    /// نگهبان سامانه‌ای: در صورت بسته‌شدن عامل، آن را دوباره اجرا می‌کند
+    Watch,
     /// نمایش وضعیت دستگاه و اتصال
     Status,
     /// ثبت دستگاه با کد دریافتی از کنسول استاد
@@ -94,7 +105,8 @@ fn main() -> anyhow::Result<()> {
     let config_path = AgentConfig::config_path(&data_dir);
 
     match cli.command.unwrap_or(Command::Run) {
-        Command::Run => run(config_path),
+        Command::Run => run(config_path, !cli.no_tray),
+        Command::Watch => watch(&config_path),
         Command::Status => status(&config_path),
         Command::Enroll { code } => enroll(&config_path, &code),
         Command::InstallService { code } => install_service(&config_path, code.as_deref()),
@@ -255,10 +267,13 @@ fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run(config_path: PathBuf) -> anyhow::Result<()> {
+fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
     let mut config = AgentConfig::load_or_default(&config_path)?;
     config.normalize()?;
     init_logging(&config)?;
+    if show_tray {
+        crate::tray::spawn(config.data_dir.clone());
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         // Two worker threads are plenty: the agent is I/O bound, and lab machines
@@ -388,6 +403,14 @@ fn run(config_path: PathBuf) -> anyhow::Result<()> {
     })
 }
 
+/// SYSTEM watchdog entry point. The service host is a scheduled task at startup,
+/// so this runs without any interactive desktop of its own.
+fn watch(config_path: &PathBuf) -> anyhow::Result<()> {
+    let config = AgentConfig::load_or_default(config_path)?;
+    init_logging(&config)?;
+    crate::watchdog::run(&config.data_dir)
+}
+
 async fn handle_session(
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
@@ -439,6 +462,7 @@ async fn handle_session(
         &format!("از {peer}"),
     );
     let sessions = context.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::tray::set_sessions(sessions);
 
     let mut session = Session::start(stream, established);
     // Sending goes through a cloneable handle so the receive future can hold the
@@ -464,6 +488,18 @@ async fn handle_session(
                         let result = handle_command(&sender, &context, request, &mut watch).await;
                         sender.send(Message::CommandResult(result)).await?;
                     }
+                    Message::Broadcast(frame) => {
+                        if frame.last {
+                            crate::broadcast::dismiss();
+                            crate::tray::set_broadcast(false);
+                            info!("پخش صفحه استاد پایان یافت");
+                        } else {
+                            crate::tray::set_broadcast(true);
+                            if !crate::broadcast::present(&frame.jpeg) {
+                                warn!("فریم پخش صفحه قابل رمزگشایی نبود");
+                            }
+                        }
+                    }
                     Message::Error { message, .. } => {
                         warn!(%message, "کنسول خطا گزارش کرد");
                     }
@@ -478,7 +514,16 @@ async fn handle_session(
     if let Some(watch) = watch.take() {
         watch.stop();
     }
-    context.sessions.fetch_sub(1, Ordering::Relaxed);
+    // A session that ends while the class lock or the broadcast is up must not
+    // leave the student staring at a dead overlay.
+    crate::overlay::dismiss();
+    crate::broadcast::dismiss();
+    crate::tray::set_broadcast(false);
+    let remaining = context
+        .sessions
+        .fetch_sub(1, Ordering::Relaxed)
+        .saturating_sub(1);
+    crate::tray::set_sessions(remaining);
     let _ = context.audit.append(
         &console_name,
         AuditAction::SessionClosed,
@@ -665,6 +710,31 @@ async fn handle_command(
                 "پایش صفحه پایان یافت",
             );
             Ok("پایش صفحه پایان یافت".to_string())
+        }
+        AgentCommand::ShowOverlay { title, body } => {
+            audit_issued(&format!("قفل کلاس: {title}"));
+            crate::overlay::show(&title, &body);
+            Ok("پوشش تمام‌صفحه نمایش داده شد".to_string())
+        }
+        AgentCommand::DismissOverlay => {
+            crate::overlay::dismiss();
+            Ok("پوشش تمام‌صفحه برداشته شد".to_string())
+        }
+        AgentCommand::MuteAudio { mute } => {
+            audit_issued(if mute {
+                "بی‌صدا کردن صدای دستگاه"
+            } else {
+                "فعال کردن صدای دستگاه"
+            });
+            match tokio::task::spawn_blocking(move || win::actions::set_system_mute(mute)).await {
+                Ok(Ok(())) => Ok(if mute {
+                    "صدای دستگاه بی‌صدا شد".to_string()
+                } else {
+                    "صدای دستگاه فعال شد".to_string()
+                }),
+                Ok(Err(err)) => Err(err),
+                Err(err) => Err(err.to_string()),
+            }
         }
     };
 

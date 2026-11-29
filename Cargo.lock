@@ -1827,6 +1827,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
+ "image",
  "netsupp-audit",
  "netsupp-core",
  "netsupp-discovery",
@@ -1841,6 +1842,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows",
 ]
 
 [[package]]

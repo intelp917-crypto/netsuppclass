@@ -57,7 +57,8 @@ $code = $state.snapshot.enrollment_code
 Start-Process .\target\debug\netsupp-agent.exe -ArgumentList '--config','.\.tmp\agent','run'
 Start-Sleep 6
 
-# تأیید دستگاه
+# در حالت کلاس (پیش‌فرض) دستگاه خودکار پذیرفته می‌شود و این بلوک لازم نیست.
+# برای حالت تأیید دستی، `require_approval: true` را در console.json بگذارید.
 $s = Invoke-RestMethod http://127.0.0.1:47830/api/state
 $dev = $s.snapshot.devices[0]
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($dev.id)/authorize" `
@@ -71,16 +72,22 @@ Invoke-WebRequest "http://127.0.0.1:47830/api/device/$($dev.id)/thumbnail" -OutF
 (Get-Item .tmp\thumb.jpg).Length   # باید > 0 باشد (در آزمون: ~11000)
 ```
 
+همین مسیر به‌صورت خودکار در `tools\e2e.ps1` اجرا می‌شود (کشف، پذیرش خودکار،
+سلامت، بندانگشتی، پخش صفحه، قفل کلاس گروهی، گزارش حضور).
+
 ### معیارهای پذیرش این آزمون
 
 - [x] دستگاه بدون وارد کردن IP پیدا می‌شود (< ۷ ثانیه)
-- [x] وضعیت اولیه «در انتظار تأیید» است و هیچ داده‌ای از آن نمایش داده نمی‌شود
-- [x] پس از تأیید: `connected = true`، `watching = true`
+- [x] دستگاه بدون هیچ تأییدی (اثبات کد ثبت) عضو کلاس می‌شود: `authorized = true`
+- [x] بلافاصله: `connected = true`، `watching = true`
 - [x] `cpu_fa`, `memory_fa`, `user`, `screen` پر می‌شوند
 - [x] `/thumbnail` کد ۲۰۰ با JPEG معتبر برمی‌گرداند
 - [x] پس از راه‌اندازی مجدد کنسول، دستگاه **بدون کد** دوباره وصل می‌شود
 - [x] رابط فارسی، RTL، تاریخ جلالی و ارقام فارسی درست رندر می‌شوند
 - [x] صفحه «درباره» نام توسعه‌دهنده/استاد/مؤسسه را دقیق نشان می‌دهد
+- [x] پخش صفحه استاد: `broadcast.active = true` و `viewers ≥ 1` (در E2E: ۸ فریم در ۴ ثانیه)
+- [x] قفل کلاس گروهی روی عامل اجرا و در حسابرسی هر دو طرف ثبت می‌شود
+- [x] `/api/attendance.csv` فایل CSV با BOM و سرستون‌های فارسی برمی‌گرداند
 
 ---
 

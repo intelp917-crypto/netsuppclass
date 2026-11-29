@@ -20,12 +20,13 @@ use serde::Deserialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::state::{AppState, DashboardEvent, ToastLevel, WatchSettings};
+use crate::state::{AppState, BroadcastSettings, DashboardEvent, ToastLevel, WatchSettings};
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const STYLES_CSS: &str = include_str!("../assets/styles.css");
 const APP_JS: &str = include_str!("../assets/app.js");
 const FONT_WOFF2: &[u8] = include_bytes!("../assets/vazirmatn.woff2");
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -33,12 +34,16 @@ pub fn router(state: AppState) -> Router {
         .route("/assets/styles.css", get(styles))
         .route("/assets/app.js", get(app_js))
         .route("/assets/vazirmatn.woff2", get(font))
+        .route("/assets/logo.png", get(logo))
         .route("/api/state", get(state_json))
         .route("/api/events", get(events))
         .route("/api/audit", get(audit))
         .route("/api/diagnostics", get(diagnostics))
         .route("/api/enrollment/rotate", post(rotate_code))
+        .route("/api/broadcast", post(set_broadcast))
         .route("/api/device/{id}/command", post(device_command))
+        .route("/api/group/command", post(group_command))
+        .route("/api/attendance.csv", get(attendance_csv))
         .route("/api/device/{id}/authorize", post(device_authorize))
         .route("/api/device/{id}/block", post(device_block))
         .route("/api/device/{id}/rename", post(device_rename))
@@ -84,25 +89,20 @@ async fn font() -> impl IntoResponse {
     )
 }
 
+async fn logo() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000")),
+        ],
+        LOGO_PNG,
+    )
+}
+
 async fn state_json(State(state): State<AppState>) -> impl IntoResponse {
-    let devices = state.device_views();
-    Json(serde_json::json!({
-        "snapshot": {
-            "about": netsupp_core::version::AboutInfo::official(),
-            "devices": devices,
-            "stats": state.stats(&devices),
-            "network": state.snapshot().network,
-            "enrollment_code": state.trust.current_code(),
-            "capabilities": state.capabilities,
-            "profile_fa": state.snapshot().profile_fa,
-            "os_fa": state.snapshot().os_fa,
-            "driver_fa": state.snapshot().driver_fa,
-            "service_fa": state.snapshot().service_fa,
-            "started_fa": state.snapshot().started_fa,
-            "classrooms": state.classrooms(),
-            "now_fa": netsupp_localization::now_fa(),
-        }
-    }))
+    // One snapshot per request: the old version built six of them (each hitting
+    // SQLite) just to fill one JSON object.
+    Json(serde_json::json!({ "snapshot": state.snapshot() }))
 }
 
 async fn events(State(state): State<AppState>) -> Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>> {
@@ -432,6 +432,42 @@ async fn device_thumbnail(
 }
 
 #[derive(Deserialize)]
+struct BroadcastBody {
+    active: bool,
+    width: Option<u16>,
+    fps: Option<u8>,
+    quality: Option<u8>,
+}
+
+async fn set_broadcast(
+    State(state): State<AppState>,
+    Json(body): Json<BroadcastBody>,
+) -> Response {
+    let fallback = BroadcastSettings::DEFAULT;
+    let settings = BroadcastSettings {
+        width: body.width.unwrap_or(fallback.width),
+        fps: body.fps.unwrap_or(fallback.fps),
+        quality: body.quality.unwrap_or(fallback.quality),
+    }
+    .clamped();
+    state.set_broadcast(body.active, Some(settings));
+    let _ = state.audit.append(
+        "استاد",
+        if body.active {
+            AuditAction::BroadcastStarted
+        } else {
+            AuditAction::BroadcastStopped
+        },
+        None,
+        &format!(
+            "{}×{} پیکسل، {} فریم بر ثانیه، کیفیت {}",
+            settings.width, settings.width, settings.fps, settings.quality
+        ),
+    );
+    Json(state.broadcast_view()).into_response()
+}
+
+#[derive(Deserialize)]
 struct CommandBody {
     command: String,
     title: Option<String>,
@@ -456,22 +492,10 @@ async fn device_command(
     };
 
     let command = match payload.command.as_str() {
-        "message" => AgentCommand::ShowMessage {
-            title: payload.title.unwrap_or_else(|| "پیام استاد".into()),
-            body: payload.body.unwrap_or_default(),
-            timeout_secs: payload.timeout_secs.unwrap_or(0),
+        value => match build_command(value, &payload) {
+            Ok(command) => command,
+            Err(message) => return bad_request(&message),
         },
-        "lock" => AgentCommand::LockSession,
-        "logoff" => AgentCommand::Logoff,
-        "shutdown" => AgentCommand::Shutdown {
-            delay_secs: payload.delay_secs.unwrap_or(0),
-        },
-        "restart" => AgentCommand::Restart {
-            delay_secs: payload.delay_secs.unwrap_or(0),
-        },
-        "inventory" => AgentCommand::RequestInventory,
-        "ping" => AgentCommand::Ping,
-        other => return bad_request(&format!("فرمان ناشناخته: {other}")),
     };
 
     let request = CommandRequest {
@@ -566,6 +590,184 @@ async fn rotate_code(State(state): State<AppState>) -> impl IntoResponse {
 fn next_id() -> u32 {
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One place that translates the UI's command names into protocol commands, so
+/// the single-device and group endpoints can never drift apart.
+fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, String> {
+    let command = match name {
+        "message" => AgentCommand::ShowMessage {
+            title: payload
+                .title
+                .clone()
+                .unwrap_or_else(|| "پیام استاد".into()),
+            body: payload.body.clone().unwrap_or_default(),
+            timeout_secs: payload.timeout_secs.unwrap_or(0),
+        },
+        "overlay" => AgentCommand::ShowOverlay {
+            title: payload
+                .title
+                .clone()
+                .unwrap_or_else(|| "کلاس در حالت قفل است".into()),
+            body: payload.body.clone().unwrap_or_else(|| {
+                "لطفاً به صفحه استاد توجه کنید. این پوشش تا پایان کلاس روی صفحه می‌ماند.".into()
+            }),
+        },
+        "overlay_off" => AgentCommand::DismissOverlay,
+        "mute" => AgentCommand::MuteAudio { mute: true },
+        "unmute" => AgentCommand::MuteAudio { mute: false },
+        "lock" => AgentCommand::LockSession,
+        "logoff" => AgentCommand::Logoff,
+        "shutdown" => AgentCommand::Shutdown {
+            delay_secs: payload.delay_secs.unwrap_or(0),
+        },
+        "restart" => AgentCommand::Restart {
+            delay_secs: payload.delay_secs.unwrap_or(0),
+        },
+        "inventory" => AgentCommand::RequestInventory,
+        "ping" => AgentCommand::Ping,
+        other => return Err(format!("فرمان ناشناخته: {other}")),
+    };
+    Ok(command)
+}
+
+#[derive(Deserialize)]
+struct GroupBody {
+    /// Device ids the teacher ticked. Empty means "every connected device".
+    #[serde(default)]
+    ids: Vec<String>,
+    command: String,
+    title: Option<String>,
+    body: Option<String>,
+    timeout_secs: Option<u32>,
+    delay_secs: Option<u32>,
+}
+
+/// One teacher click applies an action to many students at once. The command is
+/// built once, then sent independently to every session, so one dead link never
+/// stops the rest of the class.
+async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupBody>) -> Response {
+    if payload.ids.len() > 256 {
+        return bad_request("تعداد دستگاه‌ها بیش از حد مجاز است");
+    }
+    let command = match build_command(
+        &payload.command,
+        &CommandBody {
+            command: payload.command.clone(),
+            title: payload.title.clone(),
+            body: payload.body.clone(),
+            timeout_secs: payload.timeout_secs,
+            delay_secs: payload.delay_secs,
+        },
+    ) {
+        Ok(command) => command,
+        Err(message) => return bad_request(&message),
+    };
+
+    let targets: Vec<DeviceId> = if payload.ids.is_empty() {
+        state
+            .device_views()
+            .into_iter()
+            .filter(|device| device.authorized && device.connected)
+            .filter_map(|device| DeviceId::from_hex(&device.id).ok())
+            .collect()
+    } else {
+        payload
+            .ids
+            .iter()
+            .filter_map(|id| parse_device(id))
+            .collect()
+    };
+    if targets.is_empty() {
+        return conflict("هیچ دستگاه متصلی برای اجرای این فرمان وجود ندارد");
+    }
+
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+    for device in &targets {
+        if !state.is_authorized(device) {
+            failed += 1;
+            continue;
+        }
+        let Some(sender) = state.sender(device) else {
+            failed += 1;
+            continue;
+        };
+        let request = CommandRequest {
+            id: next_id(),
+            command: command.clone(),
+        };
+        if sender.send(Message::Command(request)).await.is_ok() {
+            sent += 1;
+            state.with_runtime(device, |rt| {
+                rt.last_command = Some("در حال اجرا…".into());
+            });
+            state.broadcast_device(*device);
+        } else {
+            failed += 1;
+        }
+    }
+
+    let _ = state.audit.append(
+        "استاد",
+        AuditAction::CommandIssued,
+        None,
+        &format!(
+            "فرمان گروهی {command:?} برای {sent} دستگاه (ناموفق: {failed})"
+        ),
+    );
+    Json(serde_json::json!({ "ok": true, "sent": sent, "failed": failed })).into_response()
+}
+
+/// Attendance sheet for the current class. UTF-8 with a BOM so Excel shows the
+/// Persian headers correctly, and Jalali dates in the rows.
+async fn attendance_csv(State(state): State<AppState>) -> Response {
+    let now = netsupp_core::jalali::unix_seconds_now();
+    let date = netsupp_core::jalali::from_unix_seconds(now);
+    let mut csv = String::from(
+        "ردیف,نام دستگاه,دانش‌آموز,وضعیت,متصل,نشانی شبکه,سیستم‌عامل,در حال پایش,آخرین فعالیت,نسخه عامل\n",
+    );
+    for (index, device) in state.device_views().into_iter().enumerate() {
+        let row = [
+            (index + 1).to_string(),
+            device.name,
+            device.student,
+            device.presence_fa,
+            if device.connected { "بله" } else { "خیر" }.to_string(),
+            device.ip,
+            device.os,
+            if device.watching { "بله" } else { "خیر" }.to_string(),
+            device.last_seen_fa,
+            device.agent_version,
+        ];
+        csv.push_str(
+            &row.iter()
+                .map(|field| format!("\"{}\"", field.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push('\n');
+    }
+    let filename = format!("attendance-{}-{}.csv", date.year, date.month);
+    let mut body = String::with_capacity(csv.len() + 3);
+    body.push('\u{feff}');
+    body.push_str(&csv);
+    let body = body.into_bytes();
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/csv; charset=utf-8"),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+                    .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Reject cross-origin mutations. A browser page on any other origin gets a 403

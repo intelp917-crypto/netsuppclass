@@ -14,6 +14,7 @@
 //! development and for lab machines where the teacher uses a browser.
 
 mod api;
+mod broadcast;
 mod state;
 mod trust;
 
