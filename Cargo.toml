@@ -12,6 +12,7 @@ members = [
     "crates/netsupp-localization",
     "apps/netsupp-agent",
     "apps/netsupp-console",
+    "apps/netsupp-setup",
 ]
 # The kernel driver is a *separate* cargo workspace: it needs the WDK and cannot
 # be built with a plain MSVC Rust toolchain. See drivers/README.md.

@@ -1,0 +1,1461 @@
+//! The setup window: a minimal, RTL, GDI+ drawn wizard.
+//!
+//! One screen: choose “teacher” or “student”, type the class code, install.
+//! Everything is drawn with GDI+ (correct Persian shaping, antialiasing) into a
+//! plain Win32 window, so the installer stays a small native binary and never
+//! opens a browser, PowerShell or a console.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use windows::core::{PCWSTR, w};
+use windows::Win32::Foundation::{
+    HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, EndPaint,
+    FF_DONTCARE, HDC, InvalidateRect, OUT_TT_PRECIS, PAINTSTRUCT,
+};
+use windows::Win32::Graphics::GdiPlus::{
+    FillModeAlternate, FontStyleBold, FontStyleRegular, GdiplusStartup, GdiplusStartupInput, GpBrush,
+    GpFont, GpFontFamily, GpGraphics, GpImage, GpPath, GpPen, GpSolidFill, GpStringFormat, GdipAddPathArc,
+    GdipClosePathFigure, GdipCreateBitmapFromFile, GdipCreateFont, GdipCreateFontFamilyFromName,
+    GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat,
+    GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath,
+    GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawLine,
+    GdipDrawPath, GdipDrawString, GdipFillEllipse, GdipFillPath, GdipGraphicsClear,
+    GdipSetInterpolationMode, GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatFlags,
+    GdipSetStringFormatLineAlign, GdipSetTextRenderingHint, InterpolationModeHighQualityBicubic,
+    RectF, SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar, StringAlignmentNear,
+    StringFormatFlagsDirectionRightToLeft, StringFormatFlagsNoWrap,
+    TextRenderingHintAntiAliasGridFit, UnitPixel,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DispatchMessageW, ES_AUTOHSCROLL, ES_CENTER, ES_UPPERCASE, GWLP_USERDATA, GetClientRect,
+    GetMessageW, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
+    IDC_HAND, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOW,
+    SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE,
+    WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_TIMER, WNDCLASSW,
+    WINDOW_STYLE, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_SYSMENU, WS_VISIBLE,
+};
+
+use crate::install::{Role, VERSION};
+
+pub const LOGICAL_W: f32 = 760.0;
+pub const LOGICAL_H: f32 = 560.0;
+const EDIT_ID: usize = 101;
+const TIMER_ID: usize = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Install,
+    Uninstall,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Idle,
+    Working,
+    Done,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hit {
+    TeacherCard,
+    StudentCard,
+    Install,
+    Cancel,
+    Finish,
+}
+
+pub struct Job {
+    pub percent: u8,
+    pub label: String,
+    pub result: Option<Result<(), String>>,
+}
+
+pub struct Ui {
+    pub mode: Mode,
+    pub role: Role,
+    pub phase: Phase,
+    pub percent: u8,
+    pub status: String,
+    pub error: Option<String>,
+    pub hover: Option<Hit>,
+    pub code: String,
+    pub install_dir: PathBuf,
+    pub payload_dir: PathBuf,
+    pub logo: Option<PathBuf>,
+    pub icon: Option<PathBuf>,
+    pub dpi: f32,
+    pub edit: HWND,
+    pub job: Arc<Mutex<Job>>,
+    pub purge: bool,
+    preview: bool,
+}
+
+impl Ui {
+    pub fn new(
+        mode: Mode,
+        role: Role,
+        install_dir: PathBuf,
+        payload_dir: PathBuf,
+        purge: bool,
+    ) -> Self {
+        let mut logo_candidates: Vec<PathBuf> = ["National_University_of_Skills.png", "logo.png"]
+            .iter()
+            .map(|name| payload_dir.join(name))
+            .collect();
+        if let Ok(cwd) = std::env::current_dir() {
+            logo_candidates.push(cwd.join("National_University_of_Skills.png"));
+        }
+        logo_candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../National_University_of_Skills.png"),
+        );
+        let logo = logo_candidates.into_iter().find(|path| path.is_file());
+        let icon = payload_dir.join("netsupp.ico");
+        Self {
+            mode,
+            role,
+            phase: Phase::Idle,
+            percent: 0,
+            status: String::new(),
+            error: None,
+            hover: None,
+            code: String::new(),
+            install_dir,
+            payload_dir,
+            logo,
+            icon: icon.is_file().then_some(icon),
+            dpi: 96.0,
+            edit: HWND::default(),
+            job: Arc::new(Mutex::new(Job {
+                percent: 0,
+                label: String::new(),
+                result: None,
+            })),
+            purge,
+            preview: false,
+        }
+    }
+
+    pub fn preview(mode: Mode, role: Role, phase: Phase, percent: u8) -> Self {
+        let mut ui = Ui::new(
+            mode,
+            role,
+            PathBuf::from(r"C:\Program Files\NetSupp"),
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(PathBuf::from))
+                .unwrap_or_default(),
+            false,
+        );
+        ui.phase = phase;
+        ui.percent = percent;
+        ui.preview = true;
+        if matches!(phase, Phase::Working) {
+            ui.status = "در حال نصب…".into();
+        }
+        ui
+    }
+
+    fn code_valid(&self) -> bool {
+        self.code.len() == 6 && self.code.chars().all(|c| c.is_ascii_alphanumeric())
+    }
+
+    fn can_install(&self) -> bool {
+        self.mode == Mode::Uninstall || !self.role.is_student() || self.code_valid()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GDI+ drawing helpers
+// ---------------------------------------------------------------------------
+
+const BG: u32 = 0xFFFF_FFFF;
+const INK: u32 = 0xFF10_233B;
+const MUTED: u32 = 0xFF6B_7A90;
+const FAINT: u32 = 0xFF9A_A7B8;
+const LINE: u32 = 0xFFE6_ECF4;
+const BORDER: u32 = 0xFFDC_E4EF;
+const BLUE: u32 = 0xFF1E_5FB4;
+const BLUE_DARK: u32 = 0xFF17_509C;
+const BLUE_SOFT: u32 = 0xFFF2_F7FF;
+const FIELD_SOFT: u32 = 0xFFF7_F9FC;
+const GREEN: u32 = 0xFF14_946B;
+const RED: u32 = 0xFFC9_483F;
+
+#[derive(Clone, Copy)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+unsafe fn set_quality(g: *mut GpGraphics) {
+    unsafe {
+        let _ = GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+        let _ = GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+        let _ = GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+    }
+}
+
+unsafe fn brush(color: u32) -> *mut GpBrush {
+    let mut b: *mut GpSolidFill = std::ptr::null_mut();
+    unsafe {
+        let _ = GdipCreateSolidFill(color, &mut b);
+    }
+    b.cast()
+}
+
+unsafe fn delete_brush(b: *mut GpBrush) {
+    if !b.is_null() {
+        unsafe {
+            let _ = GdipDeleteBrush(b);
+        }
+    }
+}
+
+unsafe fn text(
+    g: *mut GpGraphics,
+    value: &str,
+    size: f32,
+    bold: bool,
+    color: u32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    align: Align,
+    rtl: bool,
+) {
+    if value.is_empty() || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    unsafe {
+        let mut family: *mut GpFontFamily = std::ptr::null_mut();
+        let family_name = w!("Segoe UI");
+        if GdipCreateFontFamilyFromName(family_name, std::ptr::null_mut(), &mut family).0 != 0 {
+            return;
+        }
+        let mut font: *mut GpFont = std::ptr::null_mut();
+        let style = if bold { FontStyleBold.0 } else { FontStyleRegular.0 };
+        if GdipCreateFont(family, size, style, UnitPixel, &mut font).0 != 0 {
+            let _ = GdipDeleteFontFamily(family);
+            return;
+        }
+        let mut format: *mut GpStringFormat = std::ptr::null_mut();
+        let _ = GdipCreateStringFormat(0, 0, &mut format);
+        let mut flags = StringFormatFlagsNoWrap.0;
+        if rtl {
+            flags |= StringFormatFlagsDirectionRightToLeft.0;
+        }
+        let _ = GdipSetStringFormatFlags(format, flags);
+        let alignment = match align {
+            Align::Center => StringAlignmentCenter,
+            Align::Right => {
+                if rtl {
+                    StringAlignmentNear
+                } else {
+                    StringAlignmentFar
+                }
+            }
+            Align::Left => {
+                if rtl {
+                    StringAlignmentFar
+                } else {
+                    StringAlignmentNear
+                }
+            }
+        };
+        let _ = GdipSetStringFormatAlign(format, alignment);
+        let _ = GdipSetStringFormatLineAlign(format, StringAlignmentNear);
+        let b = brush(color);
+        let utf16: Vec<u16> = value.encode_utf16().collect();
+        let rect = RectF {
+            X: x,
+            Y: y,
+            Width: w,
+            Height: h,
+        };
+        let _ = GdipDrawString(
+            g,
+            PCWSTR(utf16.as_ptr()),
+            utf16.len() as i32,
+            font,
+            &rect,
+            format,
+            b,
+        );
+        delete_brush(b);
+        let _ = GdipDeleteStringFormat(format);
+        let _ = GdipDeleteFont(font);
+        let _ = GdipDeleteFontFamily(family);
+    }
+}
+
+unsafe fn rounded(
+    g: *mut GpGraphics,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    fill: Option<u32>,
+    stroke: Option<(u32, f32)>,
+) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    unsafe {
+        let mut path: *mut GpPath = std::ptr::null_mut();
+        if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
+            return;
+        }
+        let d = (r * 2.0).min(w).min(h);
+        let _ = GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+        let _ = GdipAddPathArc(path, x + w - d, y, d, d, 270.0, 90.0);
+        let _ = GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+        let _ = GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+        let _ = GdipClosePathFigure(path);
+
+        if let Some(color) = fill {
+            let b = brush(color);
+            let _ = GdipFillPath(g, b, path);
+            delete_brush(b);
+        }
+        if let Some((color, width)) = stroke {
+            let mut pen: *mut GpPen = std::ptr::null_mut();
+            if GdipCreatePen1(color, width, UnitPixel, &mut pen).0 == 0 {
+                let _ = GdipDrawPath(g, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+        }
+        let _ = GdipDeletePath(path);
+    }
+}
+
+unsafe fn circle(g: *mut GpGraphics, x: f32, y: f32, d: f32, fill: u32) {
+    unsafe {
+        let b = brush(fill);
+        let _ = GdipFillEllipse(g, b, x, y, d, d);
+        delete_brush(b);
+    }
+}
+
+unsafe fn line(
+    g: *mut GpGraphics,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    width: f32,
+    color: u32,
+) {
+    unsafe {
+        let mut pen: *mut GpPen = std::ptr::null_mut();
+        if GdipCreatePen1(color, width, UnitPixel, &mut pen).0 == 0 {
+            let _ = GdipDrawLine(g, pen, x1, y1, x2, y2);
+            let _ = GdipDeletePen(pen);
+        }
+    }
+}
+
+unsafe fn logo_at(g: *mut GpGraphics, path: &std::path::Path, x: i32, y: i32, w: i32, h: i32) {
+    unsafe {
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut image = std::ptr::null_mut();
+        if GdipCreateBitmapFromFile(PCWSTR(wide_path.as_ptr()), &mut image).0 != 0 {
+            return;
+        }
+        let image: *mut GpImage = image.cast();
+        let _ = GdipDrawImageRectI(g, image, x, y, w, h);
+        let _ = GdipDisposeImage(image);
+    }
+}
+
+use std::os::windows::ffi::OsStrExt;
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+
+fn fa_digits(input: &str) -> String {
+    input
+        .chars()
+        .map(|ch| match ch {
+            '0'..='9' => char::from_u32(0x06F0 + (ch as u32 - '0' as u32)).unwrap_or(ch),
+            '.' => '٫',
+            other => other,
+        })
+        .collect()
+}
+
+unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
+    let k = |v: f32| v * scale;
+    unsafe {
+        let mut g: *mut GpGraphics = std::ptr::null_mut();
+        if GdipCreateFromHDC(hdc, &mut g).0 != 0 {
+            return;
+        }
+        set_quality(g);
+        let _ = GdipGraphicsClear(g, BG);
+
+        // header -----------------------------------------------------------------
+        if let Some(logo) = &ui.logo {
+            logo_at(g, logo, k(674.0) as i32, k(24.0) as i32, k(46.0) as i32, k(54.0) as i32);
+        }
+        let title = if ui.mode == Mode::Uninstall {
+            "حذف نت‌ساپ کلاس"
+        } else {
+            "نصب نت‌ساپ کلاس"
+        };
+        text(g, title, k(25.0), true, INK, k(40.0), k(24.0), k(614.0), k(38.0), Align::Right, true);
+        text(
+            g,
+            "دانشگاه ملی مهارت — سامانه مدیریت کلاس درس",
+            k(12.5),
+            false,
+            MUTED,
+            k(40.0),
+            k(62.0),
+            k(614.0),
+            k(22.0),
+            Align::Right,
+            true,
+        );
+        rounded(g, k(40.0), k(99.0), k(680.0), k(1.0), 0.5, Some(LINE), None);
+
+        if ui.phase == Phase::Done {
+            draw_done(g, k, ui);
+            let _ = GdipDeleteGraphics(g);
+            return;
+        }
+
+        if ui.mode == Mode::Uninstall {
+            draw_uninstall(g, k, ui);
+        } else {
+        // role selection ---------------------------------------------------------
+        text(
+            g,
+            "این رایانه چه نقشی دارد؟",
+            k(12.5),
+            false,
+            MUTED,
+            k(40.0),
+            k(120.0),
+            k(680.0),
+            k(22.0),
+            Align::Right,
+            true,
+        );
+        draw_card(g, k, ui, Role::Teacher, 388.0);
+        draw_card(g, k, ui, Role::Student, 40.0);
+
+        if ui.role.is_student() {
+            text(
+                g,
+                "کد ثبت کلاس",
+                k(12.5),
+                false,
+                MUTED,
+                k(40.0),
+                k(262.0),
+                k(680.0),
+                k(22.0),
+                Align::Right,
+                true,
+            );
+            let invalid = !ui.code.is_empty() && !ui.code_valid();
+            let border = if invalid { RED } else { BORDER };
+            rounded(g, k(40.0), k(284.0), k(680.0), k(52.0), k(12.0), Some(BG), Some((border, k(1.0))));
+            if ui.preview && ui.code.is_empty() {
+                text(
+                    g,
+                    "ABC123",
+                    k(19.0),
+                    false,
+                    0xFFB8_C4D4,
+                    k(52.0),
+                    k(292.0),
+                    k(656.0),
+                    k(30.0),
+                    Align::Center,
+                    false,
+                );
+            }
+            text(
+                g,
+                if invalid {
+                    "کد باید دقیقاً شش نویسه انگلیسی باشد."
+                } else {
+                    "شش نویسه؛ آن را از کنسول استاد بگیرید."
+                },
+                k(11.0),
+                false,
+                if invalid { RED } else { FAINT },
+                k(40.0),
+                k(344.0),
+                k(680.0),
+                k(20.0),
+                Align::Right,
+                true,
+            );
+        } else {
+            rounded(
+                g,
+                k(40.0),
+                k(284.0),
+                k(680.0),
+                k(88.0),
+                k(12.0),
+                Some(FIELD_SOFT),
+                Some((LINE, k(1.0))),
+            );
+            text(
+                g,
+                "کنسول مدیریت کلاس روی این رایانه نصب می‌شود.",
+                k(12.5),
+                false,
+                0xFF37_4759,
+                k(60.0),
+                k(302.0),
+                k(640.0),
+                k(24.0),
+                Align::Right,
+                true,
+            );
+            text(
+                g,
+                "دستگاه‌های دانش‌آموز خودکار پیدا می‌شوند؛ پخش صفحه، قفل کلاس و گزارش حضور در دسترس است.",
+                k(11.5),
+                false,
+                MUTED,
+                k(60.0),
+                k(330.0),
+                k(640.0),
+                k(24.0),
+                Align::Right,
+                true,
+            );
+        }
+
+        }
+
+        // status + progress ------------------------------------------------------
+        let status = if let Some(error) = &ui.error {
+            error.clone()
+        } else if !ui.status.is_empty() {
+            ui.status.clone()
+        } else {
+            String::new()
+        };
+        let status_color = if ui.error.is_some() { RED } else { MUTED };
+        text(
+            g,
+            &status,
+            k(12.0),
+            false,
+            status_color,
+            k(40.0),
+            k(400.0),
+            k(680.0),
+            k(22.0),
+            Align::Right,
+            true,
+        );
+        if ui.phase == Phase::Working {
+            rounded(g, k(40.0), k(424.0), k(680.0), k(6.0), k(3.0), Some(0xFFE9_EFF7), None);
+            let filled = (680.0 * (ui.percent as f32 / 100.0)).max(6.0);
+            rounded(g, k(40.0), k(424.0), k(filled), k(6.0), k(3.0), Some(BLUE), None);
+        }
+
+        // buttons ----------------------------------------------------------------
+        let install_hover = ui.hover == Some(Hit::Install) && ui.can_install();
+        let label = if ui.mode == Mode::Uninstall { "حذف" } else { "نصب" };
+        let enabled = ui.can_install();
+        let fill = if !enabled {
+            0xFFE7_ECF3
+        } else if install_hover {
+            BLUE_DARK
+        } else {
+            BLUE
+        };
+        if ui.mode == Mode::Uninstall {
+            // Deleting is destructive: make the primary action unmistakably red.
+            rounded(g, k(544.0), k(460.0), k(176.0), k(46.0), k(12.0), Some(if install_hover { 0xFFA9_342C } else { RED }), None);
+        } else {
+            rounded(g, k(544.0), k(460.0), k(176.0), k(46.0), k(12.0), Some(fill), None);
+        }
+        if ui.phase == Phase::Working {
+            text(
+                g,
+                "در حال انجام…",
+                k(13.5),
+                false,
+                MUTED,
+                k(544.0),
+                k(471.0),
+                k(176.0),
+                k(26.0),
+                Align::Center,
+                true,
+            );
+        } else {
+            text(
+                g,
+                label,
+                k(14.5),
+                true,
+                if enabled { 0xFFFF_FFFF } else { 0xFF93_A0B2 },
+                k(544.0),
+                k(470.0),
+                k(176.0),
+                k(30.0),
+                Align::Center,
+                true,
+            );
+        }
+        let cancel_hover = ui.hover == Some(Hit::Cancel);
+        rounded(
+            g,
+            k(420.0),
+            k(460.0),
+            k(112.0),
+            k(46.0),
+            k(12.0),
+            Some(if cancel_hover { 0xFFF2_F6FB } else { BG }),
+            Some((BORDER, k(1.0))),
+        );
+        text(
+            g,
+            "انصراف",
+            k(13.0),
+            false,
+            MUTED,
+            k(420.0),
+            k(471.0),
+            k(112.0),
+            k(26.0),
+            Align::Center,
+            true,
+        );
+
+        draw_footer(g, k);
+        let _ = GdipDeleteGraphics(g);
+    }
+}
+
+/// Draw one frame into an offscreen DC (used by `--render-preview`).
+pub fn paint_for_preview(hdc: HDC, width: i32, height: i32, scale: f32, ui: &Ui) {
+    unsafe { paint(hdc, width, height, scale, ui) }
+}
+
+unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32) {
+    unsafe {
+        text(
+            g,
+            &fa_digits(&format!("نسخه {VERSION}")),
+            k(10.5),
+            false,
+            FAINT,
+            k(40.0),
+            k(524.0),
+            k(300.0),
+            k(18.0),
+            Align::Left,
+            true,
+        );
+        text(
+            g,
+            "دانشگاه ملی مهارت",
+            k(10.5),
+            false,
+            FAINT,
+            k(420.0),
+            k(524.0),
+            k(300.0),
+            k(18.0),
+            Align::Right,
+            true,
+        );
+    }
+}
+
+unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: Role, x: f32) {
+    let y = 150.0;
+    let w = 332.0;
+    let h = 96.0;
+    let selected = ui.role == role;
+    let hovered = ui.hover
+        == Some(match role {
+            Role::Teacher => Hit::TeacherCard,
+            Role::Student => Hit::StudentCard,
+        });
+    let fill = if selected {
+        BLUE_SOFT
+    } else if hovered {
+        0xFFFB_FCFE
+    } else {
+        BG
+    };
+    let stroke = if selected { BLUE } else { BORDER };
+    unsafe {
+        rounded(
+            g,
+            k(x),
+            k(y),
+            k(w),
+            k(h),
+            k(14.0),
+            Some(fill),
+            Some((stroke, k(if selected { 2.0 } else { 1.0 }))),
+        );
+
+        // selection dot on the visual left
+        let dot = k(20.0);
+        if selected {
+            circle(g, k(x + 18.0), k(y + 18.0), dot, BLUE);
+            line(
+                g,
+                k(x + 23.0),
+                k(y + 28.0),
+                k(x + 27.0),
+                k(y + 32.0),
+                k(2.2),
+                0xFFFF_FFFF,
+            );
+            line(
+                g,
+                k(x + 27.0),
+                k(y + 32.0),
+                k(x + 34.0),
+                k(y + 24.0),
+                k(2.2),
+                0xFFFF_FFFF,
+            );
+        } else {
+            rounded(
+                g,
+                k(x + 18.0),
+                k(y + 18.0),
+                dot,
+                dot,
+                dot / 2.0,
+                Some(BG),
+                Some((0xFFCB_D5E3, k(1.5))),
+            );
+        }
+
+        let (title, desc) = match role {
+            Role::Teacher => ("استاد", "کنسول مدیریت، پایش و پخش صفحه"),
+            Role::Student => ("دانش‌آموز", "عامل پس‌زمینه در سینی سیستم"),
+        };
+        text(
+            g,
+            title,
+            k(15.0),
+            true,
+            INK,
+            k(x + 46.0),
+            k(y + 16.0),
+            k(w - 64.0),
+            k(26.0),
+            Align::Right,
+            true,
+        );
+        text(
+            g,
+            desc,
+            k(11.5),
+            false,
+            MUTED,
+            k(x + 46.0),
+            k(y + 46.0),
+            k(w - 64.0),
+            k(38.0),
+            Align::Right,
+            true,
+        );
+    }
+}
+
+unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
+    unsafe {
+        text(
+            g,
+            "این برنامه از این رایانه حذف می‌شود.",
+            k(12.5),
+            false,
+            MUTED,
+            k(40.0),
+            k(120.0),
+            k(680.0),
+            k(22.0),
+            Align::Right,
+            true,
+        );
+        rounded(
+            g,
+            k(40.0),
+            k(150.0),
+            k(680.0),
+            k(110.0),
+            k(14.0),
+            Some(FIELD_SOFT),
+            Some((LINE, k(1.0))),
+        );
+        text(
+            g,
+            "نگهبان سامانه‌ای، میان‌برها و قواعد فایروال حذف می‌شوند.",
+            k(12.5),
+            false,
+            0xFF37_4759,
+            k(60.0),
+            k(170.0),
+            k(640.0),
+            k(24.0),
+            Align::Right,
+            true,
+        );
+        text(
+            g,
+            if ui.purge {
+                "داده‌های ثبت و گزارش‌ها هم پاک می‌شوند."
+            } else {
+                "داده‌های ثبت و گزارش‌ها نگه داشته می‌شوند."
+            },
+            k(11.5),
+            false,
+            MUTED,
+            k(60.0),
+            k(200.0),
+            k(640.0),
+            k(24.0),
+            Align::Right,
+            true,
+        );
+
+    }
+}
+
+unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
+    unsafe {
+        let cx = LOGICAL_W / 2.0;
+        let d = 92.0;
+        let green = ui.mode == Mode::Uninstall;
+        circle(g, k(cx - d / 2.0), k(196.0), k(d), if green { RED } else { GREEN });
+        line(
+            g,
+            k(cx - 18.0),
+            k(242.0),
+            k(cx - 5.0),
+            k(255.0),
+            k(6.0),
+            0xFFFF_FFFF,
+        );
+        line(
+            g,
+            k(cx - 5.0),
+            k(255.0),
+            k(cx + 20.0),
+            k(228.0),
+            k(6.0),
+            0xFFFF_FFFF,
+        );
+
+        let title = if ui.mode == Mode::Uninstall {
+            "حذف کامل شد"
+        } else {
+            "نصب کامل شد"
+        };
+        text(g, title, k(25.0), true, INK, k(40.0), k(308.0), k(680.0), k(38.0), Align::Center, true);
+        let body = match (ui.mode, ui.role) {
+            (Mode::Uninstall, _) => "برنامه حذف شد. اگر داده‌ها را نگه داشته‌اید، در ProgramData\\NetSupp باقی مانده‌اند.".to_string(),
+            (_, Role::Teacher) => "کنسول استاد نصب شد. از میان‌بر «نت‌ساپ کلاس» روی میزکار اجرا کنید.".to_string(),
+            (_, Role::Student) => "عامل دانش‌آموز نصب و اجرا شد؛ فقط در سینی سیستم دیده می‌شود و بدون تأیید مدیریت می‌شود.".to_string(),
+        };
+        text(g, &body, k(12.5), false, MUTED, k(80.0), k(352.0), k(600.0), k(46.0), Align::Center, true);
+
+        let hovered = ui.hover == Some(Hit::Finish);
+        rounded(
+            g,
+            k(cx - 88.0),
+            k(436.0),
+            k(176.0),
+            k(46.0),
+            k(12.0),
+            Some(if hovered { BLUE_DARK } else { BLUE }),
+            None,
+        );
+        text(
+            g,
+            "پایان",
+            k(14.5),
+            true,
+            0xFFFF_FFFF,
+            k(cx - 88.0),
+            k(446.0),
+            k(176.0),
+            k(30.0),
+            Align::Center,
+            true,
+        );
+        draw_footer(g, k);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// layout + hit testing
+// ---------------------------------------------------------------------------
+
+fn hit_at(ui: &Ui, x: f32, y: f32) -> Option<Hit> {
+    if ui.phase == Phase::Working {
+        return None;
+    }
+    if ui.phase == Phase::Done {
+        return if inside(x, y, LOGICAL_W / 2.0 - 88.0, 436.0, 176.0, 46.0) {
+            Some(Hit::Finish)
+        } else {
+            None
+        };
+    }
+    if inside(x, y, 388.0, 150.0, 332.0, 96.0) {
+        return Some(Hit::TeacherCard);
+    }
+    if inside(x, y, 40.0, 150.0, 332.0, 96.0) {
+        return Some(Hit::StudentCard);
+    }
+    if inside(x, y, 544.0, 460.0, 176.0, 46.0) {
+        return Some(Hit::Install);
+    }
+    if inside(x, y, 420.0, 460.0, 112.0, 46.0) {
+        return Some(Hit::Cancel);
+    }
+    None
+}
+
+fn inside(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32) -> bool {
+    x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+}
+
+// ---------------------------------------------------------------------------
+// window
+// ---------------------------------------------------------------------------
+
+const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
+const WM_DPICHANGED_MSG: u32 = 0x02E0;
+const TRACKMOUSEEVENT_TME_LEAVE: u32 = 0x0000_0002;
+
+#[repr(C)]
+struct TrackMouseEventData {
+    cb_size: u32,
+    flags: u32,
+    hwnd: HWND,
+    hover_time: u32,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn TrackMouseEvent(event: *mut TrackMouseEventData) -> windows::core::BOOL;
+}
+
+fn ui_ptr(hwnd: HWND) -> *mut Ui {
+    unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Ui }
+}
+
+unsafe fn sync_edit(ui: &mut Ui, hwnd: HWND) {
+    let scale = ui.dpi / 96.0;
+    let visible = ui.phase == Phase::Idle && ui.mode == Mode::Install && ui.role.is_student();
+    unsafe {
+        let _ = ShowWindow(ui.edit, if visible { SW_SHOW } else { SW_HIDE });
+        if visible {
+            let rect = (
+                (42.0 * scale) as i32,
+                (286.0 * scale) as i32,
+                ((680.0 - 4.0) * scale) as i32,
+                ((52.0 - 4.0) * scale) as i32,
+            );
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                ui.edit,
+                None,
+                rect.0,
+                rect.1,
+                rect.2,
+                rect.3,
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+            );
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+unsafe fn start_job(ui: &mut Ui, hwnd: HWND) {
+    ui.phase = Phase::Working;
+    ui.percent = 0;
+    ui.error = None;
+    ui.status = if ui.mode == Mode::Uninstall {
+        "در حال حذف…".into()
+    } else {
+        "در حال نصب…".into()
+    };
+    if let Ok(mut job) = ui.job.lock() {
+        *job = Job {
+            percent: 0,
+            label: String::new(),
+            result: None,
+        };
+    }
+    unsafe {
+        sync_edit(ui, hwnd);
+        SetTimer(Some(hwnd), TIMER_ID, 60, None);
+    }
+
+    let job = ui.job.clone();
+    let mode = ui.mode;
+    let role = ui.role;
+    let code = ui.code.clone();
+    let install_dir = ui.install_dir.clone();
+    let payload_dir = ui.payload_dir.clone();
+    let purge = ui.purge;
+
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let report = |percent: u8, label: &str| {
+            if let Ok(mut job) = job.lock() {
+                job.percent = percent;
+                job.label = label.to_string();
+            }
+        };
+        let result = if mode == Mode::Uninstall {
+            crate::install::uninstall(
+                &crate::install::UninstallRequest {
+                    install_dir: install_dir.clone(),
+                    purge_data: purge,
+                },
+                &report,
+            )
+        } else {
+            crate::install::install(
+                &crate::install::InstallRequest {
+                    role,
+                    code,
+                    install_dir: install_dir.clone(),
+                    payload_dir,
+                },
+                &report,
+            )
+        };
+        if let Ok(mut job) = job.lock() {
+            job.percent = 100;
+            job.result = Some(result);
+        }
+    });
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_CREATE => {
+                let create = &*(lparam.0 as *const CREATESTRUCTW);
+                let ui = create.lpCreateParams as *mut Ui;
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, ui as isize);
+                let app = &mut *ui;
+                app.dpi = GetDpiForWindow(hwnd) as f32;
+                let scale = app.dpi / 96.0;
+                let instance = GetModuleHandleW(None).unwrap();
+                let font = CreateFontW(
+                    -((21.0 * scale) as i32),
+                    0,
+                    0,
+                    0,
+                    400,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET,
+                    OUT_TT_PRECIS,
+                    CLIP_DEFAULT_PRECIS,
+                    windows::Win32::Graphics::Gdi::CLEARTYPE_QUALITY,
+                    FF_DONTCARE.0 as u32,
+                    w!("Consolas"),
+                );
+                let edit = CreateWindowExW(
+                    windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    PCWSTR::null(),
+                    WINDOW_STYLE(
+                        WS_CHILD.0
+                            | WS_VISIBLE.0
+                            | ES_CENTER as u32
+                            | ES_UPPERCASE as u32
+                            | ES_AUTOHSCROLL as u32,
+                    ),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(hwnd),
+                    Some(HMENU(EDIT_ID as *mut core::ffi::c_void)),
+                    Some(windows::Win32::Foundation::HINSTANCE(instance.0)),
+                    None,
+                );
+                if let Ok(edit) = edit {
+                    app.edit = edit;
+                    let _ = SendMessageW(
+                        edit,
+                        WM_SETFONT,
+                        Some(WPARAM(font.0 as usize)),
+                        Some(LPARAM(1)),
+                    );
+                    // EM_SETLIMITTEXT keeps the class code at six characters.
+                    let _ = SendMessageW(edit, 0x00C5, Some(WPARAM(6)), Some(LPARAM(0)));
+                    let cue = crate::sys::wide("ABC123");
+                    let _ = SendMessageW(
+                        edit,
+                        0x1501,
+                        Some(WPARAM(1)),
+                        Some(LPARAM(cue.as_ptr() as isize)),
+                    );
+                    if app.role.is_student() {
+                        let _ = SetFocus(Some(edit));
+                    }
+                }
+                sync_edit(app, hwnd);
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                let ui = ui_ptr(hwnd);
+                if ui.is_null() {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                paint(hdc, rect.right, rect.bottom, (*ui).dpi / 96.0, &*ui);
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            WM_MOUSEMOVE => {
+                let ui = ui_ptr(hwnd);
+                if ui.is_null() {
+                    return LRESULT(0);
+                }
+                let scale = (*ui).dpi / 96.0;
+                let x = (lparam.0 & 0xFFFF) as i16 as f32 / scale;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
+                let hit = hit_at(&*ui, x, y);
+                if (*ui).hover != hit {
+                    (*ui).hover = hit;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                let mut track = TrackMouseEventData {
+                    cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
+                    flags: TRACKMOUSEEVENT_TME_LEAVE,
+                    hwnd,
+                    hover_time: 0,
+                };
+                let _ = TrackMouseEvent(&mut track);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE_MSG => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() && (*ui).hover.is_some() {
+                    (*ui).hover = None;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() {
+                    let mut point = POINT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+                    let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point);
+                    let scale = (*ui).dpi / 96.0;
+                    if hit_at(&*ui, point.x as f32 / scale, point.y as f32 / scale).is_some() {
+                        if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                            SetCursor(Some(cursor));
+                            return LRESULT(1);
+                        }
+                    }
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_LBUTTONDOWN => {
+                let ui = ui_ptr(hwnd);
+                if ui.is_null() {
+                    return LRESULT(0);
+                }
+                let scale = (*ui).dpi / 96.0;
+                let x = (lparam.0 & 0xFFFF) as i16 as f32 / scale;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
+                match hit_at(&*ui, x, y) {
+                    Some(Hit::TeacherCard) => {
+                        let app = &mut *ui;
+                        app.role = Role::Teacher;
+                        sync_edit(app, hwnd);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    Some(Hit::StudentCard) => {
+                        let app = &mut *ui;
+                        app.role = Role::Student;
+                        sync_edit(app, hwnd);
+                        if !app.edit.is_invalid() {
+                            let _ = SetFocus(Some(app.edit));
+                        }
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    Some(Hit::Install) => {
+                        if (*ui).can_install() {
+                            start_job(&mut *ui, hwnd);
+                        }
+                    }
+                    Some(Hit::Cancel) => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    Some(Hit::Finish) => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    None => {}
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND => {
+                let id = (wparam.0 & 0xFFFF) as usize;
+                let notification = ((wparam.0 >> 16) & 0xFFFF) as u32;
+                let ui = ui_ptr(hwnd);
+                if id == EDIT_ID && notification == 0x0300 && !ui.is_null() {
+                    let len = GetWindowTextLengthW((*ui).edit);
+                    let mut buf = vec![0u16; len as usize + 1];
+                    let read = GetWindowTextW((*ui).edit, &mut buf);
+                    (*ui).code = String::from_utf16_lossy(&buf[..read.max(0) as usize])
+                        .trim()
+                        .to_ascii_uppercase();
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let key = wparam.0 as u16;
+                if key == 0x1B {
+                    let ui = ui_ptr(hwnd);
+                    if !ui.is_null() && (*ui).phase == Phase::Working {
+                        return LRESULT(0);
+                    }
+                    let _ = DestroyWindow(hwnd);
+                } else if key == 0x0D {
+                    let ui = ui_ptr(hwnd);
+                    if !ui.is_null() && (*ui).phase == Phase::Idle && (*ui).can_install() {
+                        start_job(&mut *ui, hwnd);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() && wparam.0 == TIMER_ID {
+                    let app = &mut *ui;
+                    let (percent, label, result) = match app.job.lock() {
+                        Ok(job) => (job.percent, job.label.clone(), job.result.clone()),
+                        Err(_) => (0, String::new(), None),
+                    };
+                    app.percent = percent;
+                    if !label.is_empty() {
+                        app.status = label;
+                    }
+                    if let Some(result) = result {
+                        let _ = KillTimer(Some(hwnd), TIMER_ID);
+                        match result {
+                            Ok(()) => {
+                                app.phase = Phase::Done;
+                                app.percent = 100;
+                                app.status.clear();
+                                app.error = None;
+                                // The code field must disappear behind the success screen.
+                                sync_edit(app, hwnd);
+                            }
+                            Err(err) => {
+                                app.phase = Phase::Idle;
+                                app.error = Some(err);
+                                app.status.clear();
+                                sync_edit(app, hwnd);
+                            }
+                        }
+                    }
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_GETMINMAXINFO => {
+                let info = &mut *(lparam.0 as *mut windows::Win32::UI::WindowsAndMessaging::MINMAXINFO);
+                let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+                info.ptMinTrackSize.x = (LOGICAL_W * scale) as i32;
+                info.ptMinTrackSize.y = (LOGICAL_H * scale) as i32;
+                info.ptMaxTrackSize = info.ptMinTrackSize;
+                LRESULT(0)
+            }
+            WM_DPICHANGED_MSG => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() {
+                    (*ui).dpi = GetDpiForWindow(hwnd) as f32;
+                    sync_edit(&mut *ui, hwnd);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_CLOSE => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() && (*ui).phase == Phase::Working {
+                    return LRESULT(0);
+                }
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                let ui = ui_ptr(hwnd);
+                if !ui.is_null() {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    drop(Box::from_raw(ui));
+                }
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+/// Create the window and run the message loop. Does not return until closed.
+pub fn run(mut ui: Ui) -> Result<(), String> {
+    unsafe {
+        let instance = GetModuleHandleW(None).map_err(|err| format!("GetModuleHandle: {err}"))?;
+        let class_name = w!("NetSuppSetupWindow");
+        let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
+        let cursor = LoadCursorW(None, IDC_ARROW).map_err(|err| format!("LoadCursor: {err}"))?;
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance.into(),
+            hCursor: cursor,
+            hbrBackground: brush,
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForSystem() as f32;
+        ui.dpi = dpi;
+        let icon_path = ui.icon.clone();
+        let scale = dpi / 96.0;
+        let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: (LOGICAL_W * scale) as i32,
+            bottom: (LOGICAL_H * scale) as i32,
+        };
+        let _ = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(
+            &mut rect,
+            style,
+            false,
+            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+            dpi as u32,
+        );
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        let screen_w = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+        );
+        let screen_h = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+        );
+        let x = ((screen_w - width) / 2).max(0);
+        let y = ((screen_h - height) / 2).max(0);
+
+        let title = if ui.mode == Mode::Uninstall {
+            "حذف نت‌ساپ کلاس"
+        } else {
+            "نصب نت‌ساپ کلاس"
+        };
+        let title_w = crate::sys::wide(title);
+        let pointer = Box::into_raw(Box::new(ui));
+        let hwnd = CreateWindowExW(
+            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
+            class_name,
+            PCWSTR(title_w.as_ptr()),
+            style,
+            x,
+            y,
+            width,
+            height,
+            None,
+            None,
+            Some(windows::Win32::Foundation::HINSTANCE(instance.0)),
+            Some(pointer as *const core::ffi::c_void),
+        )
+        .map_err(|err| format!("ساخت پنجره نصب ممکن نشد: {err}"))?;
+
+        if let Some(path) = icon_path {
+            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadImageW(
+                None,
+                PCWSTR(crate::sys::wide_path(&path).as_ptr()),
+                windows::Win32::UI::WindowsAndMessaging::IMAGE_ICON,
+                0,
+                0,
+                windows::Win32::UI::WindowsAndMessaging::LR_LOADFROMFILE,
+            ) {
+                let _ = SendMessageW(
+                    hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::WM_SETICON,
+                    Some(WPARAM(windows::Win32::UI::WindowsAndMessaging::ICON_BIG as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+
+        let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+
+        let _ = brush;
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Ok(())
+    }
+}
+
+// Keep the GDI+ lifetime explicit for the caller.
+pub fn gdiplus_start() -> Option<usize> {
+    unsafe {
+        let input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            ..Default::default()
+        };
+        let mut token = 0usize;
+        if GdiplusStartup(&mut token, &input, std::ptr::null_mut()).0 == 0 {
+            Some(token)
+        } else {
+            None
+        }
+    }
+}

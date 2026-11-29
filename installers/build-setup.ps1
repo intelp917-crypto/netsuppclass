@@ -1,12 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    ساخت بسته نصب نت‌ساپ کلاس (عامل + کنسول + جادوگر نصب).
+    ساخت بسته نصب نت‌ساپ کلاس (عامل + کنسول + نصب‌کننده بومی).
 
 .DESCRIPTION
     نسخه release را می‌سازد و در dist\NetSupp-Setup-<version>\ کنار هم می‌گذارد:
-    netsupp-agent.exe، netsupp-console.exe، netsupp.ico، نشان دانشگاه،
-    setup.ps1 (جادوگر نصب) و setup.cmd (اجرای آسان). در پایان یک ZIP و — اگر
-    IExpress در دسترس باشد — یک فایل تک‌فایلی NetSuppClassroom-Setup.exe می‌سازد.
+    netsupp-setup.exe (نصب‌کننده بومی، بدون PowerShell و بدون پنجره کنسول)،
+    netsupp-agent.exe، netsupp-console.exe، netsupp.ico و نشان دانشگاه.
+    در پایان یک ZIP و — اگر IExpress در دسترس باشد — یک فایل تک‌فایلی
+    NetSuppClassroom-Setup.exe می‌سازد.
 
 .EXAMPLE
     .\installers\build-setup.ps1
@@ -26,10 +27,10 @@ Set-Location $root
 if (-not $SkipBuild) {
     Write-Host 'ساخت نسخه release…'
     # A running copy would lock the target\release binary (Access is denied).
-    Get-Process netsupp-console, netsupp-agent -ErrorAction SilentlyContinue |
+    Get-Process netsupp-console, netsupp-agent, netsupp-setup -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
-    cargo build --release -p netsupp-console -p netsupp-agent
+    cargo build --release -p netsupp-console -p netsupp-agent -p netsupp-setup
     if ($LASTEXITCODE -ne 0) { throw 'ساخت release ناموفق بود.' }
 }
 
@@ -41,10 +42,10 @@ if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 $files = @(
+    @{ Source = 'target\release\netsupp-setup.exe'; Name = 'netsupp-setup.exe' },
     @{ Source = 'target\release\netsupp-agent.exe'; Name = 'netsupp-agent.exe' },
     @{ Source = 'target\release\netsupp-console.exe'; Name = 'netsupp-console.exe' },
     @{ Source = 'resources\netsupp.ico'; Name = 'netsupp.ico' },
-    @{ Source = 'installers\setup.ps1'; Name = 'setup.ps1' },
     @{ Source = 'National_University_of_Skills.png'; Name = 'National_University_of_Skills.png' }
 )
 foreach ($file in $files) {
@@ -52,36 +53,31 @@ foreach ($file in $files) {
     Copy-Item $file.Source (Join-Path $dist $file.Name) -Force
 }
 
-$launcher = @"
-@echo off
-chcp 65001 >nul
-echo NetSupp Classroom Setup - National University of Skills
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
-if errorlevel 1 pause
-"@
-Set-Content -Path (Join-Path $dist 'setup.cmd') -Value $launcher -Encoding ASCII
-
 $guide = @"
 نت‌ساپ کلاس — بسته نصب
 دانشگاه ملی مهارت
 
-روش نصب (پیشنهادی)
-  1) روی setup.cmd (یا setup.exe) دوبار کلیک کنید؛ ویندوز دسترسی مدیر می‌خواهد.
+روش نصب
+  1) netsupp-setup.exe را اجرا کنید. ویندوز مستقیماً دسترسی مدیر می‌خواهد؛
+     هیچ پنجره PowerShell یا cmd باز نمی‌شود.
   2) نقش این رایانه را انتخاب کنید:
        - «استاد»: کنسول مدیریت کلاس.
        - «دانش‌آموز»: کد ثبت شش‌نویسی کلاس را از کنسول استاد بگیرید و وارد کنید.
   3) «نصب» را بزنید.
 
 نصب بی‌صدا (تصویرسازی آزمایشگاه)
-  setup.ps1 -Role Student -Code ABC123 -Silent
-  setup.ps1 -Role Teacher -Silent
+  netsupp-setup.exe --role student --code ABC123 --silent
+  netsupp-setup.exe --role teacher --silent
 
 حذف
-  setup.ps1 -Uninstall
+  از «برنامه‌ها و ویژگی‌ها» یا:
+  netsupp-setup.exe --uninstall
+  netsupp-setup.exe --uninstall --purge --silent
 
 نکته‌ها
   * نقش دانش‌آموز پنجره ندارد؛ فقط یک آیکون در سینی سیستم است.
   * نگهبان سامانه‌ای در صورت بسته‌شدن عامل، آن را دوباره اجرا می‌کند.
+  * میان‌برها با نام فارسی درست ساخته می‌شوند (بدون ????).
   * برای قفل کامل ورودی صفحه‌کلید به درایور امضاشده نیاز است (نسخه بعد).
 "@
 Set-Content -Path (Join-Path $dist 'README-SETUP.txt') -Value $guide -Encoding UTF8
@@ -103,7 +99,8 @@ if ($Exe) {
     $target = Join-Path $root 'dist\NetSuppClassroom-Setup.exe'
     if (Test-Path $target) { Remove-Item $target -Force }
     $sed = Join-Path $env:TEMP ("netsupp-{0}.sed" -f [guid]::NewGuid().ToString('N'))
-    $names = @('netsupp-agent.exe', 'netsupp-console.exe', 'netsupp.ico', 'setup.ps1', 'setup.cmd', 'National_University_of_Skills.png', 'README-SETUP.txt')
+    # AppLaunched is the native installer: IExpress never runs PowerShell or cmd.
+    $names = @('netsupp-setup.exe', 'netsupp-agent.exe', 'netsupp-console.exe', 'netsupp.ico', 'National_University_of_Skills.png', 'README-SETUP.txt')
     $strings = for ($i = 0; $i -lt $names.Count; $i++) { "FILE$i=`"$($names[$i])`"" }
     $sources = for ($i = 0; $i -lt $names.Count; $i++) { "%FILE$i%=" }
     $sedText = @"
@@ -124,7 +121,7 @@ DisplayLicense=
 FinishMessage=
 TargetName=$target
 FriendlyName=NetSupp Classroom Setup
-AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -File setup.ps1
+AppLaunched=netsupp-setup.exe
 PostInstallCmd=<None>
 AdminQuietInstCmd=
 UserQuietInstCmd=
@@ -143,6 +140,6 @@ $($sources -join "`r`n")
     if (Test-Path $target) {
         Write-Host "فایل نصب تک‌فایلی آماده است: $target" -ForegroundColor Green
     } else {
-        Write-Warning 'ساخت فایل تک‌فایلی با IExpress ناموفق بود؛ از setup.cmd داخل پوشه استفاده کنید.'
+        Write-Warning 'ساخت فایل تک‌فایلی با IExpress ناموفق بود؛ از netsupp-setup.exe داخل پوشه استفاده کنید.'
     }
 }

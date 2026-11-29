@@ -1960,6 +1960,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "netsupp-setup"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "netsupp-storage"
 version = "0.2.0"
 dependencies = [

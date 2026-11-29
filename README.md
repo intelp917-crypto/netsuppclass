@@ -28,7 +28,7 @@ A lightweight, Rust-based Windows classroom management platform with a fully Per
 | پخش صفحه استاد روی همه دستگاه‌ها (fan-out) | ✅ آزمون‌شده | ضبط و JPEG یک‌بار، ارسال droppable؛ ۸ فریم برای ۱ دستگاه در E2E |
 | پنجره تمام‌صفحه دریافت پخش روی عامل (بدون WebView2) | ✅ پیاده‌شده | Win32 + `StretchDIBits` |
 | گزارش حضور با برون‌بری CSV (سازگار با اکسل فارسی) | ✅ آزمون‌شده | `/api/attendance.csv` |
-| نصب‌کننده با انتخاب نقش استاد/دانش‌آموز و نشان دانشگاه | ✅ ساخته‌شده | `NetSuppClassroom-Setup.exe`؛ نصب واقعی روی این ماشین آزمون نشده |
+| نصب‌کننده بومی با انتخاب نقش و نشان دانشگاه | ✅ ساخته‌شده | `netsupp-setup.exe`؛ بدون PowerShell/cmd، UAC مستقیم؛ نصب واقعی روی این ماشین آزمون نشده |
 | عامل فقط در سینی سیستم + نگهبان سامانه‌ای | ✅ پیاده‌شده | بدون پنجره؛ بسته‌شدن با Task Manager → اجرای مجدد در چند ثانیه |
 | کلاس‌سازی، گروه‌بندی و انتساب دستگاه | ✅ پیاده‌شده | ذخیره در SQLite |
 | گزارش رخدادها با زنجیره هش (ضد دستکاری) | ✅ آزمون‌شده | JSONL + SHA-256 chained |
@@ -70,6 +70,11 @@ cargo build -p netsupp-console -p netsupp-agent
 # سپس روی رایانه هدف، فایل نصب را اجرا و نقش را انتخاب کنید
 ```
 
+نصب‌کننده بومی است: فایل `netsupp-setup.exe` با زیرسیستم GUI، بدون باز کردن
+PowerShell یا cmd، خودش UAC را می‌خواهد و جادوگر فارسی را با GDI+ می‌کشد. میان‌برها
+با `IShellLinkW` و مسیر UTF-16 ساخته می‌شوند، بنابراین نام «نت‌ساپ کلاس» درست
+می‌ماند. نصب بی‌صدا: `netsupp-setup.exe --role student --code ABC123 --silent`.
+
 اجرای کنسول با پنجره بومی (WebView2):
 
 ```powershell
@@ -107,7 +112,7 @@ netsupp/
 ├── drivers/netsupp-driver     # اسکلت درایور KMDF (خارج از workspace؛ نیازمند WDK)
 ├── assets/  (داخل apps/netsupp-console/assets)  # رابط فارسی، فونت وزیرمتن
 ├── docs/                      # مستندات مهندسی
-├── installers/                # setup.ps1 (جادوگر نقش)، build-setup.ps1 (بسته و EXE)
+├── installers/                # build-setup.ps1 (بسته و EXE)؛ جادوگر در apps/netsupp-setup
 └── tools/                     # آزمون سرتاسری و سنجش کارایی
 ```
 

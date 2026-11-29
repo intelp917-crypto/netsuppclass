@@ -1,7 +1,8 @@
 # راهنمای نصب — NetSupp Classroom
 
-این سند نصب واقعی نسخه `0.2.0` را با جادوگر `setup.ps1` توصیف می‌کند و مرزهای
-محافظت نسخه دانش‌آموز را صریح می‌گوید.
+این سند نصب نسخه `0.2.0` را با نصب‌کننده بومی `netsupp-setup.exe` توصیف می‌کند:
+بدون PowerShell، بدون cmd و بدون هیچ پنجره کنسول، و مرزهای محافظت نسخه دانش‌آموز را
+صریح می‌گوید.
 
 > پیش‌نیازها: ویندوز ۷/۸/۱۰/۱۱ (x64 آزمون‌شده)، دسترسی مدیر، و WebView2 Runtime
 > برای پنجره کنسول استاد (روی ویندوز ۱۱ معمولاً از پیش نصب است؛ کنسول در حالت
@@ -11,16 +12,12 @@
 
 ## ۱. ساخت بسته نصب
 
-```powershell
-.\installers\build-setup.ps1 -Exe
-```
-
 خروجی‌ها:
 
 | مسیر | توضیح |
 |---|---|
 | `dist\NetSuppClassroom-Setup.exe` | فایل نصب تک‌فایلی (خوداستخراج، ساخته‌شده با IExpress) |
-| `dist\NetSupp-Setup-0.2.0\` | همان بسته به‌صورت پوشه (`setup.cmd` برای اجرا) |
+| `dist\NetSupp-Setup-0.2.0\` | همان بسته به‌صورت پوشه (`netsupp-setup.exe` برای اجرا) |
 | `dist\NetSupp-Setup-0.2.0.zip` | نسخه فشرده برای توزیع در شبکه |
 
 هیچ‌کدام امضای کد ندارند؛ ویندوز ممکن است هشدار SmartScreen نشان دهد. برای استقرار
@@ -30,9 +27,9 @@
 
 ## ۲. نصب با جادوگر (انتخاب نقش)
 
-روی رایانه هدف `NetSuppClassroom-Setup.exe` (یا `setup.cmd`) را اجرا کنید.
-ویندوز درخواست دسترسی مدیر می‌دهد؛ جادوگر فارسی با نشان **دانشگاه ملی مهارت** باز
-می‌شود و نقش را می‌پرسد:
+روی رایانه هدف `NetSuppClassroom-Setup.exe` یا `netsupp-setup.exe` را اجرا کنید.
+ویندوز مستقیماً درخواست دسترسی مدیر می‌دهد (UAC)؛ هیچ پنجره PowerShell یا cmd باز
+نمی‌شود. جادوگر فارسی با نشان **دانشگاه ملی مهارت** باز می‌شود و نقش را می‌پرسد:
 
 ### ۲٫۱ نقش «استاد»
 
@@ -75,18 +72,19 @@
 
 ## ۳. نصب بی‌صدا (تصویرسازی آزمایشگاه)
 
-```powershell
-# روی هر رایانه؛ خود اسکریپت درخواست UAC می‌دهد
-.\setup.ps1 -Role Student -Code 66CSW0 -DeviceName "رایانه ۱۲" -Silent
-.\setup.ps1 -Role Teacher -Silent
+```text
+netsupp-setup.exe --role student --code 66CSW0 --silent
+netsupp-setup.exe --role teacher --silent
 ```
 
-برای استقرار از راه دور با Group Policy یا ابزار مدیریت:
+برای استقرار از راه دور با Group Policy یا ابزار مدیریت، همین فایل را با همان
+پارامترها اجرا کنید؛ خودش UAC را می‌خواهد و هیچ مفسر اسکریپتی در مسیر نصب نیست:
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\server\netsupp\setup.ps1" `
-  -Role Student -Code 66CSW0 -Silent
+```text
+\server\netsupp\netsupp-setup.exe --role student --code 66CSW0 --silent
 ```
+
+نام دستگاه به‌صورت پیش‌فرض `COMPUTERNAME` است و بعداً از کنسول قابل تغییر است.
 
 نکته‌ها:
 
@@ -99,10 +97,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\server\netsupp\setup.
 
 ## ۴. حذف
 
-```powershell
-.\setup.ps1 -Uninstall              # پرسش: داده‌ها هم پاک شوند؟
-.\setup.ps1 -Uninstall -PurgeData -Silent
+```text
+netsupp-setup.exe --uninstall                  # پرسش: داده‌ها هم پاک شوند؟
+netsupp-setup.exe --uninstall --purge --silent
 ```
+
+از «برنامه‌ها و ویژگی‌ها» هم می‌توان حذف کرد؛ همان نصب‌کننده با `--uninstall` اجرا
+می‌شود.
 
 حذف، وظیفه نگهبان، میان‌برها، قواعد فایروال و کلید «برنامه‌ها و ویژگی‌ها» را برمی‌دارد.
 دانش‌آموز عادی نمی‌تواند حذف کند چون هر دو مسیر به دسترسی مدیر نیاز دارند.
@@ -111,8 +112,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\server\netsupp\setup.
 
 ## ۵. ارتقا
 
-```powershell
-.\setup.ps1 -Role Student -Code <CODE> -Silent
+```text
+netsupp-setup.exe --role student --code <CODE> --silent
 ```
 
 فایل‌ها جایگزین می‌شوند؛ پوشه داده، هویت و سنجاق دست‌نخورده می‌مانند، بنابراین
@@ -122,7 +123,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "\\server\netsupp\setup.
 
 ## ۶. فایروال
 
-جادوگر قاعده‌ها را می‌سازد (روی ویندوز ۷ با `netsh`). اگر نصب دستی انجام می‌دهید:
+نصب‌کننده قاعده‌ها را با `netsh` و به‌صورت نامرئی می‌سازد. اگر نصب دستی انجام می‌دهید:
 
 ```powershell
 # دانش‌آموز (ورودی)
@@ -166,6 +167,7 @@ Get-Process netsupp-agent | Select-Object Id, SessionId, MainWindowTitle   # ب�
   درایور KMDF امضاشده نیاز دارد (`DRIVER_DESIGN.md`).
 * فرمان‌های خاموشی/راه‌اندازی/خروج با مجوز کاربر اجرا می‌شوند؛ روی رایانه‌ای که
   سیاست گروهی این حق را گرفته باشد، خطای روشن به کنسول برمی‌گردد.
-* نصب‌کننده روی همین ماشین فقط ساخته و از نظر نحو آزمون شده است؛ اجرای کامل نصب
-  (ساخت وظیفه SYSTEM و آزمون با حساب دانش‌آموز) به دسترسی مدیر و یک حساب دوم نیاز
-  دارد و در این نسخه انجام نشده است.
+* نصب‌کننده روی همین ماشین ساخته شده و بخش‌های حساس به مسیر (نوشتن `agent.json` و
+  ساخت میان‌بر با نام فارسی) با `netsupp-setup.exe --self-test` آزمون شده است؛
+  اجرای کامل نصب (UAC، ساخت وظیفه SYSTEM و آزمون با حساب دانش‌آموز) به دسترسی
+  مدیر و یک حساب دوم نیاز دارد و در این نسخه انجام نشده است.
