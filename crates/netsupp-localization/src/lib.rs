@@ -11,6 +11,9 @@
 //! compatibility profiles) come from `netsupp-core` / `netsupp-audit` so there is
 //! exactly one source of truth per term.
 
+/// Display-order conversion for text engines without bidi (the native console).
+pub mod rtl;
+
 /// Top-level navigation and page titles.
 pub mod ui {
     pub const APP_TITLE: &str = "نت‌ساپ کلاس";

@@ -53,6 +53,23 @@ pub fn init_process_dpi_awareness() {
     }
 }
 
+/// Attach the standard output to the console that started this process.
+///
+/// The console and the installer are Windows-subsystem binaries so that a
+/// double-clicked shortcut never flashes a command window. A teacher who runs
+/// `netsupp-console.exe diagnostics` from a terminal still expects the output
+/// there, so the parent console is attached when one exists. Called before any
+/// printing, it is a no-op when the program was started from Explorer.
+pub fn attach_parent_console() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 /// Show a blocking message box, used when a GUI program cannot start.
 ///
 /// A double-clicked shortcut only looks broken when the program dies quietly:

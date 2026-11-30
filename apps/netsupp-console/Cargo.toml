@@ -26,3 +26,6 @@ tokio-stream = { version = "0.1.19", features = ["sync"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wry = "0.58.0"
+
+[build-dependencies]
+embed-resource = "3"

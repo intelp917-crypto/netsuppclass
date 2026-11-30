@@ -13,6 +13,11 @@
 //! with no Electron runtime. The same HTML also serves a headless mode for
 //! development and for lab machines where the teacher uses a browser.
 
+// A GUI process: double-clicking the desktop shortcut must never open a black
+// command window behind the console. A terminal that starts the program still
+// gets its output because `attach_parent_console()` re-attaches the handles.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod api;
 mod broadcast;
 mod native;
@@ -79,6 +84,7 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
+    netsupp_windows_compat::attach_parent_console();
     netsupp_windows_compat::init_process_dpi_awareness();
     let cli = Cli::parse();
     let data_dir = cli

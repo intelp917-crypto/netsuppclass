@@ -149,7 +149,22 @@ unsafe fn load_icon() -> HICON {
             }
         }
     }
-    unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
+    // The icon is also compiled into the executable, so the tray still shows the
+    // product mark when only the .exe was copied (a single-file installer, a
+    // portable folder, or a shortcut pointing at the original location).
+    unsafe {
+        if let Ok(module) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
+            if let Ok(icon) = LoadIconW(
+                Some(windows::Win32::Foundation::HINSTANCE(module.0)),
+                PCWSTR(1 as *const u16),
+            ) {
+                if !icon.is_invalid() {
+                    return icon;
+                }
+            }
+        }
+        LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+    }
 }
 
 fn fill(buffer: &mut [u16], text: &str) {

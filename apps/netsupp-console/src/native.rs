@@ -56,17 +56,27 @@ impl From<Color> for gpui::Fill {
     }
 }
 
-const BG: Color = Color(0x0B10_16);
-const PANEL: Color = Color(0x111A_24);
-const PANEL_2: Color = Color(0x1621_2D);
-const BORDER: Color = Color(0x2230_41);
-const INK: Color = Color(0xE6ED_F7);
-const MUTED: Color = Color(0x8FA3_B8);
-const FAINT: Color = Color(0x6A7B_8E);
-const ACCENT: Color = Color(0x2F81_F7);
-const GOOD: Color = Color(0x2EA0_43);
-const BAD: Color = Color(0xDA36_33);
-const WARN: Color = Color(0xD299_22);
+// A light surface with the university blue, matching the installer wizard: the
+// two programs are one product, so they must not look like two products.
+const BG: Color = Color(0xF4F7FB);
+const PANEL: Color = Color(0xFFFF_FFFF);
+const PANEL_2: Color = Color(0xEDF3FA);
+const BORDER: Color = Color(0xDDE5F0);
+const INK: Color = Color(0x0F22_38);
+const MUTED: Color = Color(0x5A6B_80);
+const FAINT: Color = Color(0x8593_A6);
+const ACCENT: Color = Color(0x1E5F_B4);
+const GOOD: Color = Color(0x1494_6B);
+const BAD: Color = Color(0xC948_3F);
+const WARN: Color = Color(0xB379_1A);
+
+/// GPUI lays text out strictly left-to-right in logical order, so Persian has to
+/// be converted to display order before it reaches the painter (see
+/// `netsupp_localization::rtl`). Every user-visible string in this window goes
+/// through here — and only here — so nothing is transformed twice.
+fn fa(text: impl AsRef<str>) -> SharedString {
+    SharedString::from(netsupp_localization::rtl::visual(text.as_ref()))
+}
 
 // ---------------------------------------------------------------------------
 // Shared live data
@@ -401,7 +411,7 @@ fn pill(text: impl Into<SharedString>, color: Color) -> impl IntoElement {
         .border_color(BORDER)
         .text_xs()
         .text_color(color)
-        .child(text.into())
+        .child(fa(text.into().to_string()))
 }
 
 fn button(label: impl Into<SharedString>, kind: ButtonKind) -> gpui::Div {
@@ -411,16 +421,22 @@ fn button(label: impl Into<SharedString>, kind: ButtonKind) -> gpui::Div {
         ButtonKind::Danger => (BAD, Color(0xFFFF_FFFF)),
         ButtonKind::Warn => (WARN, Color(0x1A14_00)),
     };
+    let (bg, fg) = match kind {
+        ButtonKind::Primary | ButtonKind::Danger | ButtonKind::Warn => (bg, fg),
+        ButtonKind::Ghost => (bg, fg),
+    };
     div()
         .px_3()
         .py_2()
         .rounded_md()
         .bg(bg)
+        .border_1()
+        .border_color(if matches!(kind, ButtonKind::Ghost) { BORDER } else { bg })
         .text_xs()
         .text_color(fg)
         .cursor_pointer()
         .hover(|style| style.opacity(0.85))
-        .child(label.into())
+        .child(fa(label.into().to_string()))
 }
 
 #[derive(Clone, Copy)]
@@ -435,7 +451,7 @@ fn label(text: impl Into<SharedString>, color: Color, size: f32) -> impl IntoEle
     div()
         .text_size(px(size))
         .text_color(color)
-        .child(text.into())
+        .child(fa(text.into().to_string()))
 }
 
 fn card() -> gpui::Div {

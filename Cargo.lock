@@ -4302,10 +4302,11 @@ dependencies = [
 
 [[package]]
 name = "netsupp-agent"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "embed-resource",
  "image",
  "netsupp-audit",
  "netsupp-core",
@@ -4327,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-audit"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "netsupp-core",
  "serde",
@@ -4338,11 +4339,12 @@ dependencies = [
 
 [[package]]
 name = "netsupp-console"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "embed-resource",
  "gpui",
  "netsupp-audit",
  "netsupp-core",
@@ -4366,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-core"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -4376,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-discovery"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "if-addrs",
  "netsupp-core",
@@ -4390,14 +4392,14 @@ dependencies = [
 
 [[package]]
 name = "netsupp-localization"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "netsupp-core",
 ]
 
 [[package]]
 name = "netsupp-network"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -4414,7 +4416,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-protocol"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "netsupp-core",
  "postcard",
@@ -4424,7 +4426,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-security"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -4443,15 +4445,16 @@ dependencies = [
 
 [[package]]
 name = "netsupp-setup"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
+ "embed-resource",
  "serde_json",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "netsupp-storage"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "netsupp-core",
  "rusqlite",
@@ -4463,7 +4466,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-windows-compat"
-version = "0.6.0"
+version = "1.0.0"
 dependencies = [
  "if-addrs",
  "image",
