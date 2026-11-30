@@ -36,9 +36,14 @@ pub use messages::*;
 
 /// Increment when a change breaks older peers. Minor additions keep the version
 /// and are tolerated by the decoder.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 3;
 /// Minimum version this build can still talk to.
-pub const MIN_SUPPORTED_VERSION: u16 = 1;
+///
+/// Version 2 added the interactive input messages (Phase 4); version 3 adds
+/// resumable file transfers. Older peers are rejected during the handshake with
+/// a clear Persian error, because the frame header and the handshake version are
+/// checked as a window, not by equality.
+pub const MIN_SUPPORTED_VERSION: u16 = 3;
 
 pub const MAGIC: [u8; 4] = *b"NSP1";
 pub const HEADER_LEN: usize = 12;
@@ -213,7 +218,7 @@ impl FrameDecoder {
             return Err(ProtocolError::BadMagic);
         }
         let version = u16::from_le_bytes([header[4], header[5]]);
-        if version != PROTOCOL_VERSION {
+        if !(MIN_SUPPORTED_VERSION..=PROTOCOL_VERSION).contains(&version) {
             return Err(ProtocolError::UnsupportedVersion { found: version });
         }
         let channel = Channel::from_u8(header[6])?;

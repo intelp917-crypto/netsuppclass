@@ -15,7 +15,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use netsupp_audit::AuditAction;
 use netsupp_core::DeviceId;
-use netsupp_protocol::{AgentCommand, CommandRequest, Message};
+use netsupp_protocol::{AgentCommand, CommandRequest, ControlMode, InputBatch, InputEvent, Message};
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -44,11 +44,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/device/{id}/command", post(device_command))
         .route("/api/group/command", post(group_command))
         .route("/api/attendance.csv", get(attendance_csv))
+        .route("/api/share", get(list_shared_files))
+        .route("/api/device/{id}/share", post(send_shared_file))
+        .route("/api/group/share", post(group_shared_file))
         .route("/api/device/{id}/authorize", post(device_authorize))
         .route("/api/device/{id}/block", post(device_block))
         .route("/api/device/{id}/rename", post(device_rename))
         .route("/api/device/{id}/watch", post(device_watch))
         .route("/api/device/{id}/thumbnail", get(device_thumbnail))
+        .route(
+            "/api/device/{id}/control",
+            get(device_control_state).post(device_control),
+        )
+        .route("/api/device/{id}/input", post(device_input))
         .route("/api/device/{id}/classroom", post(device_classroom))
         .route("/api/classrooms", get(list_classrooms).post(create_classroom))
         .route("/api/classrooms/{id}", delete(delete_classroom))
@@ -428,6 +436,201 @@ async fn device_thumbnail(
         )
             .into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+async fn list_shared_files(State(state): State<AppState>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "dir": state.share_dir.display().to_string(),
+        "files": state.share_files(),
+    }))
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct ShareBody {
+    name: String,
+    /// Queue the delivery when the device is offline (default).
+    #[serde(default = "default_true")]
+    queue: bool,
+}
+
+async fn send_shared_file(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ShareBody>,
+) -> Response {
+    let Some(device) = parse_device(&id) else {
+        return bad_request("شناسه دستگاه نامعتبر است");
+    };
+    if !state.is_authorized(&device) {
+        return forbidden("این دستگاه تأیید نشده است");
+    }
+    let name = body.name.trim();
+    if state.sender(&device).is_none() {
+        if body.queue {
+            return match state.queue_delivery(device, name) {
+                Ok(id) => Json(serde_json::json!({ "ok": true, "id": id, "queued": true }))
+                    .into_response(),
+                Err(err) => conflict(&err),
+            };
+        }
+        return conflict("دستگاه در حال حاضر متصل نیست");
+    }
+    match state.start_file_transfer(device, name) {
+        Ok(transfer_id) => {
+            Json(serde_json::json!({ "ok": true, "id": transfer_id })).into_response()
+        }
+        Err(err) => conflict(&err),
+    }
+}
+
+#[derive(Deserialize)]
+struct GroupShareBody {
+    name: String,
+    /// Devices chosen in the table; empty means every authorised device.
+    #[serde(default)]
+    ids: Vec<String>,
+}
+
+async fn group_shared_file(
+    State(state): State<AppState>,
+    Json(body): Json<GroupShareBody>,
+) -> Response {
+    let name = body.name.trim();
+    let targets: Vec<DeviceId> = if body.ids.is_empty() {
+        state
+            .device_views()
+            .iter()
+            .filter(|device| device.authorized && !device.blocked)
+            .filter_map(|device| parse_device(&device.id))
+            .collect()
+    } else {
+        let mut seen = std::collections::HashSet::new();
+        body.ids
+            .iter()
+            .filter_map(|id| parse_device(id))
+            .filter(|device| seen.insert(*device))
+            .collect()
+    };
+    let mut sent = 0u32;
+    let mut queued = 0u32;
+    let mut failed = 0u32;
+    for device in targets {
+        if !state.is_authorized(&device) {
+            failed += 1;
+            continue;
+        }
+        let result = if state.sender(&device).is_some() {
+            state.start_file_transfer(device, name).map(|_| false)
+        } else {
+            state.queue_delivery(device, name).map(|_| true)
+        };
+        match result {
+            Ok(true) => queued += 1,
+            Ok(false) => sent += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    Json(serde_json::json!({
+        "ok": failed == 0,
+        "sent": sent,
+        "queued": queued,
+        "failed": failed,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ControlBody {
+    active: bool,
+    #[serde(default)]
+    mode: Option<String>,
+    /// Test-only: run the session without injecting on the agent.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn device_control_state(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(device) = parse_device(&id) else {
+        return bad_request("شناسه دستگاه نامعتبر است");
+    };
+    Json(state.control_view(&device)).into_response()
+}
+
+async fn device_control(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ControlBody>,
+) -> Response {
+    let Some(device) = parse_device(&id) else {
+        return bad_request("شناسه دستگاه نامعتبر است");
+    };
+    if !state.is_authorized(&device) {
+        return forbidden("این دستگاه تأیید نشده است");
+    }
+    if !body.active {
+        return match state.stop_control(&device, "درخواست استاد").await {
+            Ok(view) => Json(view).into_response(),
+            Err(err) => conflict(&err),
+        };
+    }
+    let mode = match body.mode.as_deref().unwrap_or("full") {
+        "view" => ControlMode::View,
+        "shared" => ControlMode::Shared,
+        "full" => ControlMode::Full,
+        other => return bad_request(&format!("حالت کنترل ناشناخته: {other}")),
+    };
+    match state.start_control(device, mode, body.dry_run).await {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => conflict(&err),
+    }
+}
+
+#[derive(Deserialize)]
+struct InputBody {
+    seq: u64,
+    #[serde(default)]
+    sent_ms: u64,
+    events: Vec<InputEvent>,
+}
+
+async fn device_input(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<InputBody>,
+) -> Response {
+    let Some(device) = parse_device(&id) else {
+        return bad_request("شناسه دستگاه نامعتبر است");
+    };
+    if body.events.is_empty() {
+        return Json(serde_json::json!({ "ok": true })).into_response();
+    }
+    // Bound the work an accidental (or hostile) page can cause per request.
+    if body.events.len() > 128 {
+        return bad_request("دسته ورودی بیش از حد بزرگ است");
+    }
+    let batch = InputBatch {
+        seq: body.seq,
+        sent_ms: if body.sent_ms == 0 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0)
+        } else {
+            body.sent_ms
+        },
+        events: body.events,
+    };
+    match state.forward_input(&device, batch).await {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(err) => conflict(&err),
     }
 }
 

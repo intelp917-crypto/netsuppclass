@@ -17,7 +17,10 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: i64 = 1;
+/// Current schema. Version 2 adds remote-control session metadata and the file
+/// transfer journal (Phase 5); every step is applied in order so an existing
+/// classroom database is upgraded in place, never recreated.
+pub const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -66,7 +69,30 @@ pub struct DiscoveryRecord<'a> {
     pub agent_version: &'a str,
 }
 
+/// One row of the transfer journal. Used by the console so a completed or failed
+/// delivery survives a restart; the file itself never lives in SQLite.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferRecord {
+    pub id: String,
+    pub device_id: String,
+    pub direction: String,
+    pub name: String,
+    pub size_bytes: i64,
+    pub sha256: Option<String>,
+    pub state: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A file waiting for a device that was offline when the teacher sent it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedDelivery {
+    pub id: String,
+    pub device_id: String,
+    pub name: String,
+    pub size_bytes: u64,
+}
+
 pub struct ClassroomRecord {
     pub id: i64,
     pub name: String,
@@ -76,6 +102,20 @@ pub struct ClassroomRecord {
 
 pub struct Store {
     conn: Mutex<Connection>,
+}
+
+/// Whether `table` already has `column`. SQLite has no `ADD COLUMN IF NOT
+/// EXISTS`, and migrations must be safe to re-run after an interrupted start.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Store {
@@ -112,6 +152,8 @@ impl Store {
 
     fn migrate(&self) -> Result<()> {
         let conn = self.conn.lock().expect("storage lock poisoned");
+        // Step 0: the version-1 baseline. `IF NOT EXISTS` keeps a fresh install
+        // and an old install on the same code path.
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS meta (
@@ -156,12 +198,143 @@ impl Store {
             );
             "#,
         )?;
+
+        let current: i64 = {
+            let value: Option<String> = conn
+                .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            value.and_then(|v| v.parse().ok()).unwrap_or(0)
+        };
+        if current > SCHEMA_VERSION {
+            return Err(StorageError::UnsupportedSchema(current));
+        }
+
+        // Step 1 -> 2: remote-control mode and the transfer journal.
+        if current < 2 {
+            if !has_column(&conn, "sessions", "mode")? {
+                conn.execute_batch(
+                    "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'view'",
+                )?;
+            }
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS transfers (
+                    id          TEXT PRIMARY KEY,
+                    device_id   TEXT NOT NULL,
+                    direction   TEXT NOT NULL,
+                    name        TEXT NOT NULL,
+                    size_bytes  INTEGER NOT NULL DEFAULT 0,
+                    sha256      TEXT,
+                    state       TEXT NOT NULL DEFAULT 'pending',
+                    created_at  INTEGER NOT NULL,
+                    updated_at  INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_transfers_device ON transfers(device_id);
+                CREATE TABLE IF NOT EXISTS transfer_chunks (
+                    transfer_id TEXT NOT NULL REFERENCES transfers(id) ON DELETE CASCADE,
+                    idx         INTEGER NOT NULL,
+                    crc32       INTEGER NOT NULL,
+                    PRIMARY KEY (transfer_id, idx)
+                );
+                "#,
+            )?;
+        }
+
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![SCHEMA_VERSION.to_string()],
         )?;
         Ok(())
+    }
+
+    pub fn begin_transfer(
+        &self,
+        id: &str,
+        device_id: &str,
+        direction: &str,
+        name: &str,
+        size_bytes: u64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let now = netsupp_core::jalali::unix_seconds_now();
+        conn.execute(
+            r#"INSERT INTO transfers (id, device_id, direction, name, size_bytes, state, created_at, updated_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, 'sending', ?6, ?6)
+               ON CONFLICT(id) DO UPDATE SET state = 'sending', updated_at = excluded.updated_at"#,
+            params![id, device_id, direction, name, size_bytes as i64, now],
+        )?;
+        Ok(())
+    }
+
+    /// Insert a delivery that should start as soon as the device connects.
+    pub fn queue_transfer(
+        &self,
+        id: &str,
+        device_id: &str,
+        name: &str,
+        size_bytes: u64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let now = netsupp_core::jalali::unix_seconds_now();
+        conn.execute(
+            r#"INSERT INTO transfers (id, device_id, direction, name, size_bytes, state, created_at, updated_at)
+               VALUES (?1, ?2, 'agent', ?3, ?4, 'queued', ?5, ?5)
+               ON CONFLICT(id) DO UPDATE SET state = 'queued', updated_at = excluded.updated_at"#,
+            params![id, device_id, name, size_bytes as i64, now],
+        )?;
+        Ok(())
+    }
+
+    /// Oldest queued delivery for one device, if any.
+    pub fn pending_transfers(&self, device_id: &str) -> Result<Vec<QueuedDelivery>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, name, size_bytes FROM transfers
+             WHERE device_id = ?1 AND state = 'queued' ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map(params![device_id], |row| {
+            Ok(QueuedDelivery {
+                id: row.get(0)?,
+                device_id: row.get(1)?,
+                name: row.get(2)?,
+                size_bytes: row.get::<_, i64>(3)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn finish_transfer(&self, id: &str, state: &str, sha256: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE transfers SET state = ?2, sha256 = ?3, updated_at = ?4 WHERE id = ?1",
+            params![id, state, sha256, netsupp_core::jalali::unix_seconds_now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn transfers_for(&self, device_id: &str, limit: usize) -> Result<Vec<TransferRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, device_id, direction, name, size_bytes, sha256, state, created_at, updated_at
+             FROM transfers WHERE device_id = ?1 ORDER BY created_at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![device_id, limit as i64], |row| {
+            Ok(TransferRecord {
+                id: row.get(0)?,
+                device_id: row.get(1)?,
+                direction: row.get(2)?,
+                name: row.get(3)?,
+                size_bytes: row.get(4)?,
+                sha256: row.get(5)?,
+                state: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -471,6 +644,89 @@ mod tests {
             store.setting("enrollment_code").unwrap().as_deref(),
             Some("XYZ789")
         );
+    }
+
+    #[test]
+    fn transfer_journal_records_state_changes() {
+        let store = Store::open_memory().unwrap();
+        store
+            .begin_transfer("42", "aabb", "agent", "درس.mp4", 1024)
+            .unwrap();
+        store
+            .finish_transfer("42", "completed", Some("deadbeef"))
+            .unwrap();
+        let rows = store.transfers_for("aabb", 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, "completed");
+        assert_eq!(rows[0].size_bytes, 1024);
+        assert_eq!(rows[0].sha256.as_deref(), Some("deadbeef"));
+    }
+
+    #[test]
+    fn queued_deliveries_are_listed_oldest_first_and_leave_the_queue() {
+        let store = Store::open_memory().unwrap();
+        store.queue_transfer("1", "dev-a", "first.pdf", 10).unwrap();
+        store.queue_transfer("2", "dev-a", "second.pdf", 20).unwrap();
+        store.queue_transfer("3", "dev-b", "other.pdf", 30).unwrap();
+        let pending = store.pending_transfers("dev-a").unwrap();
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].name, "first.pdf");
+        assert_eq!(pending[1].name, "second.pdf");
+        store.finish_transfer("1", "completed", None).unwrap();
+        let pending = store.pending_transfers("dev-a").unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "2");
+    }
+
+    #[test]
+    fn migrates_a_version_1_database_in_place() {
+        let dir = std::env::temp_dir().join(format!(
+            "netsupp-store-v1-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("console.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE classrooms (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+                CREATE TABLE devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+                    public_key BLOB, os_name TEXT NOT NULL DEFAULT '', os_build INTEGER NOT NULL DEFAULT 0,
+                    arch TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT 'modern',
+                    authorized INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0,
+                    classroom_id INTEGER, student_name TEXT, last_ip TEXT, last_seen INTEGER,
+                    agent_version TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
+                    actor TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                INSERT INTO meta(key, value) VALUES('schema_version', '1');
+                INSERT INTO devices(device_id, display_name, created_at, updated_at)
+                    VALUES('44445555666677778888999900001111', 'LAB-06', 1, 1);
+                "#,
+            )
+            .unwrap();
+        }
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+            assert_eq!(store.devices().unwrap().len(), 1, "existing rows are preserved");
+            let conn = store.conn.lock().unwrap();
+            assert!(has_column(&conn, "sessions", "mode").unwrap());
+            let transfers: i64 = conn
+                .query_row("SELECT COUNT(*) FROM transfers", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(transfers, 0);
+        }
+        // Opening again is a no-op, not a second migration.
+        {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

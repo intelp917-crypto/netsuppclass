@@ -60,6 +60,14 @@ pub enum Capability {
     AudioCapture,
     AudioPlayback,
     InputInjection,
+    /// Clipboard read/write is available (probed by opening the clipboard).
+    Clipboard,
+    /// The agent can enumerate and terminate other processes with the rights it
+    /// currently holds (Phase 7).
+    ProcessPolicy,
+    /// The privileged broker is present, so USB/registry policy is enforceable
+    /// (Phase 7).
+    UsbPolicy,
     KernelDriver,
     SecureDesktopInput,
     MulticastDiscovery,
@@ -77,6 +85,9 @@ impl Capability {
             Capability::AudioCapture => "audio_capture",
             Capability::AudioPlayback => "audio_playback",
             Capability::InputInjection => "input_injection",
+            Capability::Clipboard => "clipboard",
+            Capability::ProcessPolicy => "process_policy",
+            Capability::UsbPolicy => "usb_policy",
             Capability::KernelDriver => "kernel_driver",
             Capability::SecureDesktopInput => "secure_desktop_input",
             Capability::MulticastDiscovery => "multicast_discovery",

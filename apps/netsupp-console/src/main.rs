@@ -200,6 +200,18 @@ async fn bootstrap(
         caps,
     ));
 
+    // Queued file deliveries are kicked from synchronous code (transfer finish,
+    // disconnect) that only has `&Inner`; this worker owns the Arc needed to
+    // start the next transfer.
+    if let Some(mut deliveries) = state.take_delivery_rx() {
+        let delivery_state = state.clone();
+        tokio::spawn(async move {
+            while let Some(device) = deliveries.recv().await {
+                delivery_state.deliver_next(device);
+            }
+        });
+    }
+
     // --- discovery ------------------------------------------------------
     if config.discovery.enabled {
         let (tx, mut rx) = mpsc::channel(256);

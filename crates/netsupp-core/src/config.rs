@@ -140,9 +140,42 @@ pub struct AgentConfig {
     /// Allow the teacher to view this device's screen.
     #[serde(default = "default_true")]
     pub allow_screen_monitoring: bool,
+    /// Allow the teacher to send keyboard and mouse input to this device
+    /// (Phase 4). Every session is audited and ends on disconnect or timeout.
+    #[serde(default = "default_true")]
+    pub allow_remote_control: bool,
+    /// Test-only: acknowledge input batches without injecting them into the real
+    /// desktop. The end-to-end harness uses this so it never moves the cursor or
+    /// types into an application on the machine running the tests.
+    #[serde(default)]
+    pub input_test_mode: bool,
+    /// Largest file the agent accepts (Phase 5). The console checks the same
+    /// bound before offering, so oversized files fail fast.
+    #[serde(default = "default_max_file_mb")]
+    pub max_file_mb: u64,
+    /// Extensions the agent refuses to receive, lower-case without the dot.
+    /// Empty disables the filter; an administrator distributing installers can
+    /// clear the default list in `agent.json`.
+    #[serde(default = "default_blocked_extensions")]
+    pub blocked_file_extensions: Vec<String>,
+    /// Test-only: sleep this long after each received chunk so the end-to-end
+    /// harness can interrupt a transfer deterministically. Zero in production.
+    #[serde(default)]
+    pub file_test_chunk_delay_ms: u64,
     /// Thumbnail stream defaults used when a console requests monitoring.
     #[serde(default)]
     pub thumbnail: ThumbnailSettings,
+}
+
+fn default_max_file_mb() -> u64 {
+    512
+}
+
+fn default_blocked_extensions() -> Vec<String> {
+    ["exe", "msi", "scr", "dll", "bat", "cmd", "ps1", "vbs"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 fn default_agent_port() -> u16 {
@@ -203,6 +236,11 @@ impl Default for AgentConfig {
             activity_notifications: false,
             allow_admin_commands: true,
             allow_screen_monitoring: true,
+            allow_remote_control: true,
+            input_test_mode: false,
+            max_file_mb: default_max_file_mb(),
+            blocked_file_extensions: default_blocked_extensions(),
+            file_test_chunk_delay_ms: 0,
             thumbnail: ThumbnailSettings::default(),
         }
     }

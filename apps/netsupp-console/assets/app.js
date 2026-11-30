@@ -13,6 +13,16 @@ const state = {
   search: '',
   theme: localStorage.getItem('netsupp-theme') || 'dark',
   watchTimer: null,
+  control: {
+    active: false,
+    device: null,
+    seq: 0,
+    queue: [],
+    timer: null,
+    pressedKeys: new Set(),
+    pressedButtons: new Set(),
+    lastMove: 0,
+  },
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -351,6 +361,18 @@ function renderDetail() {
     ['آخرین فعالیت', device.last_seen_fa],
     ['آخرین فرمان', device.last_command || '—'],
   ];
+  if (device.transfer_state) {
+    rows.push([
+      'انتقال فایل',
+      `${device.transfer_name} — ${device.transfer_state_fa}${
+        device.transfer_active
+          ? ` (${device.transfer_percent_fa} از ${device.transfer_total_fa})`
+          : device.transfer_detail
+            ? ` (${device.transfer_detail})`
+            : ''
+      }`,
+    ]);
+  }
   $('#detail-list').replaceChildren(...rows.flatMap(([term, value]) => [el('dt', { text: term }), el('dd', { text: value })]));
 
   $('#approve-btn').textContent = device.authorized ? 'لغو تأیید' : 'تأیید دستگاه';
@@ -363,10 +385,351 @@ function renderDetail() {
 
   for (const button of document.querySelectorAll('.detail-actions .btn[data-action]')) {
     const action = button.dataset.action;
-    if (['message', 'lock', 'inventory', 'shutdown', 'restart', 'logoff', 'watch', 'overlay', 'overlay_off', 'mute', 'unmute'].includes(action)) {
+    if (action === 'file') {
+      // Files may be queued while the device is offline.
+      button.disabled = !device.authorized;
+      button.title = device.connected ? '' : 'دستگاه آفلاین است؛ فایل در صف تحویل قرار می‌گیرد';
+    } else if (['message', 'lock', 'inventory', 'shutdown', 'restart', 'logoff', 'watch', 'overlay', 'overlay_off', 'mute', 'unmute'].includes(action)) {
       button.disabled = !device.authorized || !device.connected;
     }
   }
+
+  renderControl(device);
+}
+
+/* ------------------------------------------------------------------ */
+/* remote control (Phase 4)                                            */
+/* ------------------------------------------------------------------ */
+
+/* Set-1 scan codes for a US physical layout. They describe **key positions**, not
+   characters: with the layout synced to the console, the student's Windows
+   produces the Persian (or any other) character for that position. */
+const SCAN_CODES = {
+  Escape: 0x01, Digit1: 0x02, Digit2: 0x03, Digit3: 0x04, Digit4: 0x05, Digit5: 0x06,
+  Digit6: 0x07, Digit7: 0x08, Digit8: 0x09, Digit9: 0x0a, Digit0: 0x0b,
+  Minus: 0x0c, Equal: 0x0d, Backspace: 0x0e, Tab: 0x0f,
+  KeyQ: 0x10, KeyW: 0x11, KeyE: 0x12, KeyR: 0x13, KeyT: 0x14, KeyY: 0x15, KeyU: 0x16,
+  KeyI: 0x17, KeyO: 0x18, KeyP: 0x19, BracketLeft: 0x1a, BracketRight: 0x1b, Enter: 0x1c,
+  ControlLeft: 0x1d, KeyA: 0x1e, KeyS: 0x1f, KeyD: 0x20, KeyF: 0x21, KeyG: 0x22, KeyH: 0x23,
+  KeyJ: 0x24, KeyK: 0x25, KeyL: 0x26, Semicolon: 0x27, Quote: 0x28, Backquote: 0x29,
+  ShiftLeft: 0x2a, Backslash: 0x2b, KeyZ: 0x2c, KeyX: 0x2d, KeyC: 0x2e, KeyV: 0x2f,
+  KeyB: 0x30, KeyN: 0x31, KeyM: 0x32, Comma: 0x33, Period: 0x34, Slash: 0x35,
+  ShiftRight: 0x36, NumpadMultiply: 0x37, AltLeft: 0x38, Space: 0x39, CapsLock: 0x3a,
+  F1: 0x3b, F2: 0x3c, F3: 0x3d, F4: 0x3e, F5: 0x3f, F6: 0x40, F7: 0x41, F8: 0x42,
+  F9: 0x43, F10: 0x44, NumLock: 0x45, ScrollLock: 0x46,
+  Numpad7: 0x47, Numpad8: 0x48, Numpad9: 0x49, NumpadSubtract: 0x4a,
+  Numpad4: 0x4b, Numpad5: 0x4c, Numpad6: 0x4d, NumpadAdd: 0x4e,
+  Numpad1: 0x4f, Numpad2: 0x50, Numpad3: 0x51, Numpad0: 0x52, NumpadDecimal: 0x53,
+  F11: 0x57, F12: 0x58,
+  NumpadEnter: 0x1c, NumpadDivide: 0x35,
+};
+
+/* Keys that share a scan code with a left-hand twin. */
+const EXTENDED_CODES = new Set([
+  'ControlRight', 'AltRight', 'MetaLeft', 'MetaRight', 'ArrowUp', 'ArrowDown',
+  'ArrowLeft', 'ArrowRight', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown',
+  'NumpadEnter', 'NumpadDivide', 'NumLock',
+]);
+
+const EXTENDED_SCAN = {
+  ControlRight: 0x1d, ArrowUp: 0x48, ArrowDown: 0x50, ArrowLeft: 0x4b, ArrowRight: 0x4d,
+  Insert: 0x52, Delete: 0x53, Home: 0x47, End: 0x4f, PageUp: 0x49, PageDown: 0x51,
+  MetaLeft: 0x5b, MetaRight: 0x5c,
+};
+
+const MODIFIER_CODES = new Set([
+  'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight',
+  'MetaLeft', 'MetaRight',
+]);
+
+function isTypingTarget(target) {
+  return target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName);
+}
+
+function resetControlState() {
+  const control = state.control;
+  if (control.timer) clearTimeout(control.timer);
+  control.timer = null;
+  control.queue = [];
+  control.pressedKeys.clear();
+  control.pressedButtons.clear();
+  control.lastMove = 0;
+}
+
+async function sendInputBatch(deviceId, seq, events) {
+  const response = await fetch(`/api/device/${deviceId}/input`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ seq, events }),
+    keepalive: true,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'ارسال ورودی ناموفق بود');
+  }
+}
+
+function queueInput(event) {
+  const control = state.control;
+  if (!control.active || !control.device) return;
+  control.queue.push(event);
+  if (!control.timer) {
+    control.timer = setTimeout(flushInput, 16);
+  }
+}
+
+async function flushInput() {
+  const control = state.control;
+  control.timer = null;
+  if (!control.active || !control.device || !control.queue.length) return;
+  const deviceId = control.device;
+  const events = control.queue.splice(0, control.queue.length);
+  try {
+    await sendInputBatch(deviceId, ++control.seq, events);
+  } catch (error) {
+    if (control.active) {
+      toast('error', `ارسال ورودی ناموفق بود: ${error.message}`);
+      controlStop(true);
+    }
+  }
+}
+
+async function startControl() {
+  const id = state.selected;
+  const device = id ? state.devices.get(id) : null;
+  if (!id || !device?.authorized || !device.connected) return;
+  if (!device.watching) {
+    await api(`/api/device/${id}/watch`, { width: 1280, fps: 6, quality: 70 }).catch(() => {});
+  }
+  const mode = $('#control-mode').value || 'full';
+  try {
+    const view = await api(`/api/device/${id}/control`, { active: true, mode });
+    resetControlState();
+    state.control.active = true;
+    state.control.device = id;
+    state.control.seq = 0;
+    $('#detail-preview').classList.add('is-controlling');
+    $('#detail-preview').focus({ preventScroll: true });
+    renderControl(device);
+    toast('success', `${view.mode_fa || 'کنترل'} آغاز شد — Escape برای پایان`);
+  } catch (error) {
+    // `api` already showed the reason.
+  }
+}
+
+async function openFileDialog() {
+  const data = await api('/api/share', undefined, 'GET').catch(() => null);
+  if (!data) return;
+  $('#share-dir').textContent = data.dir || '—';
+  const list = $('#share-list');
+  if (!data.files?.length) {
+    list.replaceChildren(
+      el('p', { class: 'muted small', text: 'فایلی در پوشه اشتراک نیست. فایل را در مسیر بالا قرار دهید و دوباره باز کنید.' }),
+    );
+  } else {
+    list.replaceChildren(
+      ...data.files.map((file) =>
+        el(
+          'div',
+          { class: 'share-row' },
+          el('span', { class: 'name', text: file.name, title: file.name }),
+          el('span', { class: 'muted small', text: file.size_fa }),
+          el(
+            'span',
+            { class: 'share-actions' },
+            el('button', {
+              class: 'btn btn-sm btn-primary',
+              text: 'این دستگاه',
+              onclick: () => sendSharedFile(file.name),
+            }),
+            state.checked.size
+              ? el('button', {
+                  class: 'btn btn-sm',
+                  text: `به ${fa(state.checked.size)} انتخاب‌شده`,
+                  onclick: () => sendSharedGroup(file.name),
+                })
+              : null,
+          ),
+        ),
+      ),
+    );
+  }
+  $('#file-dialog').showModal();
+}
+
+async function sendSharedGroup(name) {
+  const ids = [...state.checked];
+  if (!ids.length) return;
+  try {
+    const result = await api('/api/group/share', { name, ids });
+    $('#file-dialog').close();
+    const parts = [`${fa(result.sent || 0)} ارسال`, `${fa(result.queued || 0)} در صف`];
+    if (result.failed) parts.push(`${fa(result.failed)} ناموفق`);
+    toast(result.failed ? 'warning' : 'success', `«${name}» — ${parts.join('، ')}`);
+  } catch (error) {
+    // `api` already reported the reason.
+  }
+}
+
+async function sendSharedFile(name) {
+  const id = state.selected;
+  if (!id) return;
+  try {
+    await api(`/api/device/${id}/share`, { name });
+    $('#file-dialog').close();
+    toast('success', `ارسال «${name}» آغاز شد`);
+  } catch (error) {
+    // `api` already reported the reason.
+  }
+}
+
+async function controlStop(silent = false) {
+  const control = state.control;
+  if (!control.device) return;
+  const id = control.device;
+  control.active = false;
+
+  const releases = [];
+  for (const key of control.pressedKeys) {
+    const [scan, extended] = key.split(':').map(Number);
+    releases.push({ Key: { scan, extended: Boolean(extended), down: false } });
+  }
+  for (const button of control.pressedButtons) {
+    releases.push({ Button: { button, down: false } });
+  }
+  resetControlState();
+  try {
+    if (releases.length) await sendInputBatch(id, ++control.seq, releases);
+    await api(`/api/device/${id}/control`, { active: false });
+  } catch (error) {
+    // Even if the link died, the local state is already released.
+  }
+  control.device = null;
+  $('#detail-preview').classList.remove('is-controlling');
+  const device = state.devices.get(id);
+  if (device) renderControl(device);
+  if (!silent) toast('info', 'کنترل از راه دور پایان یافت');
+}
+
+function previewPoint(event) {
+  const image = $('#detail-image');
+  if (!image || image.hidden || !image.naturalWidth) return null;
+  const rect = image.getBoundingClientRect();
+  const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  const originX = rect.left + (rect.width - width) / 2;
+  const originY = rect.top + (rect.height - height) / 2;
+  const px = (event.clientX - originX) / width;
+  const py = (event.clientY - originY) / height;
+  if (px < 0 || px > 1 || py < 0 || py > 1) return null;
+  return { x: Math.round(px * 65535), y: Math.round(py * 65535) };
+}
+
+function onPointerMove(event) {
+  const control = state.control;
+  if (!control.active || control.device !== state.selected) return;
+  const now = performance.now();
+  if (now - control.lastMove < 16) return;
+  const point = previewPoint(event);
+  if (!point) return;
+  control.lastMove = now;
+  queueInput({ MoveAbs: point });
+}
+
+function onPointerDown(event) {
+  const control = state.control;
+  if (!control.active || event.button > 2) return;
+  event.preventDefault();
+  $('#detail-preview').focus({ preventScroll: true });
+  const point = previewPoint(event);
+  if (!point) return;
+  const button = ['Left', 'Middle', 'Right'][event.button];
+  control.pressedButtons.add(button);
+  try { $('#detail-preview').setPointerCapture(event.pointerId); } catch {}
+  queueInput({ MoveAbs: point });
+  queueInput({ Button: { button, down: true } });
+}
+
+function onPointerUp(event) {
+  const control = state.control;
+  if (!control.active || event.button > 2) return;
+  const button = ['Left', 'Middle', 'Right'][event.button];
+  if (!control.pressedButtons.has(button)) return;
+  control.pressedButtons.delete(button);
+  queueInput({ Button: { button, down: false } });
+  try { $('#detail-preview').releasePointerCapture(event.pointerId); } catch {}
+}
+
+function onWheel(event) {
+  if (!state.control.active) return;
+  event.preventDefault();
+  queueInput({ Wheel: { delta: event.deltaY > 0 ? -1 : 1 } });
+}
+
+function scanFor(event) {
+  if (Object.prototype.hasOwnProperty.call(EXTENDED_SCAN, event.code)) {
+    return { scan: EXTENDED_SCAN[event.code], extended: true };
+  }
+  const scan = SCAN_CODES[event.code];
+  if (scan === undefined) return null;
+  return { scan, extended: EXTENDED_CODES.has(event.code) };
+}
+
+function onKeyDown(event) {
+  const control = state.control;
+  if (!control.active) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    controlStop();
+    return;
+  }
+  if (isTypingTarget(event.target)) return;
+  const mapped = scanFor(event);
+  if (!mapped) return;
+  event.preventDefault();
+  if (event.repeat && MODIFIER_CODES.has(event.code)) return;
+  control.pressedKeys.add(`${mapped.scan}:${mapped.extended ? 1 : 0}`);
+  queueInput({ Key: { scan: mapped.scan, extended: mapped.extended, down: true } });
+}
+
+function onKeyUp(event) {
+  const control = state.control;
+  if (!control.active) return;
+  if (isTypingTarget(event.target)) return;
+  const mapped = scanFor(event);
+  if (!mapped) return;
+  event.preventDefault();
+  control.pressedKeys.delete(`${mapped.scan}:${mapped.extended ? 1 : 0}`);
+  queueInput({ Key: { scan: mapped.scan, extended: mapped.extended, down: false } });
+}
+
+function renderControl(device) {
+  const bar = $('#control-bar');
+  if (!bar) return;
+  const allowed = Boolean(device.authorized && device.connected);
+  bar.hidden = !allowed;
+  if (!allowed) {
+    if (state.control.active && state.control.device === device.id) controlStop(true);
+    return;
+  }
+  if (!state.control.active && device.control_active && state.control.device !== device.id) {
+    // A session may already be open (page reload, second window): adopt it so the
+    // stop button and further input work instead of starting a duplicate.
+    state.control.active = true;
+    state.control.device = device.id;
+    state.control.seq = device.control_seq || 0;
+  }
+  const active = state.control.active && state.control.device === device.id;
+  $('#control-start').hidden = active;
+  $('#control-stop').hidden = !active;
+  $('#control-mode').disabled = active;
+  $('#control-hint').hidden = !active;
+  $('#control-state').textContent = active
+    ? `${device.control_mode_fa || 'در حال کنترل'} — پاسخ ${device.control_rtt_fa || '—'}`
+    : 'کنترل از راه دور';
+  $('#detail-preview').classList.toggle('is-controlling', active);
 }
 
 function renderAll() {
@@ -454,6 +817,9 @@ function applyDevice(device) {
 /* ------------------------------------------------------------------ */
 
 async function openDetail(id) {
+  if (state.control.active && state.control.device !== id) {
+    await controlStop(true);
+  }
   state.selected = id;
   renderGrid();
   renderTable();
@@ -465,6 +831,7 @@ async function openDetail(id) {
 }
 
 async function closeDetail() {
+  if (state.control.active) await controlStop(true);
   const id = state.selected;
   state.selected = null;
   renderDetail();
@@ -740,6 +1107,25 @@ function bindUi() {
   $('#broadcast-toggle').addEventListener('click', toggleBroadcast);
   $('#theme-toggle').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
   $('#detail-close').addEventListener('click', () => closeDetail());
+  $('#control-start').addEventListener('click', startControl);
+  $('#control-stop').addEventListener('click', () => controlStop());
+  $('#control-mode').addEventListener('change', async () => {
+    if (!state.control.active) return;
+    await controlStop(true);
+    await startControl();
+  });
+  const preview = $('#detail-preview');
+  preview.addEventListener('pointermove', onPointerMove);
+  preview.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  preview.addEventListener('wheel', onWheel, { passive: false });
+  preview.addEventListener('contextmenu', (event) => {
+    if (state.control.active) event.preventDefault();
+  });
+  preview.addEventListener('dragstart', (event) => event.preventDefault());
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('keyup', onKeyUp);
   $('#rotate-code').addEventListener('click', async () => {
     const ok = await confirmAction('صدور کد ثبت جدید', 'کد قبلی دیگر کار نمی‌کند. دستگاه‌های ثبت‌شده تحت تأثیر نیستند. ادامه می‌دهید؟');
     if (!ok) return;
@@ -757,6 +1143,7 @@ function bindUi() {
         await api(`/api/device/${id}/watch`, { width: 1280, fps: 6, quality: 70 }).catch(() => {});
       } else if (action === 'message') showMessageDialog();
       else if (action === 'inventory') await runCommand('inventory');
+      else if (action === 'file') await openFileDialog();
       else if (action === 'approve') {
         const device = state.devices.get(id);
         await setAuthorized(id, !device.authorized);
@@ -804,6 +1191,8 @@ function bindUi() {
   });
 
   document.addEventListener('keydown', (event) => {
+    // Escape while controlling is consumed by onKeyDown (emergency stop).
+    if (event.defaultPrevented) return;
     if (event.key === 'Escape' && state.selected) closeDetail();
   });
 }

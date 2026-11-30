@@ -99,6 +99,55 @@ pub fn module_available(name: &str) -> bool {
     }
 }
 
+/// Probe whether input injection can actually reach the interactive desktop.
+///
+/// This opens the input desktop, which fails when the process runs in a
+/// non-interactive window station (a Session 0 service) or when the desktop is
+/// locked by another user. It cannot prove that a *specific* target window will
+/// accept the events — UIPI still blocks elevated windows — so the capability is
+/// advertised as "injection is available", not "every window can be controlled".
+pub fn probe_input_injection() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP, OpenInputDesktop,
+        };
+        unsafe {
+            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
+                Ok(desktop) => {
+                    let _ = CloseDesktop(desktop);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Probe clipboard access without changing its contents.
+pub fn probe_clipboard() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                let _ = CloseClipboard();
+                true
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Probe the optional kernel driver by opening its device object. This is the
 /// same check the driver's user-mode client performs, so a "loaded" report here
 /// means the feature is actually usable, not merely installed.
@@ -155,6 +204,7 @@ pub fn detect() -> Capabilities {
     let capture = *chain.first().unwrap_or(&CaptureBackend::Gdi);
     let hardware_encode = module_available("mfplat.dll") && module_available("d3d11.dll");
     let (driver_loaded, driver_version) = probe_driver();
+    let input_injection = probe_input_injection();
 
     let mut capabilities = Vec::new();
     if chain.contains(&CaptureBackend::Dxgi) {
@@ -168,7 +218,12 @@ pub fn detect() -> Capabilities {
         capabilities.push(Capability::HardwareVideoEncode);
     }
     capabilities.push(Capability::AudioPlayback);
-    capabilities.push(Capability::InputInjection);
+    if input_injection {
+        capabilities.push(Capability::InputInjection);
+    }
+    // Clipboard sync is not implemented yet, so `clipboard` is deliberately not
+    // advertised even when the probe succeeds: a capability string means "usable
+    // today", not "the OS has this API".
     capabilities.push(Capability::MulticastDiscovery);
     capabilities.push(Capability::Ipv6);
     capabilities.push(Capability::WakeOnLan);
@@ -186,7 +241,7 @@ pub fn detect() -> Capabilities {
         driver_version,
         multicast_discovery: true,
         ipv6: true,
-        input_injection: true,
+        input_injection,
         wake_on_lan: true,
         capabilities,
     }

@@ -15,15 +15,46 @@ use netsupp_discovery::PeerEvent;
 use netsupp_network::handshake::ClientOptions;
 use netsupp_network::session::SessionSender;
 use netsupp_network::{NetworkError, ReconnectPolicy, Session};
-use netsupp_protocol::{AgentCommand, CommandRequest, HealthReport, Message};
+use netsupp_core::files::{crc32, sanitize_file_name, FILE_CHUNK_SIZE};
+use netsupp_protocol::{
+    AgentCommand, CommandRequest, ControlMode, ControlSession, FileAbort, FileAccept, FileChunk,
+    FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InputEvent, Message,
+};
 use netsupp_security::{Identity, TrustStore};
 use netsupp_storage::Store;
 use serde::Serialize;
-use tokio::sync::broadcast;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
+use tokio::sync::{broadcast, oneshot};
+use std::sync::atomic::AtomicU64;
 use tracing::{debug, info, warn};
 
 use crate::trust::ConsoleTrust;
 
+
+/// The agent either accepts a fresh transfer or asks to continue a prefix it
+/// already holds from an interrupted one.
+enum FileReply {
+    Accept(FileAccept),
+    Resume(FileResume),
+}
+
+impl FileReply {
+    fn id(&self) -> u64 {
+        match self {
+            FileReply::Accept(accept) => accept.id,
+            FileReply::Resume(resume) => resume.id,
+        }
+    }
+}
+
+enum TransferError {
+    /// The file or the policy is wrong; retrying cannot help.
+    Fatal(String),
+    /// The connection (or the peer) went away; the offer is queued again and the
+    /// next connection resumes from the agent's checkpoint.
+    Interrupted(String),
+}
 
 /// Thumbnail settings for the grid (low rate, low quality) and for a device the
 /// teacher has opened (higher rate, better quality). The agent never sends more
@@ -60,6 +91,84 @@ pub struct ThumbnailData {
     pub version: i64,
 }
 
+/// A remote-control session as the console sees it. The 60-second idle timeout
+/// lives here: a teacher who walks away must not leave a student's keyboard
+/// under remote control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferState {
+    Offered,
+    Sending,
+    Verifying,
+    Completed,
+    Failed,
+}
+
+impl TransferState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TransferState::Offered => "offered",
+            TransferState::Sending => "sending",
+            TransferState::Verifying => "verifying",
+            TransferState::Completed => "completed",
+            TransferState::Failed => "failed",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            TransferState::Offered => "در انتظار پذیرش",
+            TransferState::Sending => "در حال ارسال",
+            TransferState::Verifying => "در حال تأیید",
+            TransferState::Completed => "تحویل شد",
+            TransferState::Failed => "ناموفق",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub id: u64,
+    pub name: String,
+    pub sent: u64,
+    pub total: u64,
+    pub state: TransferState,
+    pub detail: String,
+    /// True while the delivery waits in the offline queue. Used to tell the
+    /// reconnect flusher that no bytes are in flight yet.
+    pub queued: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ControlState {
+    pub mode: ControlMode,
+    pub started: Instant,
+    pub last_input: Instant,
+    pub seq: u64,
+    pub last_applied_seq: u64,
+    /// Events in the most recent acknowledged batch (not cumulative).
+    pub applied_events: u16,
+    pub rtt_ms: Option<u32>,
+    pub dry_run: bool,
+    /// Send instants of the last few batches, so an acknowledgement can be turned
+    /// into a real round-trip time without assuming synchronised clocks.
+    pub pending: HashMap<u64, Instant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ControlView {
+    pub active: bool,
+    pub mode: String,
+    pub mode_fa: String,
+    pub seq: u64,
+    pub applied: u64,
+    pub rtt_ms: Option<u32>,
+    pub seconds: u64,
+    pub dry_run: bool,
+}
+
+/// Remote control is closed after this long without a single input event.
+pub const CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Debug)]
 pub struct DeviceRuntime {
     pub addr: Option<SocketAddr>,
@@ -75,6 +184,8 @@ pub struct DeviceRuntime {
     pub last_contact_unix: i64,
     pub connected_since: Option<Instant>,
     pub last_command: Option<String>,
+    pub control: Option<ControlState>,
+    pub transfer: Option<TransferProgress>,
 }
 
 impl Default for DeviceRuntime {
@@ -93,6 +204,8 @@ impl Default for DeviceRuntime {
             last_contact_unix: 0,
             connected_since: None,
             last_command: None,
+            control: None,
+            transfer: None,
         }
     }
 }
@@ -135,6 +248,29 @@ pub struct DeviceView {
     pub driver_loaded: bool,
     pub last_command: Option<String>,
     pub error: Option<String>,
+    pub control_active: bool,
+    pub control_mode: String,
+    pub control_mode_fa: String,
+    pub control_rtt_fa: String,
+    pub control_seconds: u64,
+    pub control_seq: u64,
+    pub control_applied: u64,
+    pub transfer_active: bool,
+    pub transfer_name: String,
+    pub transfer_state: String,
+    pub transfer_state_fa: String,
+    pub transfer_percent: f32,
+    pub transfer_percent_fa: String,
+    pub transfer_sent_fa: String,
+    pub transfer_total_fa: String,
+    pub transfer_detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SharedFileView {
+    pub name: String,
+    pub size: u64,
+    pub size_fa: String,
 }
 
 /// Broadcast quality/size settings. Defaults are chosen for a 100 Mbit classroom
@@ -268,6 +404,14 @@ pub struct Inner {
     runtimes: Mutex<HashMap<DeviceId, DeviceRuntime>>,
     connectors: Mutex<HashSet<DeviceId>>,
     pub shutdown: AtomicBool,
+    control_generation: AtomicU64,
+    pub share_dir: std::path::PathBuf,
+    file_waiters: Mutex<HashMap<u64, oneshot::Sender<FileReply>>>,
+    file_seq: AtomicU64,
+    /// Serialises queued-delivery kicks. The receiver is taken once by `main`,
+    /// which owns the `Arc<Inner>` needed to start a transfer.
+    deliver_tx: tokio::sync::mpsc::UnboundedSender<DeviceId>,
+    deliver_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<DeviceId>>>,
 }
 
 pub type AppState = Arc<Inner>;
@@ -282,6 +426,9 @@ impl Inner {
         caps: netsupp_windows_compat::Capabilities,
     ) -> Self {
         let (events, _) = broadcast::channel(512);
+        let share_dir = config.data_dir.join("share");
+        let _ = std::fs::create_dir_all(&share_dir);
+        let (deliver_tx, deliver_rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
             config,
             identity,
@@ -301,6 +448,12 @@ impl Inner {
             runtimes: Mutex::new(HashMap::new()),
             connectors: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
+            control_generation: AtomicU64::new(1),
+            share_dir,
+            file_waiters: Mutex::new(HashMap::new()),
+            file_seq: AtomicU64::new(1),
+            deliver_tx,
+            deliver_rx: Mutex::new(Some(deliver_rx)),
         }
     }
 
@@ -326,6 +479,8 @@ impl Inner {
                         last_contact_unix: rt.last_contact_unix,
                         connected_since: rt.connected_since,
                         last_command: rt.last_command.clone(),
+                        control: rt.control.clone(),
+                        transfer: rt.transfer.clone(),
                     },
                 )
             })
@@ -549,10 +704,44 @@ impl Inner {
                             .with_runtime(&device, |rt| rt.watch)
                             .unwrap_or_default();
                         self.request_watch(&device, watch).await;
+                        // Deliver anything the teacher queued while this device was
+                        // offline, oldest first.
+                        self.deliver_next(device);
                     }
 
                     self.session_loop(&device, &mut session).await;
 
+                    if let Some(control) = self
+                        .with_runtime(&device, |rt| rt.control.take())
+                        .flatten()
+                    {
+                        let _ = self.audit.append(
+                            "کنسول",
+                            AuditAction::ControlStopped,
+                            Some(&device.to_hex()),
+                            &format!(
+                                "{} — قطع اتصال پس از {} ثانیه",
+                                control.mode.label_fa(),
+                                control.started.elapsed().as_secs()
+                            ),
+                        );
+                    }
+                    let pending_transfer = self
+                        .with_runtime(&device, |rt| {
+                            rt.transfer.as_ref().map(|transfer| {
+                                (transfer.id, transfer.state, transfer.queued)
+                            })
+                        })
+                        .flatten();
+                    if let Some((id, state, queued)) = pending_transfer {
+                        // A queued delivery is not in flight; it must survive a
+                        // disconnect and be retried on the next connection.
+                        if !queued
+                            && !matches!(state, TransferState::Completed | TransferState::Failed)
+                        {
+                            self.pause_transfer(device, id, "قطع اتصال دستگاه هنگام انتقال");
+                        }
+                    }
                     self.with_runtime(&device, |rt| {
                         rt.sender = None;
                         rt.presence = Presence::Offline;
@@ -622,6 +811,21 @@ impl Inner {
                         rt.last_contact_unix = netsupp_core::jalali::unix_seconds_now();
                     });
                     self.broadcast_device(*device);
+                }
+                Message::InputAck(ack) => {
+                    self.note_input_ack(device, ack);
+                }
+                Message::FileAccept(accept) => {
+                    self.note_file_reply(FileReply::Accept(accept));
+                }
+                Message::FileResume(resume) => {
+                    self.note_file_reply(FileReply::Resume(resume));
+                }
+                Message::FileComplete(complete) => {
+                    self.note_file_complete(device, complete);
+                }
+                Message::FileAbort(abort) => {
+                    self.note_file_abort(device, abort);
                 }
                 Message::CommandResult(result) => {
                     let detail = result.detail.clone();
@@ -718,6 +922,731 @@ impl Inner {
         self.broadcast_device(*device);
     }
 
+    // -- file transfer ---------------------------------------------------
+
+    pub fn take_delivery_rx(
+        &self,
+    ) -> Option<tokio::sync::mpsc::UnboundedReceiver<DeviceId>> {
+        self.deliver_rx.lock().expect("delivery lock").take()
+    }
+
+    pub fn request_delivery(&self, device: DeviceId) {
+        let _ = self.deliver_tx.send(device);
+    }
+
+    pub fn share_files(&self) -> Vec<SharedFileView> {
+        let mut files: Vec<SharedFileView> = std::fs::read_dir(&self.share_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                Some(SharedFileView {
+                    size_fa: persian::format_bytes_fa(metadata.len()),
+                    size: metadata.len(),
+                    name,
+                })
+            })
+            .collect();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        files
+    }
+
+    /// Validate a shared file and start sending it. Returns immediately; progress
+    /// is published through the device view and SSE.
+    /// Validate a name from the share folder and return its path and size.
+    fn resolve_shared(&self, name: &str) -> Result<(std::path::PathBuf, String, u64), String> {
+        let safe = sanitize_file_name(name)?;
+        if safe != name {
+            return Err("نام فایل نامعتبر است".into());
+        }
+        let path = self.share_dir.join(&safe);
+        let metadata = std::fs::metadata(&path)
+            .map_err(|_| "فایل در پوشه اشتراک کنسول یافت نشد".to_string())?;
+        if !metadata.is_file() || metadata.len() == 0 {
+            return Err("فایل معتبر نیست".into());
+        }
+        let size = metadata.len();
+        if size > 1024 * 1024 * 1024 {
+            return Err("سقف انتقال کنسول ۱ گیگابایت است".into());
+        }
+        Ok((path, safe, size))
+    }
+
+    pub fn start_file_transfer(
+        self: &Arc<Self>,
+        device: DeviceId,
+        name: &str,
+    ) -> Result<u64, String> {
+        self.start_transfer_inner(device, name, None)
+    }
+
+    /// Queue a file for a device that is offline. It is delivered as soon as the
+    /// device connects again, in the order it was queued.
+    pub fn queue_delivery(&self, device: DeviceId, name: &str) -> Result<u64, String> {
+        if !self.is_authorized(&device) {
+            return Err("این دستگاه تأیید نشده است".into());
+        }
+        let (_path, safe, size) = self.resolve_shared(name)?;
+        let id = self.file_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.store
+            .queue_transfer(&id.to_string(), &device.to_hex(), &safe, size)
+            .map_err(|err| err.to_string())?;
+        self.with_runtime(&device, |rt| {
+            rt.transfer = Some(TransferProgress {
+                id,
+                name: safe.clone(),
+                sent: 0,
+                total: size,
+                state: TransferState::Offered,
+                detail: "در صف تحویل پس از اتصال".into(),
+                queued: true,
+            });
+        });
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::FileTransferStarted,
+            Some(&device.to_hex()),
+            &format!("{safe} — در صف تحویل (دستگاه آفلاین) — {size} بایت"),
+        );
+        self.toast(
+            ToastLevel::Info,
+            "دستگاه متصل نیست؛ فایل در صف تحویل قرار گرفت",
+        );
+        self.broadcast_device(device);
+        Ok(id)
+    }
+
+    /// Start the oldest queued delivery for a device, if it is idle. Called on
+    /// reconnect and after each transfer finishes.
+    pub fn deliver_next(self: &Arc<Self>, device: DeviceId) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let busy = state
+                .with_runtime(&device, |rt| {
+                    rt.transfer
+                        .as_ref()
+                        .map(|transfer| {
+                            !transfer.queued
+                                && !matches!(
+                                    transfer.state,
+                                    TransferState::Completed | TransferState::Failed
+                                )
+                        })
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if busy {
+                return;
+            }
+            let next = match state.store.pending_transfers(&device.to_hex()) {
+                Ok(items) => items.into_iter().next(),
+                Err(_) => None,
+            };
+            let Some(next) = next else {
+                return;
+            };
+            let id: u64 = match next.id.parse() {
+                Ok(id) => id,
+                Err(_) => {
+                    let _ = state.store.finish_transfer(&next.id, "failed", None);
+                    return;
+                }
+            };
+            state.with_runtime(&device, |rt| {
+                if rt.transfer.as_ref().map(|t| t.queued).unwrap_or(false) {
+                    rt.transfer = None;
+                }
+            });
+            if let Err(reason) = state.start_transfer_inner(device, &next.name, Some(id)) {
+                let _ = state.store.finish_transfer(&next.id, "failed", None);
+                let _ = state.audit.append(
+                    "استاد",
+                    AuditAction::FileTransferFailed,
+                    Some(&device.to_hex()),
+                    &format!("{} — {reason}", next.name),
+                );
+                state.with_runtime(&device, |rt| rt.transfer = None);
+                state.broadcast_device(device);
+                state.deliver_next(device);
+            }
+        });
+    }
+
+    fn start_transfer_inner(
+        self: &Arc<Self>,
+        device: DeviceId,
+        name: &str,
+        queued_id: Option<u64>,
+    ) -> Result<u64, String> {
+        if !self.is_authorized(&device) {
+            return Err("این دستگاه تأیید نشده است".into());
+        }
+        if self.sender(&device).is_none() {
+            return Err("دستگاه در حال حاضر متصل نیست".into());
+        }
+        let (path, safe, size) = self.resolve_shared(name)?;
+        if queued_id.is_none()
+            && self
+                .with_runtime(&device, |rt| {
+                    rt.transfer
+                        .as_ref()
+                        .map(|transfer| {
+                            !matches!(
+                                transfer.state,
+                                TransferState::Completed | TransferState::Failed
+                            )
+                        })
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        {
+            return Err("یک انتقال دیگر روی این دستگاه در جریان است".into());
+        }
+
+        let id = queued_id.unwrap_or_else(|| self.file_seq.fetch_add(1, Ordering::Relaxed) + 1);
+        self.with_runtime(&device, |rt| {
+            rt.transfer = Some(TransferProgress {
+                id,
+                name: safe.clone(),
+                sent: 0,
+                total: size,
+                state: TransferState::Offered,
+                detail: "در انتظار پذیرش دستگاه".into(),
+                queued: false,
+            });
+        });
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::FileTransferStarted,
+            Some(&device.to_hex()),
+            &format!("{safe} — {size} بایت"),
+        );
+        let _ = self.store.begin_transfer(
+            &id.to_string(),
+            &device.to_hex(),
+            "agent",
+            &safe,
+            size,
+        );
+        self.broadcast_device(device);
+
+        let state = self.clone();
+        let run_name = safe.clone();
+        tokio::spawn(async move {
+            match state
+                .run_transfer(device, id, path, run_name, size)
+                .await
+            {
+                Ok(()) => {}
+                Err(TransferError::Fatal(reason)) => state.fail_transfer(device, id, &reason),
+                Err(TransferError::Interrupted(reason)) => {
+                    state.pause_transfer(device, id, &reason)
+                }
+            }
+        });
+        Ok(id)
+    }
+
+    async fn run_transfer(
+        self: &Arc<Self>,
+        device: DeviceId,
+        id: u64,
+        path: std::path::PathBuf,
+        name: String,
+        size: u64,
+    ) -> Result<(), TransferError> {
+        let Some(sender) = self.sender(&device) else {
+            return Err(TransferError::Interrupted("اتصال دستگاه قطع شد".into()));
+        };
+        let sha_path = path.clone();
+        let sha = tokio::task::spawn_blocking(move || hash_file(&sha_path))
+            .await
+            .map_err(|err| TransferError::Fatal(err.to_string()))?
+            .map_err(TransferError::Fatal)?;
+        if sha.len() != 32 {
+            return Err(TransferError::Fatal(
+                "محاسبه چکیده فایل ناموفق بود".into(),
+            ));
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.file_waiters
+            .lock()
+            .expect("file waiter lock")
+            .insert(id, tx);
+        sender
+            .send(Message::FileOffer(FileOffer {
+                id,
+                name: name.clone(),
+                size,
+                sha256: sha.clone(),
+            }))
+            .await
+            .map_err(|_| TransferError::Interrupted("ارسال پیشنهاد فایل ناموفق بود".into()))?;
+
+        let reply = match tokio::time::timeout(Duration::from_secs(15), rx).await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(_)) => {
+                return Err(TransferError::Interrupted(
+                    "پاسخ دستگاه دریافت نشد".into(),
+                ))
+            }
+            Err(_) => {
+                self.file_waiters
+                    .lock()
+                    .expect("file waiter lock")
+                    .remove(&id);
+                return Err(TransferError::Interrupted(
+                    "دستگاه به پیشنهاد فایل پاسخ نداد".into(),
+                ));
+            }
+        };
+        let start = match reply {
+            FileReply::Accept(accept) => {
+                if !accept.accepted {
+                    return Err(TransferError::Fatal(if accept.reason.is_empty() {
+                        "دستگاه فایل را نپذیرفت".into()
+                    } else {
+                        accept.reason
+                    }));
+                }
+                0
+            }
+            FileReply::Resume(resume) => {
+                let chunk = FILE_CHUNK_SIZE as u64;
+                if resume.received > size || resume.received % chunk != 0 {
+                    let _ = sender
+                        .send(Message::FileAbort(FileAbort {
+                            id,
+                            reason: "نقطه ازسرگیری نامعتبر است".into(),
+                        }))
+                        .await;
+                    return Err(TransferError::Fatal(
+                        "دستگاه نقطه ازسرگیری نامعتبر اعلام کرد".into(),
+                    ));
+                }
+                resume.received
+            }
+        };
+
+        let mut file = tokio::fs::File::open(&path)
+            .await
+            .map_err(|err| TransferError::Fatal(format!("باز کردن فایل ناموفق بود: {err}")))?;
+        if start > 0 {
+            file.seek(SeekFrom::Start(start))
+                .await
+                .map_err(|err| TransferError::Fatal(format!("جابه‌جایی در فایل ناموفق بود: {err}")))?;
+        }
+        let detail = if start > 0 {
+            format!("ادامه از {}", persian::format_bytes_fa(start))
+        } else {
+            "در حال ارسال".to_string()
+        };
+        self.with_runtime(&device, |rt| {
+            if let Some(transfer) = rt.transfer.as_mut() {
+                if transfer.id == id {
+                    transfer.state = TransferState::Sending;
+                    transfer.sent = start;
+                    transfer.detail = detail;
+                    transfer.queued = false;
+                }
+            }
+        });
+        self.broadcast_device(device);
+        let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+        let mut index = (start / FILE_CHUNK_SIZE as u64) as u32;
+        let mut sent = start;
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .await
+                .map_err(|err| TransferError::Fatal(format!("خواندن فایل ناموفق بود: {err}")))?;
+            if read == 0 {
+                break;
+            }
+            let data = buffer[..read].to_vec();
+            let checksum = crc32(&data);
+            sender
+                .send(Message::FileChunk(FileChunk {
+                    id,
+                    index,
+                    crc32: checksum,
+                    data,
+                }))
+                .await
+                .map_err(|_| {
+                    TransferError::Interrupted("ارسال قطعه فایل ناموفق بود".into())
+                })?;
+            sent += read as u64;
+            index += 1;
+            self.with_runtime(&device, |rt| {
+                if let Some(transfer) = rt.transfer.as_mut() {
+                    if transfer.id == id {
+                        transfer.sent = sent;
+                    }
+                }
+            });
+            if index % 8 == 0 {
+                self.broadcast_device(device);
+            }
+        }
+        if sent != size {
+            return Err(TransferError::Fatal(
+                "حجم فایل هنگام ارسال تغییر کرد".into(),
+            ));
+        }
+        sender
+            .send(Message::FileComplete(FileComplete { id, sha256: sha }))
+            .await
+            .map_err(|_| {
+                TransferError::Interrupted("ارسال پیام پایان فایل ناموفق بود".into())
+            })?;
+        self.set_transfer_state(
+            &device,
+            id,
+            TransferState::Verifying,
+            "در انتظار تأیید دستگاه",
+        );
+        Ok(())
+    }
+
+    fn set_transfer_state(
+        &self,
+        device: &DeviceId,
+        id: u64,
+        state: TransferState,
+        detail: &str,
+    ) {
+        self.with_runtime(device, |rt| {
+            if let Some(transfer) = rt.transfer.as_mut() {
+                if transfer.id == id {
+                    transfer.state = state;
+                    transfer.detail = detail.to_string();
+                }
+            }
+        });
+        self.broadcast_device(*device);
+    }
+
+    fn fail_transfer(&self, device: DeviceId, id: u64, reason: &str) {
+        let name = self
+            .with_runtime(&device, |rt| {
+                rt.transfer.as_mut().and_then(|transfer| {
+                    if transfer.id != id {
+                        return None;
+                    }
+                    transfer.state = TransferState::Failed;
+                    transfer.detail = reason.to_string();
+                    Some(transfer.name.clone())
+                })
+            })
+            .flatten();
+        let _ = self.store.finish_transfer(&id.to_string(), "failed", None);
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::FileTransferFailed,
+            Some(&device.to_hex()),
+            &format!("{} — {reason}", name.clone().unwrap_or_default()),
+        );
+        self.toast(
+            ToastLevel::Error,
+            &format!("انتقال فایل ناموفق بود: {reason}"),
+        );
+        self.broadcast_device(device);
+        self.request_delivery(device);
+    }
+
+    fn note_file_reply(&self, reply: FileReply) {
+        if let Some(waiter) = self
+            .file_waiters
+            .lock()
+            .expect("file waiter lock")
+            .remove(&reply.id())
+        {
+            let _ = waiter.send(reply);
+        }
+    }
+
+    /// An in-flight transfer lost its connection: keep its row as queued so the
+    /// next connection resumes it from the agent's verified prefix.
+    fn pause_transfer(&self, device: DeviceId, id: u64, reason: &str) {
+        let info = self
+            .with_runtime(&device, |rt| {
+                let transfer = rt.transfer.as_mut()?;
+                if transfer.id != id || transfer.queued {
+                    return None;
+                }
+                if matches!(transfer.state, TransferState::Completed | TransferState::Failed) {
+                    return None;
+                }
+                transfer.state = TransferState::Offered;
+                transfer.queued = true;
+                transfer.detail = format!("{reason} — پس از اتصال مجدد ادامه می‌یابد");
+                Some((transfer.name.clone(), transfer.total))
+            })
+            .flatten();
+        let Some((name, total)) = info else {
+            return;
+        };
+        let _ = self
+            .store
+            .queue_transfer(&id.to_string(), &device.to_hex(), &name, total);
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::FileTransferPaused,
+            Some(&device.to_hex()),
+            &format!("{name} — {reason}"),
+        );
+        self.toast(
+            ToastLevel::Info,
+            "انتقال فایل متوقف شد؛ پس از اتصال مجدد از همان نقطه ادامه می‌یابد",
+        );
+        self.broadcast_device(device);
+    }
+
+    pub fn note_file_complete(&self, device: &DeviceId, complete: FileComplete) {
+        let name = self
+            .with_runtime(device, |rt| {
+                rt.transfer.as_mut().and_then(|transfer| {
+                    if transfer.id != complete.id {
+                        return None;
+                    }
+                    transfer.state = TransferState::Completed;
+                    transfer.sent = transfer.total;
+                    transfer.detail = "تحویل تأیید شد".into();
+                    Some(transfer.name.clone())
+                })
+            })
+            .flatten();
+        let _ = self.store.finish_transfer(
+            &complete.id.to_string(),
+            "completed",
+            Some(&hex(&complete.sha256)),
+        );
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::FileTransferCompleted,
+            Some(&device.to_hex()),
+            &format!("{} — {}", name.unwrap_or_default(), hex(&complete.sha256)),
+        );
+        self.toast(ToastLevel::Success, "فایل روی دستگاه تحویل شد");
+        self.broadcast_device(*device);
+        self.request_delivery(*device);
+    }
+
+    pub fn note_file_abort(&self, device: &DeviceId, abort: FileAbort) {
+        self.fail_transfer(*device, abort.id, &abort.reason);
+    }
+
+    // -- remote control --------------------------------------------------
+
+    pub fn control_view(&self, device: &DeviceId) -> ControlView {
+        let control = self
+            .runtime_snapshot()
+            .get(device)
+            .and_then(|rt| rt.control.clone());
+        match control {
+            Some(control) => ControlView {
+                active: true,
+                mode: control.mode.as_str().to_string(),
+                mode_fa: control.mode.label_fa().to_string(),
+                seq: control.seq,
+                applied: control.last_applied_seq,
+                rtt_ms: control.rtt_ms,
+                seconds: control.started.elapsed().as_secs(),
+                dry_run: control.dry_run,
+            },
+            None => ControlView {
+                active: false,
+                mode: "view".into(),
+                mode_fa: ControlMode::View.label_fa().into(),
+                seq: 0,
+                applied: 0,
+                rtt_ms: None,
+                seconds: 0,
+                dry_run: false,
+            },
+        }
+    }
+
+    /// Open a control session and start the idle monitor. `dry_run` is used by the
+    /// end-to-end harness when the agent runs with `input_test_mode`.
+    pub async fn start_control(
+        self: &Arc<Self>,
+        device: DeviceId,
+        mode: ControlMode,
+        dry_run: bool,
+    ) -> Result<ControlView, String> {
+        if !self.is_authorized(&device) {
+            return Err("این دستگاه تأیید نشده است".into());
+        }
+        let Some(sender) = self.sender(&device) else {
+            return Err("دستگاه در حال حاضر متصل نیست".into());
+        };
+        let capabilities = self
+            .with_runtime(&device, |rt| rt.capabilities.clone())
+            .unwrap_or_default();
+        if !capabilities
+            .iter()
+            .any(|c| c == netsupp_core::Capability::InputInjection.as_str())
+        {
+            return Err("دستگاه امکان تزریق ورودی را گزارش نکرده است".into());
+        }
+
+        let generation = self.control_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let session = ControlSession {
+            active: true,
+            mode,
+            layout_hkl: netsupp_windows_compat::input::current_layout(),
+        };
+        if sender.send(Message::Control(session)).await.is_err() {
+            return Err("ارسال فرمان کنترل ناموفق بود".into());
+        }
+        let now = Instant::now();
+        self.with_runtime(&device, |rt| {
+            rt.control = Some(ControlState {
+                mode,
+                started: now,
+                last_input: now,
+                seq: 0,
+                last_applied_seq: 0,
+                applied_events: 0,
+                rtt_ms: None,
+                dry_run,
+                pending: HashMap::new(),
+            });
+        });
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::ControlStarted,
+            Some(&device.to_hex()),
+            &format!("{}", mode.label_fa()),
+        );
+        self.broadcast_device(device);
+
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let (present, alive) = state
+                    .with_runtime(&device, |rt| match rt.control.as_ref() {
+                        Some(control) if control.started == now => (
+                            true,
+                            control.last_input.elapsed() < CONTROL_IDLE_TIMEOUT,
+                        ),
+                        _ => (false, false),
+                    })
+                    .unwrap_or((false, false));
+                if !present {
+                    break;
+                }
+                if !alive {
+                    // Idle for a full minute: close the session and say why.
+                    let _ = state
+                        .stop_control(&device, "پایان خودکار پس از یک دقیقه بی‌فعالیتی")
+                        .await;
+                    break;
+                }
+                if state.control_generation.load(Ordering::Relaxed) < generation {
+                    break;
+                }
+            }
+        });
+
+        Ok(self.control_view(&device))
+    }
+
+    pub async fn stop_control(self: &Arc<Self>, device: &DeviceId, reason: &str) -> Result<ControlView, String> {
+        let control = self
+            .with_runtime(device, |rt| rt.control.take())
+            .flatten();
+        if let Some(control) = control {
+            if let Some(sender) = self.sender(device) {
+                let _ = sender
+                    .send(Message::Control(ControlSession {
+                        active: false,
+                        mode: ControlMode::View,
+                        layout_hkl: 0,
+                    }))
+                    .await;
+            }
+            let _ = self.audit.append(
+                "استاد",
+                AuditAction::ControlStopped,
+                Some(&device.to_hex()),
+                &format!("{} — {} ثانیه — {reason}", control.mode.label_fa(), control.started.elapsed().as_secs()),
+            );
+            self.broadcast_device(*device);
+        }
+        Ok(self.control_view(device))
+    }
+
+    /// Forward one batch. Returns an error string suitable for the HTTP API when
+    /// the session is not open or the link is saturated.
+    pub async fn forward_input(&self, device: &DeviceId, batch: InputBatch) -> Result<(), String> {
+        if !self.is_authorized(device) {
+            return Err("این دستگاه تأیید نشده است".into());
+        }
+        let Some(sender) = self.sender(device) else {
+            return Err("دستگاه متصل نیست".into());
+        };
+        // Replay protection: a stale tab must not inject events after a newer
+        // session has started.
+        let accepted = self
+            .with_runtime(device, |rt| match rt.control.as_mut() {
+                Some(control) if control.mode != ControlMode::View => {
+                    if batch.seq <= control.seq && control.seq > 0 {
+                        return false;
+                    }
+                    control.seq = batch.seq;
+                    control.last_input = Instant::now();
+                    if control.pending.len() >= 32 {
+                        control.pending.clear();
+                    }
+                    control.pending.insert(batch.seq, Instant::now());
+                    true
+                }
+                _ => false,
+            })
+            .unwrap_or(false);
+        if !accepted {
+            return Err("نشست کنترل فعال نیست".into());
+        }
+
+        // Keys, buttons and wheel detents are never dropped; pure pointer motion is.
+        let critical = batch.events.iter().any(|event| {
+            !matches!(event, InputEvent::MoveAbs { .. })
+        });
+        if critical {
+            sender
+                .send(Message::Input(batch))
+                .await
+                .map_err(|_| "ارسال ورودی ناموفق بود".to_string())?;
+        } else if !sender.send_input(Message::Input(batch)) {
+            // A full input queue means the network cannot keep up with the
+            // pointer; skipping this sample is the intended degradation.
+        }
+        Ok(())
+    }
+
+    pub fn note_input_ack(&self, device: &DeviceId, ack: InputAck) {
+        self.with_runtime(device, |rt| {
+            if let Some(control) = rt.control.as_mut() {
+                control.last_applied_seq = ack.seq;
+                control.applied_events = ack.applied;
+                if let Some(sent) = control.pending.remove(&ack.seq) {
+                    control.rtt_ms = Some(sent.elapsed().as_millis().min(u128::from(u32::MAX)) as u32);
+                }
+            }
+        });
+        self.broadcast_device(*device);
+    }
+
     pub async fn stop_watch(&self, device: &DeviceId) {
         self.with_runtime(device, |rt| {
             rt.watching = false;
@@ -766,6 +1695,8 @@ impl Inner {
             runtime.map(|rt| rt.presence).unwrap_or(Presence::Offline)
         };
         let health = runtime.and_then(|rt| rt.health.as_ref());
+        let control = runtime.and_then(|rt| rt.control.as_ref());
+        let transfer = runtime.and_then(|rt| rt.transfer.as_ref());
         let now = netsupp_core::jalali::unix_seconds_now();
         let last_seen = record.last_seen.unwrap_or(0);
         let connected = runtime.map(|rt| rt.sender.is_some()).unwrap_or(false);
@@ -843,6 +1774,45 @@ impl Inner {
             driver_loaded: health.map(|h| h.driver_loaded).unwrap_or(false),
             last_command: runtime.and_then(|rt| rt.last_command.clone()),
             error: runtime.and_then(|rt| rt.last_error.clone()),
+            control_active: control.is_some(),
+            control_mode: control.map(|c| c.mode.as_str().to_string()).unwrap_or_default(),
+            control_mode_fa: control.map(|c| c.mode.label_fa().to_string()).unwrap_or_default(),
+            control_rtt_fa: control
+                .and_then(|c| c.rtt_ms)
+                .map(|ms| {
+                    format!("{} میلی‌ثانیه", persian::to_persian_digits(&ms.to_string()))
+                })
+                .unwrap_or_else(|| "—".into()),
+            control_seconds: control.map(|c| c.started.elapsed().as_secs()).unwrap_or(0),
+            control_seq: control.map(|c| c.seq).unwrap_or(0),
+            control_applied: control.map(|c| u64::from(c.applied_events)).unwrap_or(0),
+            // Only a live stream shows a percentage; queued/finished deliveries
+            // show their explanatory detail instead.
+            transfer_active: transfer
+                .map(|t| matches!(t.state, TransferState::Sending | TransferState::Verifying))
+                .unwrap_or(false),
+            transfer_name: transfer.map(|t| t.name.clone()).unwrap_or_default(),
+            transfer_state: transfer
+                .map(|t| t.state.as_str().to_string())
+                .unwrap_or_default(),
+            transfer_state_fa: transfer
+                .map(|t| t.state.label_fa().to_string())
+                .unwrap_or_default(),
+            transfer_percent: transfer
+                .filter(|t| t.total > 0)
+                .map(|t| (t.sent as f32 / t.total as f32) * 100.0)
+                .unwrap_or(0.0),
+            transfer_percent_fa: transfer
+                .filter(|t| t.total > 0)
+                .map(|t| persian::format_percent_fa((t.sent as f64 / t.total as f64) * 100.0))
+                .unwrap_or_default(),
+            transfer_sent_fa: transfer
+                .map(|t| persian::format_bytes_fa(t.sent))
+                .unwrap_or_default(),
+            transfer_total_fa: transfer
+                .map(|t| persian::format_bytes_fa(t.total))
+                .unwrap_or_default(),
+            transfer_detail: transfer.map(|t| t.detail.clone()).unwrap_or_default(),
         }
     }
 
@@ -955,6 +1925,32 @@ impl Inner {
     pub fn audit_recent(&self, limit: usize) -> Vec<AuditEntry> {
         self.audit.recent(limit).unwrap_or_default()
     }
+}
+
+fn hash_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|err| format!("باز کردن فایل ناموفق بود: {err}"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|err| format!("خواندن فایل ناموفق بود: {err}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().to_vec())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 fn describe_connect_error(err: &NetworkError) -> String {

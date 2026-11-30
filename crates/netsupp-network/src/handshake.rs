@@ -201,8 +201,12 @@ where
         }
     };
 
-    if hello_ack.protocol_version != protocol::PROTOCOL_VERSION
-        || hello_ack.max_protocol < protocol::PROTOCOL_VERSION
+    // The peer's window must overlap ours; equality is not required, so a later
+    // minor protocol can still be spoken by both sides.
+    let ack_in_range = (protocol::MIN_SUPPORTED_VERSION..=protocol::PROTOCOL_VERSION)
+        .contains(&hello_ack.protocol_version);
+    if !ack_in_range
+        || hello_ack.max_protocol < protocol::MIN_SUPPORTED_VERSION
         || hello_ack.min_protocol > protocol::PROTOCOL_VERSION
     {
         return Err(NetworkError::VersionMismatch {
@@ -342,14 +346,17 @@ where
         }
     };
 
-    if hello.protocol_version != protocol::PROTOCOL_VERSION {
+    if !(protocol::MIN_SUPPORTED_VERSION..=protocol::PROTOCOL_VERSION)
+        .contains(&hello.protocol_version)
+    {
         send_plain(
             stream,
             &Message::Error {
                 code: 426,
                 message: format!(
-                    "نسخه پروتکل پشتیبانی نمی‌شود: {} (نمایش‌گر: {})",
+                    "نسخه پروتکل پشتیبانی نمی‌شود: {} (این ساخت {}.{} را می‌پذیرد؛ همه دستگاه‌ها را هم‌زمان به‌روز کنید)",
                     hello.protocol_version,
+                    protocol::MIN_SUPPORTED_VERSION,
                     protocol::PROTOCOL_VERSION
                 ),
             },
@@ -559,7 +566,7 @@ where
         return Err(NetworkError::HandshakeRejected("قاب نامعتبر".into()));
     }
     let version = u16::from_le_bytes([header[4], header[5]]);
-    if version != protocol::PROTOCOL_VERSION {
+    if !(protocol::MIN_SUPPORTED_VERSION..=protocol::PROTOCOL_VERSION).contains(&version) {
         return Err(NetworkError::VersionMismatch { peer: version });
     }
     let len = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;

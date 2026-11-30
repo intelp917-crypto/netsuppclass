@@ -70,6 +70,15 @@ pub enum AuditAction {
     DriverStatus,
     BroadcastStarted,
     BroadcastStopped,
+    ControlStarted,
+    ControlStopped,
+    ControlRejected,
+    ClipboardSynced,
+    FileTransferStarted,
+    FileTransferCompleted,
+    FileTransferFailed,
+    FileTransferPaused,
+    PolicyViolation,
 }
 
 impl AuditAction {
@@ -98,6 +107,15 @@ impl AuditAction {
             AuditAction::DriverStatus => "driver_status",
             AuditAction::BroadcastStarted => "broadcast_started",
             AuditAction::BroadcastStopped => "broadcast_stopped",
+            AuditAction::ControlStarted => "control_started",
+            AuditAction::ControlStopped => "control_stopped",
+            AuditAction::ControlRejected => "control_rejected",
+            AuditAction::ClipboardSynced => "clipboard_synced",
+            AuditAction::FileTransferStarted => "file_transfer_started",
+            AuditAction::FileTransferCompleted => "file_transfer_completed",
+            AuditAction::FileTransferFailed => "file_transfer_failed",
+            AuditAction::FileTransferPaused => "file_transfer_paused",
+            AuditAction::PolicyViolation => "policy_violation",
         }
     }
 
@@ -126,6 +144,15 @@ impl AuditAction {
             AuditAction::DriverStatus => "وضعیت درایور هسته",
             AuditAction::BroadcastStarted => "آغاز پخش صفحه استاد",
             AuditAction::BroadcastStopped => "پایان پخش صفحه استاد",
+            AuditAction::ControlStarted => "آغاز کنترل از راه دور",
+            AuditAction::ControlStopped => "پایان کنترل از راه دور",
+            AuditAction::ControlRejected => "رد درخواست کنترل",
+            AuditAction::ClipboardSynced => "همگام‌سازی کلیپ‌بورد",
+            AuditAction::FileTransferStarted => "آغاز انتقال فایل",
+            AuditAction::FileTransferCompleted => "پایان انتقال فایل",
+            AuditAction::FileTransferFailed => "شکست انتقال فایل",
+            AuditAction::FileTransferPaused => "توقف انتقال برای ازسرگیری",
+            AuditAction::PolicyViolation => "نقض سیاست دستگاه",
         }
     }
 }
@@ -462,8 +489,37 @@ mod tests {
             AuditAction::ConsoleStarted,
             AuditAction::CommandFailed,
             AuditAction::EnrollmentRejected,
+            AuditAction::ControlStarted,
+            AuditAction::ControlStopped,
+            AuditAction::ClipboardSynced,
+            AuditAction::PolicyViolation,
         ] {
             assert!(!action.label_fa().is_empty());
+            assert!(!action.as_str().is_empty());
         }
+    }
+
+    #[test]
+    fn control_entries_join_and_verify_the_existing_chain() {
+        let path = temp_file("control");
+        let log = AuditLog::open(&path).unwrap();
+        log.append("استاد", AuditAction::ControlStarted, Some("aabb"), "حالت کامل")
+            .unwrap();
+        log.append("استاد", AuditAction::ControlStopped, Some("aabb"), "۲۳ ثانیه")
+            .unwrap();
+        let report = verify_file(&path).unwrap();
+        assert!(report.ok);
+        assert_eq!(report.entries, 2);
+        let back: AuditEntry = serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string(),
+        )
+        .unwrap();
+        assert_eq!(back.action, AuditAction::ControlStarted);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }

@@ -19,6 +19,7 @@ use crate::{NetworkError, Result};
 /// queue is intentionally shallow so a slow link drops stale frames instead of
 /// building latency.
 const CONTROL_DEPTH: usize = 64;
+const INPUT_DEPTH: usize = 32;
 const STREAM_DEPTH: usize = 3;
 const BULK_DEPTH: usize = 8;
 const INCOMING_DEPTH: usize = 128;
@@ -32,6 +33,7 @@ type Queued = (Channel, Vec<u8>);
 
 struct Queues {
     control: mpsc::Receiver<Queued>,
+    input: mpsc::Receiver<Queued>,
     stream: mpsc::Receiver<Queued>,
     bulk: mpsc::Receiver<Queued>,
 }
@@ -40,6 +42,7 @@ struct Queues {
 #[derive(Clone)]
 pub struct SessionSender {
     control: mpsc::Sender<Queued>,
+    input: mpsc::Sender<Queued>,
     stream: mpsc::Sender<Queued>,
     bulk: mpsc::Sender<Queued>,
     closed: Arc<AtomicBool>,
@@ -54,7 +57,7 @@ impl SessionSender {
         let channel = message.channel();
         let payload = protocol::encode_message(&message)?;
         let queue = match channel {
-            Channel::Control | Channel::Input => {
+            Channel::Control => {
                 if message.requires_authentication() && payload.is_empty() {
                     return Err(NetworkError::Closed);
                 }
@@ -62,6 +65,7 @@ impl SessionSender {
                 // queue, which is never dropped.
                 &self.control
             }
+            Channel::Input => &self.input,
             Channel::Screen => &self.stream,
             Channel::Files | Channel::Bulk => &self.bulk,
         };
@@ -69,6 +73,24 @@ impl SessionSender {
             .send((channel, payload))
             .await
             .map_err(|_| NetworkError::Closed)
+    }
+
+    /// Queue an input batch without waiting. Mouse movement is droppable under
+    /// backpressure, so a saturated link degrades the pointer instead of building
+    /// latency. Returns `false` when the batch was skipped.
+    ///
+    /// Clicks, wheel detents and keys must not be lost: callers send those with
+    /// [`Self::send`], which blocks until the queue has room.
+    pub fn send_input(&self, message: Message) -> bool {
+        if self.closed.load(Ordering::Relaxed) {
+            return false;
+        }
+        let Ok(payload) = protocol::encode_message(&message) else {
+            return false;
+        };
+        self.input
+            .try_send((Channel::Input, payload))
+            .is_ok()
     }
 
     /// Queue a droppable frame (screen). Returns `false` when the queue is full,
@@ -83,6 +105,7 @@ impl SessionSender {
         };
         let queue = match channel {
             Channel::Screen => &self.stream,
+            Channel::Input => &self.input,
             Channel::Files | Channel::Bulk => &self.bulk,
             _ => &self.control,
         };
@@ -111,6 +134,7 @@ impl Session {
     pub fn start(stream: TcpStream, established: Established) -> Self {
         let (read_half, write_half) = stream.into_split();
         let (control_tx, control_rx) = mpsc::channel(CONTROL_DEPTH);
+        let (input_tx, input_rx) = mpsc::channel(INPUT_DEPTH);
         let (stream_tx, stream_rx) = mpsc::channel(STREAM_DEPTH);
         let (bulk_tx, bulk_rx) = mpsc::channel(BULK_DEPTH);
         let (incoming_tx, incoming_rx) = mpsc::channel(INCOMING_DEPTH);
@@ -119,6 +143,7 @@ impl Session {
         let closed = Arc::new(AtomicBool::new(false));
         let sender = SessionSender {
             control: control_tx.clone(),
+            input: input_tx,
             stream: stream_tx,
             bulk: bulk_tx,
             closed: closed.clone(),
@@ -141,6 +166,7 @@ impl Session {
             tx_crypto,
             Queues {
                 control: control_rx,
+                input: input_rx,
                 stream: stream_rx,
                 bulk: bulk_rx,
             },
@@ -182,6 +208,11 @@ impl Session {
         self.sender.send_droppable(message)
     }
 
+    /// Non-blocking input enqueue; see [`SessionSender::send_input`].
+    pub fn send_input(&self, message: Message) -> bool {
+        self.sender.send_input(message)
+    }
+
     /// Next message, or `None` once the session is closed.
     pub async fn recv(&mut self) -> Option<Message> {
         self.incoming.recv().await
@@ -214,9 +245,10 @@ async fn writer_task(
     loop {
         let (channel, payload) = tokio::select! {
             // Biased order implements the traffic priority from the spec:
-            // control/input > screen > bulk. Control is never dropped.
+            // control > input > screen > bulk. Control is never dropped.
             biased;
             Some(item) = queues.control.recv() => item,
+            Some(item) = queues.input.recv() => item,
             Some(item) = queues.stream.recv() => item,
             Some(item) = queues.bulk.recv() => item,
             else => break,

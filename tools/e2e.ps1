@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    آزمون سرتاسری NetSupp: کشف → ثبت → تأیید → سلامت → تصویر بندانگشتی.
+    آزمون سرتاسری NetSupp: کشف → ثبت → تأیید → سلامت → تصویر بندانگشتی → کنترل از راه دور.
 
 .DESCRIPTION
     کنسول را در حالت headless اجرا می‌کند، یک عامل محلی ثبت و اجرا می‌کند، دستگاه را
@@ -64,6 +64,13 @@ try {
         session_port = 47824
         data_dir = (Join-Path $tmp 'agentdata')
         activity_notifications = $false
+        allow_remote_control = $true
+        # No real injection during the test: this machine may be in use, and the
+        # harness must never move the pointer or type into an application.
+        input_test_mode = $true
+        # Slow the receiver enough that the harness can cut a transfer midway and
+        # prove that the next offer resumes from the agent's checkpoint.
+        file_test_chunk_delay_ms = 40
     } | ConvertTo-Json
     # Write without a BOM: most JSON parsers (including the agent's) reject one.
     [System.IO.File]::WriteAllText("$tmp\agent\agent.json", ($cfgJson | Out-String), (New-Object System.Text.UTF8Encoding $false))
@@ -120,6 +127,125 @@ try {
         Fail "تصویر بندانگشتی دریافت نشد (watching=$($device.watching), bytes=$thumbBytes)"
     }
 
+    # Remote control (Phase 4): open a session, send one batch of pointer and
+    # keyboard events, and verify the agent acknowledged it. `input_test_mode`
+    # keeps the batch away from the real desktop.
+    $controlUri = "http://127.0.0.1:47830/api/device/$($device.id)/control"
+    $inputUri = "http://127.0.0.1:47830/api/device/$($device.id)/input"
+    Invoke-RestMethod -Method Post -Uri $controlUri `
+        -ContentType 'application/json' -Body (@{ active = $true; mode = 'full' } | ConvertTo-Json) | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.control_active) { break }
+    }
+    if (-not $device.control_active) { Fail 'نشست کنترل فعال نشد' }
+    Ok "نشست کنترل آغاز شد (حالت $($device.control_mode))"
+
+    $events = @(
+        @{ MoveAbs = @{ x = 32000; y = 32000 } },
+        @{ Button = @{ button = 'Left'; down = $true } },
+        @{ Button = @{ button = 'Left'; down = $false } },
+        @{ Key = @{ scan = 30; extended = $false; down = $true } },
+        @{ Key = @{ scan = 30; extended = $false; down = $false } }
+    )
+    Invoke-RestMethod -Method Post -Uri $inputUri -ContentType 'application/json' `
+        -Body (@{ seq = 1; events = $events } | ConvertTo-Json -Depth 6) | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.control_applied -ge 5) { break }
+    }
+    if ($device.control_applied -lt 5) {
+        Fail "عامل ورودی را تأیید نکرد (applied=$($device.control_applied))"
+    }
+    Ok "دسته ورودی اعمال شد (applied=$($device.control_applied)، تأخیر $($device.control_rtt_fa))"
+
+    Invoke-RestMethod -Method Post -Uri $controlUri `
+        -ContentType 'application/json' -Body (@{ active = $false } | ConvertTo-Json) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+    $device = $state.snapshot.devices[0]
+    if ($device.control_active) { Fail 'نشست کنترل بسته نشد' }
+    $rejected = $false
+    try {
+        Invoke-RestMethod -Method Post -Uri $inputUri -ContentType 'application/json' `
+            -Body (@{ seq = 2; events = @(@{ Wheel = @{ delta = 1 } }) } | ConvertTo-Json -Depth 5) | Out-Null
+    } catch { $rejected = $true }
+    if (-not $rejected) { Fail 'ورودی پس از پایان نشست پذیرفته شد' }
+    $consoleAudit = Join-Path $tmp 'console\audit.jsonl'
+    # The console keeps the log open for appending: share read access.
+    $consoleStream = [System.IO.File]::Open($consoleAudit, 'Open', 'Read', 'ReadWrite')
+    $consoleReader = New-Object System.IO.StreamReader($consoleStream, [System.Text.Encoding]::UTF8)
+    $consoleText = $consoleReader.ReadToEnd()
+    $consoleReader.Close()
+    $consoleStream.Close()
+    if ($consoleText -notmatch 'control_started' -or $consoleText -notmatch 'control_stopped') {
+        Fail 'حسابرسی کنترل آغاز/پایان را ثبت نکرد'
+    }
+    Ok 'کنترل پایان یافت، ورودی بعد از پایان رد شد و حسابرسی کامل است'
+
+    # File transfer (Phase 5): three chunks (the last one short), CRC per chunk,
+    # SHA-256 of the whole file, and the receiver's confirmation.
+    $shareDir = Join-Path $tmp 'console\share'
+    New-Item -ItemType Directory -Force $shareDir | Out-Null
+    $payloadPath = Join-Path $shareDir 'درس-آزمون.bin'
+    $payload = New-Object byte[] (700 * 1024)
+    (New-Object System.Random 42).NextBytes($payload)
+    [System.IO.File]::WriteAllBytes($payloadPath, $payload)
+    $expectedHash = (Get-FileHash $payloadPath -Algorithm SHA256).Hash
+    # PowerShell 5.1 encodes a string body as Latin-1; send explicit UTF-8 bytes
+    # so the Persian file name is not mangled on the way to the console.
+    $shareJson = (@{ name = 'درس-آزمون.bin' } | ConvertTo-Json)
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($device.id)/share" `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($shareJson)) | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_state -eq 'completed') { break }
+        if ($device.transfer_state -eq 'failed') { Fail "انتقال فایل شکست خورد: $($device.transfer_detail)" }
+    }
+    if ($device.transfer_state -ne 'completed') { Fail "انتقال فایل کامل نشد (state=$($device.transfer_state))" }
+    $receivedDir = Join-Path $tmp 'agentdata\received'
+    $received = Get-ChildItem $receivedDir -File | Select-Object -First 1
+    if (-not $received) { Fail 'فایل در پوشه دریافت عامل پیدا نشد' }
+    $actualHash = (Get-FileHash $received.FullName -Algorithm SHA256).Hash
+    if ($actualHash -ne $expectedHash) { Fail 'چکیده SHA-256 فایل دریافت‌شده مطابقت ندارد' }
+    Ok "فایل ۷۰۰KB در ۳ قطعه تحویل شد و SHA-256 دو سر برابر است"
+
+    # The agent's extension policy must reject an executable before any data flows.
+    $blockedPath = Join-Path $shareDir 'blocked.exe'
+    [System.IO.File]::WriteAllBytes($blockedPath, [byte[]](1, 2, 3, 4))
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($device.id)/share" `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes((@{ name = 'blocked.exe' } | ConvertTo-Json))) | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_state -eq 'failed') { break }
+    }
+    if ($device.transfer_state -ne 'failed') {
+        Fail "سیاست پسوند فایل اجرایی اعمال نشد (state=$($device.transfer_state))"
+    }
+    # Read the agent's own UTF-8 audit instead of the JSON response, which
+    # PowerShell 5.1 may decode as Latin-1.
+    $stream = [System.IO.File]::Open((Join-Path $tmp 'agentdata\audit.jsonl'), 'Open', 'Read', 'ReadWrite')
+    $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+    $fileAudit = $reader.ReadToEnd()
+    $reader.Close()
+    $stream.Close()
+    if ($fileAudit -notmatch 'پسوند') { Fail 'دلیل رد فایل در حسابرسی عامل ثبت نشد' }
+    Ok 'دریافت فایل اجرایی توسط سیاست عامل رد شد'
+
     # Broadcast (Phase 5): the console captures its own screen once per tick and
     # fans the frame out to every authorised session.
     $b = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/broadcast' `
@@ -168,6 +294,127 @@ try {
     $csv = Invoke-WebRequest 'http://127.0.0.1:47830/api/attendance.csv' -UseBasicParsing -TimeoutSec 5
     if ($csv.StatusCode -ne 200 -or $csv.Content.Length -lt 20) { Fail 'گزارش حضور ساخته نشد' }
     Ok "گزارش حضور دریافت شد ($($csv.Content.Length) نویسه)"
+
+    # Group delivery to every authorised device (one in this lab).
+    $groupPath = Join-Path $shareDir 'group.txt'
+    [System.IO.File]::WriteAllText($groupPath, ('گروهی ' * 1000), (New-Object System.Text.UTF8Encoding $false))
+    $groupHash = (Get-FileHash $groupPath -Algorithm SHA256).Hash
+    $groupJson = (@{ name = 'group.txt'; ids = @() } | ConvertTo-Json)
+    $groupResult = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/group/share' `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($groupJson))
+    if ($groupResult.sent -lt 1) { Fail "ارسال گروهی هیچ دستگاهی را پوشش نداد (sent=$($groupResult.sent))" }
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_name -eq 'group.txt' -and $device.transfer_state -eq 'completed') { break }
+        if ($device.transfer_name -eq 'group.txt' -and $device.transfer_state -eq 'failed') { Fail 'ارسال گروهی شکست خورد' }
+    }
+    if ($device.transfer_state -ne 'completed') { Fail 'ارسال گروهی کامل نشد' }
+    $groupReceived = Get-ChildItem $receivedDir -File | Where-Object { $_.Name -like 'group*' } | Select-Object -First 1
+    if (-not $groupReceived -or (Get-FileHash $groupReceived.FullName -Algorithm SHA256).Hash -ne $groupHash) {
+        Fail 'فایل ارسال گروهی با هش درست تحویل نشد'
+    }
+    Ok "ارسال گروهی به $($groupResult.sent) دستگاه تحویل شد"
+
+    # Offline queue: stop the agent, queue a delivery, restart, and verify that
+    # the console delivers it automatically on reconnect.
+    Stop-Process -Id $agent.Id -Force
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 400
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if (-not $device.connected) { break }
+    }
+    if ($device.connected) { Fail 'دستگاه پس از بسته‌شدن عامل هنوز متصل نشان داده می‌شود' }
+    $offlinePath = Join-Path $shareDir 'offline.txt'
+    [System.IO.File]::WriteAllText($offlinePath, ('صف آفلاین ' * 4000), (New-Object System.Text.UTF8Encoding $false))
+    $offlineHash = (Get-FileHash $offlinePath -Algorithm SHA256).Hash
+    $offlineJson = (@{ name = 'offline.txt' } | ConvertTo-Json)
+    $queuedResult = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($device.id)/share" `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($offlineJson))
+    if (-not $queuedResult.queued) { Fail 'فایل برای دستگاه آفلاین در صف قرار نگرفت' }
+    Ok 'فایل برای دستگاه آفلاین در صف تحویل قرار گرفت'
+
+    $agent = Start-Process $agentExe -ArgumentList '--config', "$tmp\agent", '--no-tray', 'run' -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_name -eq 'offline.txt' -and $device.transfer_state -eq 'completed') { break }
+        if ($device.transfer_name -eq 'offline.txt' -and $device.transfer_state -eq 'failed') { Fail 'تحویل صف آفلاین شکست خورد' }
+    }
+    if ($device.transfer_state -ne 'completed' -or $device.transfer_name -ne 'offline.txt') {
+        Fail "تحویل خودکار صف آفلاین انجام نشد (state=$($device.transfer_state), name=$($device.transfer_name))"
+    }
+    $offlineReceived = Get-ChildItem $receivedDir -File | Where-Object { $_.Name -like 'offline*' } | Select-Object -First 1
+    if (-not $offlineReceived -or (Get-FileHash $offlineReceived.FullName -Algorithm SHA256).Hash -ne $offlineHash) {
+        Fail 'فایل صف آفلاین با هش درست تحویل نشد'
+    }
+    Ok 'فایل صف‌شده پس از اتصال مجدد خودکار تحویل شد'
+
+    # Resume after an interruption: cut the agent mid-transfer, restart it and
+    # expect the console to continue from the checkpoint instead of byte 0.
+    $resumePath = Join-Path $shareDir 'resume.bin'
+    $resumeBytes = New-Object byte[] (12 * 1024 * 1024)
+    (New-Object System.Random 42).NextBytes($resumeBytes)
+    [System.IO.File]::WriteAllBytes($resumePath, $resumeBytes)
+    $resumeHash = (Get-FileHash $resumePath -Algorithm SHA256).Hash
+    $resumeJson = (@{ name = 'resume.bin' } | ConvertTo-Json)
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($device.id)/share" `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($resumeJson)) | Out-Null
+    # The console can queue chunks faster than the agent writes them, so cut the
+    # transfer only once the agent has actually checkpointed a prefix on disk.
+    $partsDir = Join-Path $tmp 'agentdata\received\.parts'
+    $deadline = (Get-Date).AddSeconds(30)
+    $cut = $false
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 50
+        $metaFile = Get-ChildItem $partsDir -Filter '*.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($metaFile) {
+            $meta = Get-Content $metaFile.FullName -Raw | ConvertFrom-Json
+            if ($meta.received -ge 2097152) { $cut = $true; break }
+        }
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_name -eq 'resume.bin' -and $device.transfer_state -eq 'completed') { Fail 'انتقال پیش از قطع کامل شد؛ آزمون ازسرگیری بی‌اعتبار است' }
+    }
+    if (-not $cut) { Fail 'انتقال برای قطع وسط کار شروع نشد' }
+    Stop-Process -Id $agent.Id -Force
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if (-not $device.connected) { break }
+    }
+    if ($device.transfer_state -ne 'offered') { Fail "انتقال پس از قطع اتصال در صف ازسرگیری نماند (state=$($device.transfer_state))" }
+    $agent = Start-Process $agentExe -ArgumentList '--config', "$tmp\agent", '--no-tray', 'run' -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 400
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $device = $state.snapshot.devices[0]
+        if ($device.transfer_name -eq 'resume.bin' -and $device.transfer_state -eq 'completed') { break }
+        if ($device.transfer_name -eq 'resume.bin' -and $device.transfer_state -eq 'failed') { Fail 'ازسرگیری انتقال شکست خورد' }
+    }
+    if ($device.transfer_state -ne 'completed' -or $device.transfer_name -ne 'resume.bin') {
+        Fail "انتقال پس از قطع کامل نشد (state=$($device.transfer_state), name=$($device.transfer_name))"
+    }
+    $resumeReceived = Get-ChildItem $receivedDir -File | Where-Object { $_.Name -like 'resume*' } | Select-Object -First 1
+    if (-not $resumeReceived -or (Get-FileHash $resumeReceived.FullName -Algorithm SHA256).Hash -ne $resumeHash) {
+        Fail 'فایل ازسرگیری‌شده با هش درست تحویل نشد'
+    }
+    $agentAuditPath = Join-Path $tmp 'agentdata\audit.jsonl'
+    $resumedLogged = Get-Content $agentAuditPath -Encoding UTF8 | Where-Object { $_ -match 'ازسرگیری' }
+    if (-not $resumedLogged) { Fail 'عامل ازسرگیری را ثبت نکرد؛ انتقال از ابتدا انجام شده است' }
+    Ok 'انتقال پس از قطع از نقطه ذخیره‌شده ادامه یافت و هش دو سر برابر است'
 
     # Audit chain
     $auditPath = Join-Path $tmp 'console\audit.jsonl'

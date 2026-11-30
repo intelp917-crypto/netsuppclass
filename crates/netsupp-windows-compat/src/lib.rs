@@ -25,6 +25,7 @@
 pub mod actions;
 pub mod capture;
 pub mod caps;
+pub mod input;
 pub mod inventory;
 pub mod metrics;
 pub mod os;

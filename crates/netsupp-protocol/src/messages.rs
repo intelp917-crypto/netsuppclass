@@ -1,4 +1,4 @@
-//! Message definitions (protocol version 1).
+//! Message definitions (protocol version 3).
 //!
 //! Rules for evolving this file:
 //! * Append new variants at the end of [`Message`] and [`AgentCommand`].
@@ -207,6 +207,150 @@ pub struct ChatMessage {
     pub ts_unix: i64,
 }
 
+// ---------------------------------------------------------------------------
+// Interactive input (Phase 4)
+// ---------------------------------------------------------------------------
+
+/// Mouse buttons, kept explicit so the wire format never depends on the Windows
+/// `MOUSEEVENTF_*` bit layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// One low-level input event. Keyboard events carry **scan codes**, not
+/// characters: character injection breaks under Persian layouts and IMEs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum InputEvent {
+    /// Absolute position in the peer's virtual desktop, normalised to 0..=65535
+    /// on both axes (the same range `SendInput` expects).
+    MoveAbs { x: u16, y: u16 },
+    Button { button: MouseButton, down: bool },
+    /// Positive is away from the user, in wheel detents.
+    Wheel { delta: i16 },
+    /// Set `extended` for the navigation/arrow/right-hand modifier keys, which
+    /// share scan codes with their non-extended twins.
+    Key { scan: u16, extended: bool, down: bool },
+}
+
+/// A coalesced batch of input events. `sent_ms` is the console's wall clock and
+/// is only used for latency statistics; it is never trusted for ordering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputBatch {
+    pub seq: u64,
+    pub sent_ms: u64,
+    pub events: Vec<InputEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ControlMode {
+    /// Teacher sees the screen; no input is accepted.
+    View,
+    /// Teacher can type and move the pointer while the student keeps the keyboard.
+    Shared,
+    /// Teacher has exclusive input (the agent still accepts a local interrupt).
+    Full,
+}
+
+impl ControlMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ControlMode::View => "view",
+            ControlMode::Shared => "shared",
+            ControlMode::Full => "full",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            ControlMode::View => "فقط مشاهده",
+            ControlMode::Shared => "کنترل اشتراکی",
+            ControlMode::Full => "کنترل کامل",
+        }
+    }
+}
+
+/// Opens or closes a remote-control session. `layout_hkl` is the console's active
+/// keyboard layout; the agent posts it to its foreground window so scan codes
+/// resolve to the same characters on both sides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ControlSession {
+    pub active: bool,
+    pub mode: ControlMode,
+    pub layout_hkl: u32,
+}
+
+/// Agent acknowledgement, sent on the input channel at most a few times per
+/// second. It lets the console measure round-trip latency and surface injection
+/// failures without an extra request per batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputAck {
+    pub seq: u64,
+    pub applied: u16,
+    /// Agent wall clock when the batch was processed (Unix ms).
+    pub ts_ms: u64,
+    pub error: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// File transfer (Phase 5)
+// ---------------------------------------------------------------------------
+
+/// Offer to send one file. `id` is chosen by the sender and is unique for the
+/// life of the session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileOffer {
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    /// SHA-256 of the whole file, so the receiver can verify before renaming the
+    /// partial file into place.
+    pub sha256: Vec<u8>,
+}
+
+/// Receiver's decision. Only after `accepted` does the sender stream chunks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileAccept {
+    pub id: u64,
+    pub accepted: bool,
+    pub reason: String,
+}
+
+/// The receiver already holds a verified prefix of this exact file and asks the
+/// sender to continue at `received` (always a multiple of the chunk size).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileResume {
+    pub id: u64,
+    pub received: u64,
+}
+
+/// One chunk of `FILE_CHUNK_SIZE` (the last one may be shorter). `crc32` covers
+/// exactly `data`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileChunk {
+    pub id: u64,
+    pub index: u32,
+    pub crc32: u32,
+    pub data: Vec<u8>,
+}
+
+/// Sender's final message; the receiver re-sends it after a successful rename as
+/// confirmation, with the digest it actually wrote.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileComplete {
+    pub id: u64,
+    pub sha256: Vec<u8>,
+}
+
+/// Either side may abort (rejection is a separate accept with `accepted: false`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileAbort {
+    pub id: u64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Message {
     Hello(Hello),
@@ -229,6 +373,19 @@ pub enum Message {
     ScreenFrame(ScreenFrame),
     Broadcast(BroadcastFrame),
     Error { code: u16, message: String },
+
+    // -- protocol 2 (Phase 4) -- appended, never reordered.
+    Input(InputBatch),
+    InputAck(InputAck),
+    Control(ControlSession),
+
+    // -- protocol 2 (Phase 5) -- appended, never reordered.
+    FileOffer(FileOffer),
+    FileAccept(FileAccept),
+    FileResume(FileResume),
+    FileChunk(FileChunk),
+    FileComplete(FileComplete),
+    FileAbort(FileAbort),
 }
 
 impl Message {
@@ -252,6 +409,13 @@ impl Message {
     pub fn channel(&self) -> crate::Channel {
         match self {
             Message::ScreenFrame(_) | Message::Broadcast(_) => crate::Channel::Screen,
+            Message::Input(_) | Message::InputAck(_) => crate::Channel::Input,
+            Message::FileOffer(_)
+            | Message::FileAccept(_)
+            | Message::FileResume(_)
+            | Message::FileChunk(_)
+            | Message::FileComplete(_)
+            | Message::FileAbort(_) => crate::Channel::Files,
             Message::Inventory(_) => crate::Channel::Bulk,
             _ => crate::Channel::Control,
         }
@@ -277,6 +441,15 @@ impl Message {
             Message::Notice { .. } => "اعلان",
             Message::Broadcast(_) => "پخش صفحه استاد",
             Message::ScreenFrame(_) => "تصویر صفحه",
+            Message::Input(_) => "رویداد ورودی",
+            Message::InputAck(_) => "تأیید ورودی",
+            Message::Control(_) => "نشست کنترل",
+            Message::FileOffer(_) => "پیشنهاد فایل",
+            Message::FileAccept(_) => "پذیرش فایل",
+            Message::FileResume(_) => "ازسرگیری فایل",
+            Message::FileChunk(_) => "قطعه فایل",
+            Message::FileComplete(_) => "پایان فایل",
+            Message::FileAbort(_) => "لغو انتقال فایل",
             Message::Error { .. } => "خطا",
         }
     }
@@ -302,7 +475,7 @@ mod tests {
         let device = DeviceId::from_bytes([7u8; 16]);
         vec![
             Message::Hello(Hello {
-                protocol_version: 1,
+                protocol_version: 2,
                 device_id: device,
                 display_name: "آزمایشگاه ۱ — رایانه ۱۲".into(),
                 os: sample_os(),
@@ -315,15 +488,15 @@ mod tests {
                 enrolled: true,
             }),
             Message::HelloAck(HelloAck {
-                protocol_version: 1,
+                protocol_version: 2,
                 console_id: device,
                 display_name: "کنسول استاد".into(),
                 nonce: [3u8; 32],
                 public_key: vec![4u8; 32],
                 enrollment_required: true,
                 server_time_unix: 1_764_000_000,
-                min_protocol: 1,
-                max_protocol: 1,
+                min_protocol: 2,
+                max_protocol: 2,
             }),
             Message::Enroll(EnrollProof { proof: vec![9u8; 32] }),
             Message::EnrollAck {
@@ -410,6 +583,63 @@ mod tests {
                 code: 401,
                 message: "دسترسی مجاز نیست".into(),
             },
+            Message::Input(InputBatch {
+                seq: 9,
+                sent_ms: 1_764_000_005_000,
+                events: vec![
+                    InputEvent::MoveAbs { x: 32_000, y: 65_535 },
+                    InputEvent::Button {
+                        button: MouseButton::Left,
+                        down: true,
+                    },
+                    InputEvent::Wheel { delta: -3 },
+                    InputEvent::Key {
+                        scan: 0x1e,
+                        extended: false,
+                        down: true,
+                    },
+                ],
+            }),
+            Message::InputAck(InputAck {
+                seq: 9,
+                applied: 4,
+                ts_ms: 1_764_000_005_010,
+                error: None,
+            }),
+            Message::Control(ControlSession {
+                active: true,
+                mode: ControlMode::Shared,
+                layout_hkl: 0x0409_0409,
+            }),
+            Message::FileOffer(FileOffer {
+                id: 11,
+                name: "تمرین ۳.pdf".into(),
+                size: 5_242_880,
+                sha256: vec![9u8; 32],
+            }),
+            Message::FileAccept(FileAccept {
+                id: 11,
+                accepted: true,
+                reason: String::new(),
+            }),
+            Message::FileResume(FileResume {
+                id: 11,
+                received: 524_288,
+            }),
+            Message::FileChunk(FileChunk {
+                id: 11,
+                index: 0,
+                crc32: 0x1234_5678,
+                data: vec![7u8; 32],
+            }),
+            Message::FileComplete(FileComplete {
+                id: 11,
+                sha256: vec![9u8; 32],
+            }),
+            Message::FileAbort(FileAbort {
+                id: 11,
+                reason: "فضای دیسک کافی نیست".into(),
+            }),
         ]
     }
 
@@ -457,6 +687,50 @@ mod tests {
             backend: "gdi".into()
         })
         .requires_authentication());
+    }
+
+    #[test]
+    fn input_traffic_uses_the_input_channel() {
+        assert_eq!(
+            Message::Input(InputBatch {
+                seq: 1,
+                sent_ms: 0,
+                events: Vec::new(),
+            })
+            .channel(),
+            crate::Channel::Input
+        );
+        assert_eq!(
+            Message::Control(ControlSession {
+                active: false,
+                mode: ControlMode::View,
+                layout_hkl: 0,
+            })
+            .channel(),
+            crate::Channel::Control
+        );
+        assert_eq!(ControlMode::Shared.as_str(), "shared");
+        assert!(!ControlMode::Full.label_fa().is_empty());
+    }
+
+    #[test]
+    fn file_traffic_uses_the_files_channel() {
+        for message in [
+            Message::FileOffer(FileOffer {
+                id: 1,
+                name: "a.bin".into(),
+                size: 1,
+                sha256: vec![0u8; 32],
+            }),
+            Message::FileChunk(FileChunk {
+                id: 1,
+                index: 0,
+                crc32: 0,
+                data: vec![1],
+            }),
+        ] {
+            assert_eq!(message.channel(), crate::Channel::Files);
+        }
     }
 
     #[test]

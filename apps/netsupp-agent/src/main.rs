@@ -14,6 +14,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod broadcast;
+mod files;
 mod overlay;
 mod tray;
 mod trust;
@@ -23,6 +24,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Instant;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -35,8 +37,8 @@ use netsupp_network::handshake::ServerOptions;
 use netsupp_network::session::SessionSender;
 use netsupp_network::{NetworkError, Session};
 use netsupp_protocol::{
-    AgentCommand, CommandRequest, CommandResult, HealthReport, InventoryReport, Message,
-    ScreenFrame,
+    AgentCommand,     CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept, FileResume, HealthReport,
+    InputAck, InputBatch, InventoryReport, Message, ScreenFrame,
 };
 use netsupp_security::keystore::{DpapiScope, Keystore};
 use netsupp_security::Identity;
@@ -303,6 +305,14 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             ),
         )?;
 
+        // Partial transfers that were never resumed are not worth the disk after
+        // a day; the checkpoint disappears with them.
+        files::prune_stale(
+            &config.data_dir.join("received"),
+            Duration::from_secs(24 * 60 * 60),
+        )
+        .await;
+
         if capabilities.profile == netsupp_core::CompatProfile::Unsupported {
             warn!(
                 os = %capabilities.os.name,
@@ -470,6 +480,8 @@ async fn handle_session(
     let sender = session.sender.clone();
     let mut sampler = win::SystemSampler::new();
     let mut watch: Option<ScreenWatch> = None;
+    let mut control = ControlRuntime::default();
+    let mut receiving: Option<files::FileReceiver> = None;
 
     send_health(&sender, &context, &mut sampler, sessions).await?;
 
@@ -487,6 +499,156 @@ async fn handle_session(
                     Message::Command(request) => {
                         let result = handle_command(&sender, &context, request, &mut watch).await;
                         sender.send(Message::CommandResult(result)).await?;
+                    }
+                    Message::Control(session) => {
+                        apply_control_session(&sender, &context, &mut control, session).await;
+                    }
+                    Message::Input(batch) => {
+                        let ack = apply_input_batch(&context, &mut control, batch).await;
+                        // Acks are informational: throttled to a few per second so
+                        // a 60 Hz pointer stream does not double the input traffic.
+                        control.ack_counter += 1;
+                        // First batch is acknowledged immediately so the console
+                        // gets a latency sample without waiting for seven more.
+                        if ack.error.is_some() || control.ack_counter % 8 == 1 {
+                            let _ = sender.send(Message::InputAck(ack)).await;
+                        }
+                    }
+                    Message::FileOffer(offer) => {
+                        if let Some(previous) = receiving.take() {
+                            previous.abort().await;
+                        }
+                        let download_dir = context.config.data_dir.join("received");
+                        match files::FileReceiver::open(
+                            &download_dir,
+                            &context.config,
+                            &offer,
+                        )
+                        .await
+                        {
+                            Ok(opened) => {
+                                let receiver = opened.receiver;
+                                let detail = if opened.resume_from > 0 {
+                                    format!(
+                                        "{} ({}) — ازسرگیری از {}",
+                                        receiver.name,
+                                        offer.size,
+                                        netsupp_core::persian::format_bytes_fa(opened.resume_from)
+                                    )
+                                } else {
+                                    format!("{} ({})", receiver.name, offer.size)
+                                };
+                                let _ = context.audit.append(
+                                    "کنسول",
+                                    AuditAction::FileTransferStarted,
+                                    Some(&context.identity.device_id().to_hex()),
+                                    &detail,
+                                );
+                                receiving = Some(receiver);
+                                if opened.resume_from > 0 {
+                                    let _ = sender
+                                        .send(Message::FileResume(FileResume {
+                                            id: offer.id,
+                                            received: opened.resume_from,
+                                        }))
+                                        .await;
+                                } else {
+                                    let _ = sender
+                                        .send(Message::FileAccept(FileAccept {
+                                            id: offer.id,
+                                            accepted: true,
+                                            reason: String::new(),
+                                        }))
+                                        .await;
+                                }
+                            }
+                            Err(reason) => {
+                                let _ = context.audit.append(
+                                    "کنسول",
+                                    AuditAction::FileTransferFailed,
+                                    Some(&context.identity.device_id().to_hex()),
+                                    &format!("{} — {reason}", offer.name),
+                                );
+                                let _ = sender
+                                    .send(Message::FileAccept(FileAccept {
+                                        id: offer.id,
+                                        accepted: false,
+                                        reason,
+                                    }))
+                                    .await;
+                            }
+                        }
+                    }
+                    Message::FileChunk(chunk) => {
+                        let failure = match receiving.as_mut() {
+                            Some(receiver) => receiver.write_chunk(&chunk).await.err(),
+                            None => Some("انتقال فعالی وجود ندارد".to_string()),
+                        };
+                        if let Some(reason) = failure {
+                            if let Some(receiver) = receiving.take() {
+                                let id = receiver.id;
+                                let name = receiver.name.clone();
+                                receiver.abort().await;
+                                let _ = context.audit.append(
+                                    "کنسول",
+                                    AuditAction::FileTransferFailed,
+                                    Some(&context.identity.device_id().to_hex()),
+                                    &format!("{name} — {reason}"),
+                                );
+                                let _ = sender
+                                    .send(Message::FileAbort(FileAbort { id, reason }))
+                                    .await;
+                            }
+                        }
+                    }
+                    Message::FileComplete(complete) => {
+                        let Some(receiver) = receiving.take() else {
+                            let _ = sender
+                                .send(Message::FileAbort(FileAbort {
+                                    id: complete.id,
+                                    reason: "انتقال فعالی وجود ندارد".into(),
+                                }))
+                                .await;
+                            continue;
+                        };
+                        let name = receiver.name.clone();
+                        match receiver.finish(&complete.sha256).await {
+                            Ok(path) => {
+                                let _ = context.audit.append(
+                                    "کنسول",
+                                    AuditAction::FileTransferCompleted,
+                                    Some(&context.identity.device_id().to_hex()),
+                                    &format!("{name} → {}", path.display()),
+                                );
+                                let _ = sender.send(Message::FileComplete(complete)).await;
+                            }
+                            Err(reason) => {
+                                let _ = context.audit.append(
+                                    "کنسول",
+                                    AuditAction::FileTransferFailed,
+                                    Some(&context.identity.device_id().to_hex()),
+                                    &format!("{name} — {reason}"),
+                                );
+                                let _ = sender
+                                    .send(Message::FileAbort(FileAbort {
+                                        id: complete.id,
+                                        reason,
+                                    }))
+                                    .await;
+                            }
+                        }
+                    }
+                    Message::FileAbort(abort) => {
+                        if let Some(receiver) = receiving.take() {
+                            let name = receiver.name.clone();
+                            receiver.abort().await;
+                            let _ = context.audit.append(
+                                "کنسول",
+                                AuditAction::FileTransferFailed,
+                                Some(&context.identity.device_id().to_hex()),
+                                &format!("{name} — {}", abort.reason),
+                            );
+                        }
                     }
                     Message::Broadcast(frame) => {
                         if frame.last {
@@ -513,6 +675,29 @@ async fn handle_session(
 
     if let Some(watch) = watch.take() {
         watch.stop();
+    }
+    if let Some(receiver) = receiving.take() {
+        let name = receiver.name.clone();
+        // Keep the verified prefix so the next offer can continue it.
+        receiver.detach().await;
+        let _ = context.audit.append(
+            &console_name,
+            AuditAction::FileTransferPaused,
+            Some(&console_id.to_hex()),
+            &format!("{name} — قطع اتصال، آماده ازسرگیری"),
+        );
+    }
+    if control.active {
+        let seconds = control.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let _guard = control.lock.lock().await;
+        let _ = tokio::task::spawn_blocking(win::input::release_all).await;
+        drop(_guard);
+        let _ = context.audit.append(
+            &console_name,
+            AuditAction::ControlStopped,
+            Some(&console_id.to_hex()),
+            &format!("پایان خودکار کنترل پس از {seconds} ثانیه"),
+        );
     }
     // A session that ends while the class lock or the broadcast is up must not
     // leave the student staring at a dead overlay.
@@ -753,6 +938,156 @@ async fn handle_command(
         &detail,
     );
     CommandResult { id, ok, detail }
+}
+
+// ---------------------------------------------------------------------------
+// Remote control (Phase 4)
+// ---------------------------------------------------------------------------
+
+/// Per-session control state. The mutex serialises injection so batches are
+/// applied in the order they were received: `spawn_blocking` alone could reorder
+/// two batches that arrive back to back.
+struct ControlRuntime {
+    active: bool,
+    mode: ControlMode,
+    started_at: Option<Instant>,
+    ack_counter: u64,
+    lock: tokio::sync::Mutex<()>,
+}
+
+impl Default for ControlRuntime {
+    fn default() -> Self {
+        Self {
+            active: false,
+            mode: ControlMode::View,
+            started_at: None,
+            ack_counter: 0,
+            lock: tokio::sync::Mutex::new(()),
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn apply_control_session(
+    sender: &SessionSender,
+    context: &AgentContext,
+    control: &mut ControlRuntime,
+    session: netsupp_protocol::ControlSession,
+) {
+    let device = context.identity.device_id().to_hex();
+    if session.active {
+        if !context.config.allow_remote_control {
+            let _ = context.audit.append(
+                "کنسول",
+                AuditAction::ControlRejected,
+                Some(&device),
+                "کنترل از راه دور در تنظیمات این دستگاه غیرفعال است",
+            );
+            let _ = sender
+                .send(Message::Notice {
+                    level: netsupp_protocol::NoticeLevel::Warning,
+                    text: "کنترل از راه دور روی این دستگاه غیرفعال است".into(),
+                })
+                .await;
+            return;
+        }
+        if !control.active {
+            control.started_at = Some(Instant::now());
+        }
+        control.active = true;
+        control.mode = session.mode;
+        control.ack_counter = 0;
+        win::input::post_layout_to_foreground(session.layout_hkl);
+        let _ = context.audit.append(
+            "کنسول",
+            AuditAction::ControlStarted,
+            Some(&device),
+            &format!("{} — چیدمان 0x{:08X}", session.mode.label_fa(), session.layout_hkl),
+        );
+        tracing::info!(mode = session.mode.as_str(), "نشست کنترل آغاز شد");
+    } else {
+        if control.active {
+            let seconds = control.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+            // Release everything the teacher may have left held before reporting
+            // the session closed.
+            let guard = control.lock.lock().await;
+            let _ = tokio::task::spawn_blocking(win::input::release_all).await;
+            drop(guard);
+            let _ = context.audit.append(
+                "کنسول",
+                AuditAction::ControlStopped,
+                Some(&device),
+                &format!("{} — {seconds} ثانیه", control.mode.label_fa()),
+            );
+        }
+        control.active = false;
+        control.mode = ControlMode::View;
+        control.started_at = None;
+    }
+}
+
+async fn apply_input_batch(
+    context: &AgentContext,
+    control: &mut ControlRuntime,
+    batch: InputBatch,
+) -> InputAck {
+    let ts_ms = now_ms();
+    if !control.active || control.mode == ControlMode::View {
+        return InputAck {
+            seq: batch.seq,
+            applied: 0,
+            ts_ms,
+            error: Some("نشست کنترل فعال نیست".into()),
+        };
+    }
+    if batch.events.len() > 256 {
+        return InputAck {
+            seq: batch.seq,
+            applied: 0,
+            ts_ms,
+            error: Some("دسته ورودی بیش از حد بزرگ است".into()),
+        };
+    }
+    if context.config.input_test_mode {
+        // Automated end-to-end tests exercise the whole pipeline without moving
+        // the real cursor or typing into an application on this computer.
+        return InputAck {
+            seq: batch.seq,
+            applied: batch.events.len().min(u16::MAX as usize) as u16,
+            ts_ms,
+            error: None,
+        };
+    }
+
+    let events = batch.events;
+    let guard = control.lock.lock().await;
+    let report = tokio::task::spawn_blocking(move || win::input::inject(&events)).await;
+    drop(guard);
+    match report {
+        Ok(report) => {
+            if let Some(error) = &report.error {
+                tracing::warn!(%error, "تزریق ورودی ناموفق بود");
+            }
+            InputAck {
+                seq: batch.seq,
+                applied: report.applied,
+                ts_ms,
+                error: report.error,
+            }
+        }
+        Err(err) => InputAck {
+            seq: batch.seq,
+            applied: 0,
+            ts_ms,
+            error: Some(err.to_string()),
+        },
+    }
 }
 
 /// Background thumbnail pump for one session.

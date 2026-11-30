@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-agent"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1839,6 +1839,7 @@ dependencies = [
  "netsupp-windows-compat",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1847,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-audit"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "netsupp-core",
  "serde",
@@ -1858,7 +1859,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-console"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1874,6 +1875,7 @@ dependencies = [
  "netsupp-windows-compat",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tao",
  "tokio",
  "tokio-stream",
@@ -1884,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-core"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "getrandom",
  "serde",
@@ -1894,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-discovery"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "if-addrs",
  "netsupp-core",
@@ -1908,14 +1910,14 @@ dependencies = [
 
 [[package]]
 name = "netsupp-localization"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "netsupp-core",
 ]
 
 [[package]]
 name = "netsupp-network"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "bytes",
  "getrandom",
@@ -1932,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-protocol"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "netsupp-core",
  "postcard",
@@ -1942,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-security"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -1961,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-setup"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "serde_json",
  "windows",
@@ -1969,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-storage"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "netsupp-core",
  "rusqlite",
@@ -1981,12 +1983,13 @@ dependencies = [
 
 [[package]]
 name = "netsupp-windows-compat"
-version = "0.2.0"
+version = "0.4.1"
 dependencies = [
  "if-addrs",
  "image",
  "mac_address",
  "netsupp-core",
+ "netsupp-protocol",
  "serde",
  "thiserror 2.0.21",
  "tracing",

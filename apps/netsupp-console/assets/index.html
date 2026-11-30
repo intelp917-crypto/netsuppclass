@@ -199,9 +199,24 @@
         <button class="icon-btn" id="detail-close" aria-label="بستن">✕</button>
       </div>
 
-      <div class="preview" id="detail-preview">
-        <img id="detail-image" alt="پیش‌نمایش صفحه دستگاه" hidden>
+      <div class="preview" id="detail-preview" tabindex="0" aria-label="پیش‌نمایش و کنترل صفحه دستگاه">
+        <img id="detail-image" alt="پیش‌نمایش صفحه دستگاه" hidden draggable="false">
         <div class="preview-placeholder" id="preview-placeholder">پیش‌نمایشی موجود نیست</div>
+      </div>
+
+      <div class="control-bar" id="control-bar" hidden>
+        <div class="control-status">
+          <span id="control-state">کنترل از راه دور</span>
+          <span class="control-hint" id="control-hint" hidden>برای پایان، Escape را بزنید</span>
+        </div>
+        <div class="control-actions">
+          <select id="control-mode" aria-label="حالت کنترل">
+            <option value="full">کنترل کامل</option>
+            <option value="shared">کنترل اشتراکی</option>
+          </select>
+          <button class="btn btn-primary" id="control-start">شروع کنترل</button>
+          <button class="btn btn-danger" id="control-stop" hidden>قطع فوری</button>
+        </div>
       </div>
 
       <div class="detail-actions">
@@ -213,6 +228,7 @@
         <button class="btn" data-action="unmute">فعال کردن صدا</button>
         <button class="btn" data-action="lock">قفل ویندوز</button>
         <button class="btn" data-action="inventory">دریافت مشخصات</button>
+        <button class="btn" data-action="file">ارسال فایل</button>
         <button class="btn btn-danger" data-action="shutdown">خاموش کردن</button>
         <button class="btn btn-danger" data-action="restart">راه‌اندازی مجدد</button>
         <button class="btn btn-danger" data-action="logoff">خروج کاربر</button>
@@ -254,6 +270,18 @@
       <div class="dialog-actions">
         <button class="btn" value="cancel">انصراف</button>
         <button class="btn btn-primary" value="send" id="message-send">ارسال</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="file-dialog" class="dialog">
+    <form method="dialog">
+      <h2>ارسال فایل از پوشه اشتراک</h2>
+      <p class="muted small">فایل را در این پوشه روی رایانه استاد قرار دهید؛ انتقال با تأیید SHA-256 روی دستگاه انجام می‌شود.</p>
+      <code class="share-dir ltr" id="share-dir" dir="ltr">—</code>
+      <div class="share-list" id="share-list"></div>
+      <div class="dialog-actions">
+        <button class="btn" value="cancel">بستن</button>
       </div>
     </form>
   </dialog>
