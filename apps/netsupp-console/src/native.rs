@@ -1342,8 +1342,93 @@ impl Render for NativeConsole {
             );
         }
 
+        // --- class session (phase 6B) ----------------------------------------
+        let session = snapshot.as_ref().map(|snapshot| snapshot.session.clone());
+        let session_mode = session
+            .as_ref()
+            .map(|session| session.mode.clone())
+            .unwrap_or_else(|| "free".to_string());
+        let session_remaining = session
+            .as_ref()
+            .map(|session| session.remaining_fa.clone())
+            .unwrap_or_default();
+        let session_running = session.as_ref().is_some_and(|session| session.timer_running);
+
+        let mut session_bar = div()
+            .flex()
+            .flex_row_reverse()
+            .items_center()
+            .gap_2()
+            .px_5()
+            .py_2()
+            .bg(PANEL)
+            .border_b_1()
+            .border_color(BORDER)
+            .child(label("حالت جلسه", MUTED, 11.0));
+        for (value, name) in [
+            ("exam", "امتحان"),
+            ("presentation", "ارائه"),
+            ("practice", "تمرین"),
+            ("free", "آزاد"),
+        ] {
+            let port = port;
+            let active = session_mode == value;
+            session_bar = session_bar.child(
+                button(
+                    name,
+                    if active { ButtonKind::Primary } else { ButtonKind::Ghost },
+                )
+                .id(SharedString::from(format!("mode-{value}")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    post(port, "/api/session/mode", json!({ "mode": value }));
+                    this.toast(ToastLevel::Info, format!("حالت جلسه: {name}"));
+                    cx.notify();
+                })),
+            );
+        }
+        let timer_text = if session_running {
+            format!("زمان باقی‌مانده: {session_remaining}")
+        } else {
+            "بدون تایمر".to_string()
+        };
+        session_bar = session_bar
+            .child(pill(
+                timer_text,
+                if session_running { WARN } else { FAINT },
+            ))
+            .child({
+                let port = port;
+                button("پایان تایمر", ButtonKind::Ghost)
+                    .id("timer-stop")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        post(port, "/api/session/timer", json!({ "duration_secs": 0 }));
+                        this.toast(ToastLevel::Info, "تایمر جلسه متوقف شد.");
+                        cx.notify();
+                    }))
+            })
+            .child({
+                let port = port;
+                button("تایمر ۴۵ دقیقه", ButtonKind::Ghost)
+                    .id("timer-45")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        post(port, "/api/session/timer", json!({ "duration_secs": 2700 }));
+                        this.toast(ToastLevel::Info, "تایمر ۴۵ دقیقه آغاز شد.");
+                        cx.notify();
+                    }))
+            })
+            .child({
+                let port = port;
+                button("تایمر ۱۵ دقیقه", ButtonKind::Ghost)
+                    .id("timer-15")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        post(port, "/api/session/timer", json!({ "duration_secs": 900 }));
+                        this.toast(ToastLevel::Info, "تایمر ۱۵ دقیقه آغاز شد.");
+                        cx.notify();
+                    }))
+            });
+
         // --- assemble -------------------------------------------------------
-        root = root.child(header).child(class_bar).child(
+        root = root.child(header).child(session_bar).child(class_bar).child(
             div()
                 .flex()
                 .flex_row_reverse()

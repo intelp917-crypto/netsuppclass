@@ -351,6 +351,7 @@ async fn bootstrap(
                 if ticker.shutdown.load(Ordering::Relaxed) {
                     return;
                 }
+                ticker.tick_session();
                 ticker.broadcast_snapshot();
             }
         });

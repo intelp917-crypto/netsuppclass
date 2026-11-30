@@ -181,7 +181,7 @@ try {
             -Body (@{ seq = 2; events = @(@{ Wheel = @{ delta = 1 } }) } | ConvertTo-Json -Depth 5) | Out-Null
     } catch { $rejected = $true }
     if (-not $rejected) { Fail 'ورودی پس از پایان نشست پذیرفته شد' }
-    $consoleAudit = Join-Path $tmp 'console\audit.jsonl'
+    $consoleAudit = Join-Path (Join-Path $tmp 'console') 'audit.jsonl'
     # The console keeps the log open for appending: share read access.
     $consoleStream = [System.IO.File]::Open($consoleAudit, 'Open', 'Read', 'ReadWrite')
     $consoleReader = New-Object System.IO.StreamReader($consoleStream, [System.Text.Encoding]::UTF8)
@@ -490,13 +490,49 @@ try {
     $agentInteractive = Get-Content (Join-Path $tmp 'agentdata\audit.jsonl') -Encoding UTF8 |
         Where-Object { $_ -match 'پاسخ خودکار آزمون' }
     if (-not $agentInteractive) { Fail 'عامل پاسخ تعامل را در حسابرسی ثبت نکرد' }
-    $consoleInteractive = Get-Content (Join-Path $tmp 'console\audit.jsonl') -Encoding UTF8 |
+    $consoleInteractive = Get-Content (Join-Path (Join-Path $tmp 'console') 'audit.jsonl') -Encoding UTF8 |
         Where-Object { $_ -match 'interaction_requested|interactive_requested' }
     if (-not $consoleInteractive) { Fail 'کنسول درخواست تعامل را در حسابرسی ثبت نکرد' }
     Ok 'تعامل کلاسی در حسابرسی دو طرف ثبت شد'
 
+    # Classroom session (Phase 6B): the mode carries policy and the timer counts
+    # down from a wall-clock deadline that survives a console restart.
+    $exam = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/session/mode' `
+        -ContentType 'application/json' -Body '{"mode":"exam"}'
+    if ($exam.mode -ne 'exam') { Fail "حالت امتحان اعمال نشد (mode=$($exam.mode))" }
+    if (-not $exam.locks_devices) { Fail 'حالت امتحان باید دستگاه‌ها را قفل کند' }
+    $timer = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/session/timer' `
+        -ContentType 'application/json' -Body '{"duration_secs":120}'
+    if (-not $timer.timer_running) { Fail 'تایمر جلسه آغاز نشد' }
+    if ($timer.remaining_secs -lt 100 -or $timer.remaining_secs -gt 120) {
+        Fail "زمان باقی‌مانده نامعتبر است: $($timer.remaining_secs)"
+    }
+    Ok "حالت امتحان فعال شد و تایمر ۱۲۰ ثانیه‌ای آغاز شد (باقی‌مانده: $($timer.remaining_fa))"
+
+    $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+    if ($state.snapshot.session.mode -ne 'exam') { Fail 'حالت جلسه در snapshot دیده نمی‌شود' }
+    $modeAudit = Get-Content (Join-Path (Join-Path $tmp 'console') 'audit.jsonl') -Encoding UTF8 |
+        Where-Object { $_ -match 'حالت جلسه' }
+    if (-not $modeAudit) { Fail 'تغییر حالت جلسه در حسابرسی ثبت نشد' }
+
+    $free = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/session/mode' `
+        -ContentType 'application/json' -Body '{"mode":"free"}'
+    if ($free.mode -ne 'free' -or $free.locks_devices) { Fail 'بازگشت به حالت آزاد انجام نشد' }
+    $stopped = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/session/timer' `
+        -ContentType 'application/json' -Body '{"duration_secs":0}'
+    if ($stopped.timer_running) { Fail 'تایمر جلسه متوقف نشد' }
+    Ok 'حالت آزاد بازگشت و تایمر متوقف شد'
+
+    $bad = $null
+    try {
+        Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/session/mode' `
+            -ContentType 'application/json' -Body '{"mode":"nonsense"}' | Out-Null
+    } catch { $bad = $true }
+    if (-not $bad) { Fail 'حالت جلسهٔ نامعتبر باید رد شود' }
+    Ok 'حالت جلسهٔ نامعتبر رد شد'
+
     # Audit chain
-    $auditPath = Join-Path $tmp 'console\audit.jsonl'
+    $auditPath = Join-Path (Join-Path $tmp 'console') 'audit.jsonl'
     if (Test-Path $auditPath) {
         Ok "گزارش حسابرسی: $((Get-Content $auditPath).Count) رکورد"
     }

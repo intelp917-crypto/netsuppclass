@@ -23,7 +23,7 @@ use netsupp_protocol::{
 };
 use netsupp_security::{Identity, TrustStore};
 use netsupp_storage::Store;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio::sync::{broadcast, oneshot};
@@ -322,6 +322,81 @@ pub struct TickerView {
     pub revision: u64,
 }
 
+/// Classroom session mode (Phase 6B): what the teacher is doing with the class
+/// right now. The mode is a small policy bundle rather than a label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionMode {
+    /// Free work; no extra policy.
+    Free,
+    /// Practice: students work, the teacher can hand out material.
+    Practice,
+    /// Exam: student screens are held by the console.
+    Exam,
+    /// Presentation: the teacher screen is broadcast to the class.
+    Presentation,
+}
+
+impl SessionMode {
+    pub const ALL: [SessionMode; 4] = [
+        SessionMode::Free,
+        SessionMode::Practice,
+        SessionMode::Exam,
+        SessionMode::Presentation,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionMode::Free => "free",
+            SessionMode::Practice => "practice",
+            SessionMode::Exam => "exam",
+            SessionMode::Presentation => "presentation",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            SessionMode::Free => "آزاد",
+            SessionMode::Practice => "تمرین",
+            SessionMode::Exam => "امتحان",
+            SessionMode::Presentation => "ارائه",
+        }
+    }
+
+    /// Accept the API name or the Persian label, so a hand-written request works.
+    pub fn parse(value: &str) -> Option<Self> {
+        let value = value.trim().to_ascii_lowercase();
+        SessionMode::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == value || mode.label_fa() == value.trim())
+    }
+
+    /// Exam mode holds the student screens.
+    pub fn locks_devices(self) -> bool {
+        matches!(self, SessionMode::Exam)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SessionState {
+    mode: SessionMode,
+    duration_secs: u32,
+    /// Unix seconds at which the countdown ends; `None` when no timer runs.
+    ends_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionView {
+    pub mode: String,
+    pub mode_fa: String,
+    pub locks_devices: bool,
+    pub duration_secs: u32,
+    pub remaining_secs: u32,
+    pub remaining_fa: String,
+    pub timer_running: bool,
+    pub ends_unix: Option<i64>,
+}
+
 #[derive(Debug, Clone)]
 struct TickerState {
     text: String,
@@ -414,6 +489,7 @@ pub struct Snapshot {
     pub broadcast: BroadcastView,
     pub interactive: Option<InteractionView>,
     pub ticker: TickerView,
+    pub session: SessionView,
     /// True when a freshly enrolled device is admitted without a teacher click.
     pub auto_accept: bool,
 }
@@ -479,6 +555,8 @@ pub struct Inner {
     ticker: Mutex<TickerState>,
     hands: Mutex<Vec<HandView>>,
     interaction_revision: AtomicU64,
+    session: Mutex<SessionState>,
+    command_seq: AtomicU64,
 }
 
 pub type AppState = Arc<Inner>;
@@ -503,6 +581,25 @@ impl Inner {
             .flatten()
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(0);
+        let session_mode = store
+            .setting("session_mode")
+            .ok()
+            .flatten()
+            .and_then(|value| SessionMode::parse(&value))
+            .unwrap_or(SessionMode::Free);
+        let session_duration = store
+            .setting("session_duration")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        // A countdown that ran out while the console was closed must not reappear.
+        let session_ends = store
+            .setting("session_ends_unix")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|end| *end > netsupp_core::jalali::unix_seconds_now());
         Self {
             config,
             identity,
@@ -534,6 +631,12 @@ impl Inner {
             }),
             hands: Mutex::new(Vec::new()),
             interaction_revision: AtomicU64::new(ticker_revision),
+            session: Mutex::new(SessionState {
+                mode: session_mode,
+                duration_secs: session_duration,
+                ends_unix: session_ends,
+            }),
+            command_seq: AtomicU64::new(1),
         }
     }
 
@@ -1325,6 +1428,167 @@ impl Inner {
 
     pub fn clear_hands(&self) {
         self.hands.lock().expect("hands lock").clear();
+        self.broadcast_snapshot();
+    }
+
+    // -- classroom session (Phase 6B) ------------------------------------
+
+    /// Active mode and countdown, ready for the window and the dashboard.
+    pub fn session_view(&self) -> SessionView {
+        let session = *self.session.lock().expect("session lock");
+        let now = netsupp_core::jalali::unix_seconds_now();
+        let remaining = session
+            .ends_unix
+            .map(|end| (end - now).clamp(0, i64::from(u32::MAX)) as u32)
+            .unwrap_or(0);
+        SessionView {
+            mode: session.mode.as_str().to_string(),
+            mode_fa: session.mode.label_fa().to_string(),
+            locks_devices: session.mode.locks_devices(),
+            duration_secs: session.duration_secs,
+            remaining_secs: remaining,
+            remaining_fa: persian::format_duration_fa(u64::from(remaining)),
+            timer_running: session.ends_unix.is_some() && remaining > 0,
+            ends_unix: session.ends_unix,
+        }
+    }
+
+    /// Send one command to every connected, authorised device; returns how many
+    /// were queued.
+    fn send_all(&self, command: AgentCommand) -> usize {
+        // CommandRequest carries a u32 id; the counter is only a tie-breaker.
+        let id = (self.command_seq.fetch_add(1, Ordering::Relaxed) + 1) as u32;
+        let mut sent = 0;
+        for sender in self.broadcast_targets() {
+            if sender.send_droppable(Message::Command(CommandRequest {
+                id,
+                command: command.clone(),
+            })) {
+                sent += 1;
+            }
+        }
+        sent
+    }
+
+    /// Switch the class mode. Each mode carries its own policy: exam holds the
+    /// student screens, presentation starts the teacher broadcast, and leaving
+    /// either of them undoes exactly that effect.
+    pub fn set_session_mode(self: &Arc<Self>, mode: SessionMode) -> SessionView {
+        let previous = {
+            let mut session = self.session.lock().expect("session lock");
+            let previous = session.mode;
+            session.mode = mode;
+            previous
+        };
+        if previous == mode {
+            return self.session_view();
+        }
+        let _ = self.store.set_setting("session_mode", mode.as_str());
+        if previous.locks_devices() && !mode.locks_devices() {
+            let sent = self.send_all(AgentCommand::DismissOverlay);
+            let _ = self.audit.append(
+                "استاد",
+                AuditAction::CommandIssued,
+                None,
+                &format!("پایان حالت امتحان؛ رفع قفل {sent} دستگاه"),
+            );
+        }
+        if previous == SessionMode::Presentation && mode != SessionMode::Presentation {
+            self.set_broadcast(false, None);
+        }
+        match mode {
+            SessionMode::Exam => {
+                let sent = self.send_all(AgentCommand::ShowOverlay {
+                    title: "امتحان".to_string(),
+                    body: "کلاس در حالت امتحان است؛ صفحهٔ دستگاه در اختیار استاد است.".to_string(),
+                });
+                self.toast(
+                    ToastLevel::Warning,
+                    &format!("حالت امتحان فعال شد؛ {sent} دستگاه قفل شد"),
+                );
+            }
+            SessionMode::Presentation => {
+                if !self.broadcast_active.load(Ordering::Relaxed) {
+                    self.set_broadcast(true, None);
+                }
+            }
+            SessionMode::Practice => self.toast(ToastLevel::Info, "حالت تمرین فعال شد"),
+            SessionMode::Free => self.toast(ToastLevel::Info, "حالت آزاد فعال شد"),
+        }
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::CommandIssued,
+            None,
+            &format!("تغییر حالت جلسه به «{}»", mode.label_fa()),
+        );
+        self.broadcast_snapshot();
+        self.session_view()
+    }
+
+    /// Start a countdown (`duration_secs` > 0) or stop the running one (0).
+    pub fn set_session_timer(&self, duration_secs: u32) -> SessionView {
+        let duration_secs = duration_secs.min(6 * 3600);
+        let now = netsupp_core::jalali::unix_seconds_now();
+        let ends_unix = (duration_secs > 0).then(|| now + i64::from(duration_secs));
+        {
+            let mut session = self.session.lock().expect("session lock");
+            session.duration_secs = duration_secs;
+            session.ends_unix = ends_unix;
+        }
+        let _ = self
+            .store
+            .set_setting("session_duration", &duration_secs.to_string());
+        let _ = self.store.set_setting(
+            "session_ends_unix",
+            &ends_unix.map(|value| value.to_string()).unwrap_or_default(),
+        );
+        if duration_secs == 0 {
+            self.toast(ToastLevel::Info, "تایمر جلسه متوقف شد");
+        } else {
+            self.toast(
+                ToastLevel::Info,
+                &format!(
+                    "تایمر جلسه برای {} فعال شد",
+                    persian::format_duration_fa(u64::from(duration_secs))
+                ),
+            );
+        }
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::CommandIssued,
+            None,
+            &format!("تایمر جلسه: {duration_secs} ثانیه"),
+        );
+        self.broadcast_snapshot();
+        self.session_view()
+    }
+
+    /// Called from the five-second tick: ends an expired countdown and releases
+    /// an exam lock, so a class can never stay locked after the lesson ended.
+    pub fn tick_session(&self) {
+        let now = netsupp_core::jalali::unix_seconds_now();
+        let (expired, mode) = {
+            let session = self.session.lock().expect("session lock");
+            (session.ends_unix.is_some_and(|end| end <= now), session.mode)
+        };
+        if !expired {
+            return;
+        }
+        {
+            let mut session = self.session.lock().expect("session lock");
+            session.ends_unix = None;
+        }
+        let _ = self.store.set_setting("session_ends_unix", "");
+        if mode.locks_devices() {
+            self.send_all(AgentCommand::DismissOverlay);
+        }
+        self.toast(ToastLevel::Info, "زمان جلسه تمام شد");
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::CommandIssued,
+            None,
+            "پایان تایمر جلسه",
+        );
         self.broadcast_snapshot();
     }
 
@@ -2347,6 +2611,7 @@ impl Inner {
             broadcast: self.broadcast_view(),
             interactive: self.interaction_view(),
             ticker: self.ticker_view(),
+            session: self.session_view(),
             auto_accept: !self.config.require_approval,
         }
     }

@@ -22,7 +22,9 @@ use serde::Deserialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::state::{AppState, BroadcastSettings, DashboardEvent, ToastLevel, WatchSettings};
+use crate::state::{
+    AppState, BroadcastSettings, DashboardEvent, SessionMode, ToastLevel, WatchSettings,
+};
 
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const STYLES_CSS: &str = include_str!("../assets/styles.css");
@@ -53,6 +55,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/interactive/close", post(interactive_close))
         .route("/api/hands/clear", post(clear_hands))
         .route("/api/ticker", post(set_ticker))
+        .route("/api/session/mode", post(session_mode))
+        .route("/api/session/timer", post(session_timer))
         .route("/api/device/{id}/authorize", post(device_authorize))
         .route("/api/device/{id}/block", post(device_block))
         .route("/api/device/{id}/rename", post(device_rename))
@@ -741,6 +745,31 @@ async fn set_broadcast(
         ),
     );
     Json(state.broadcast_view()).into_response()
+}
+
+#[derive(Deserialize)]
+struct SessionModeBody {
+    mode: String,
+}
+
+async fn session_mode(State(state): State<AppState>, Json(body): Json<SessionModeBody>) -> Response {
+    let Some(mode) = SessionMode::parse(&body.mode) else {
+        return bad_request("حالت جلسه نامعتبر است (free/practice/exam/presentation)");
+    };
+    Json(state.set_session_mode(mode)).into_response()
+}
+
+#[derive(Deserialize)]
+struct SessionTimerBody {
+    #[serde(default)]
+    duration_secs: u32,
+}
+
+async fn session_timer(
+    State(state): State<AppState>,
+    Json(body): Json<SessionTimerBody>,
+) -> Response {
+    Json(state.set_session_timer(body.duration_secs)).into_response()
 }
 
 #[derive(Deserialize)]
