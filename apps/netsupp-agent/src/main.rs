@@ -15,6 +15,7 @@
 
 mod broadcast;
 mod files;
+mod interactive;
 mod overlay;
 mod tray;
 mod trust;
@@ -37,8 +38,9 @@ use netsupp_network::handshake::ServerOptions;
 use netsupp_network::session::SessionSender;
 use netsupp_network::{NetworkError, Session};
 use netsupp_protocol::{
-    AgentCommand,     CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept, FileResume, HealthReport,
-    InputAck, InputBatch, InventoryReport, Message, ScreenFrame,
+    AgentCommand, CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept,
+    FileResume, HealthReport, InputAck, InputBatch, InteractiveReply, InventoryReport, Message,
+    ScreenFrame,
 };
 use netsupp_security::keystore::{DpapiScope, Keystore};
 use netsupp_security::Identity;
@@ -485,6 +487,12 @@ async fn handle_session(
 
     send_health(&sender, &context, &mut sampler, sessions).await?;
 
+    // The interaction window runs on its own (blocking) Win32 thread; clicks
+    // arrive here through a channel and are turned into protocol messages.
+    let (student_tx, mut student_rx) =
+        tokio::sync::mpsc::unbounded_channel::<interactive::StudentReply>();
+    crate::interactive::set_sender(Some(student_tx));
+
     let mut health_tick = tokio::time::interval(Duration::from_secs(5));
     health_tick.tick().await;
 
@@ -492,6 +500,22 @@ async fn handle_session(
         tokio::select! {
             _ = health_tick.tick() => {
                 send_health(&sender, &context, &mut sampler, sessions).await?;
+            }
+            Some(reply) = student_rx.recv() => {
+                let message = InteractiveReply {
+                    id: reply.id,
+                    kind: reply.kind,
+                    choice: reply.choice,
+                    text: String::new(),
+                    ts_ms: now_ms(),
+                };
+                let _ = context.audit.append(
+                    "دانش‌آموز",
+                    AuditAction::InteractiveReplied,
+                    Some(&context.identity.device_id().to_hex()),
+                    &format!("{} — {:?}", message.kind.label_fa(), message.choice),
+                );
+                sender.send(Message::InteractiveReply(message)).await?;
             }
             message = session.recv() => {
                 let Some(message) = message else { break };
@@ -650,6 +674,45 @@ async fn handle_session(
                             );
                         }
                     }
+                    Message::Interactive(request) => {
+                        if request.closed {
+                            crate::interactive::dismiss(request.id);
+                        } else if context.config.interactive_test_mode {
+                            // Harness mode: answer without opening a window on the
+                            // machine running the tests.
+                            let reply = InteractiveReply {
+                                id: request.id,
+                                kind: request.kind,
+                                choice: Some(0),
+                                text: String::new(),
+                                ts_ms: now_ms(),
+                            };
+                            let _ = context.audit.append(
+                                "دانش‌آموز",
+                                AuditAction::InteractiveReplied,
+                                Some(&context.identity.device_id().to_hex()),
+                                &format!("پاسخ خودکار آزمون — {}", request.kind.label_fa()),
+                            );
+                            sender.send(Message::InteractiveReply(reply)).await?;
+                        } else {
+                            let _ = context.audit.append(
+                                "کنسول",
+                                AuditAction::InteractiveRequested,
+                                Some(&context.identity.device_id().to_hex()),
+                                &format!("{} — {}", request.kind.label_fa(), request.prompt),
+                            );
+                            crate::interactive::present(request);
+                        }
+                    }
+                    Message::Ticker(ticker) => {
+                        crate::interactive::set_ticker(&ticker.text);
+                        let _ = context.audit.append(
+                            "کنسول",
+                            AuditAction::TickerUpdated,
+                            Some(&context.identity.device_id().to_hex()),
+                            &ticker.text,
+                        );
+                    }
                     Message::Broadcast(frame) => {
                         if frame.last {
                             crate::broadcast::dismiss();
@@ -703,6 +766,7 @@ async fn handle_session(
     // leave the student staring at a dead overlay.
     crate::overlay::dismiss();
     crate::broadcast::dismiss();
+    crate::interactive::clear_session();
     crate::tray::set_broadcast(false);
     let remaining = context
         .sessions

@@ -18,7 +18,8 @@ use netsupp_network::{NetworkError, ReconnectPolicy, Session};
 use netsupp_core::files::{crc32, sanitize_file_name, FILE_CHUNK_SIZE};
 use netsupp_protocol::{
     AgentCommand, CommandRequest, ControlMode, ControlSession, FileAbort, FileAccept, FileChunk,
-    FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InputEvent, Message,
+    FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InputEvent,
+    InteractiveKind, InteractiveReply, InteractiveRequest, Message, Ticker,
 };
 use netsupp_security::{Identity, TrustStore};
 use netsupp_storage::Store;
@@ -266,6 +267,67 @@ pub struct DeviceView {
     pub transfer_detail: String,
 }
 
+// ---------------------------------------------------------------------------
+// Classroom interaction (Phase 6A)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AnswerView {
+    pub device_id: String,
+    pub name: String,
+    pub choice: Option<u8>,
+    pub text: String,
+    pub latency_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HandView {
+    pub device_id: String,
+    pub name: String,
+    /// Unix seconds when the hand went up.
+    pub raised_at: i64,
+    /// Persian relative time, filled when the snapshot is built.
+    pub raised_fa: String,
+    pub latency_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InteractionView {
+    pub id: i64,
+    pub kind: String,
+    pub kind_fa: String,
+    pub prompt: String,
+    pub options: Vec<String>,
+    pub anonymous: bool,
+    /// Only exposed after the interaction closes, so the teacher never shows the
+    /// answer while students are still voting.
+    pub correct: Option<u8>,
+    pub revision: u64,
+    pub started_at: i64,
+    pub closed: bool,
+    pub invited: usize,
+    pub sent: usize,
+    pub responded: usize,
+    /// One counter per option (two for "فهمیدم/نگرفتم").
+    pub counts: Vec<usize>,
+    pub answers: Vec<AnswerView>,
+    pub latency_avg_ms: Option<u32>,
+    pub latency_p95_ms: Option<u32>,
+    pub hands: Vec<HandView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TickerView {
+    pub text: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone)]
+struct TickerState {
+    text: String,
+    revision: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SharedFileView {
     pub name: String,
@@ -350,6 +412,8 @@ pub struct Snapshot {
     pub classrooms: Vec<ClassroomView>,
     pub now_fa: String,
     pub broadcast: BroadcastView,
+    pub interactive: Option<InteractionView>,
+    pub ticker: TickerView,
     /// True when a freshly enrolled device is admitted without a teacher click.
     pub auto_accept: bool,
 }
@@ -412,6 +476,9 @@ pub struct Inner {
     /// which owns the `Arc<Inner>` needed to start a transfer.
     deliver_tx: tokio::sync::mpsc::UnboundedSender<DeviceId>,
     deliver_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<DeviceId>>>,
+    ticker: Mutex<TickerState>,
+    hands: Mutex<Vec<HandView>>,
+    interaction_revision: AtomicU64,
 }
 
 pub type AppState = Arc<Inner>;
@@ -429,6 +496,13 @@ impl Inner {
         let share_dir = config.data_dir.join("share");
         let _ = std::fs::create_dir_all(&share_dir);
         let (deliver_tx, deliver_rx) = tokio::sync::mpsc::unbounded_channel();
+        let ticker_text = store.setting("ticker_text").ok().flatten().unwrap_or_default();
+        let ticker_revision = store
+            .setting("ticker_revision")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
         Self {
             config,
             identity,
@@ -454,6 +528,12 @@ impl Inner {
             file_seq: AtomicU64::new(1),
             deliver_tx,
             deliver_rx: Mutex::new(Some(deliver_rx)),
+            ticker: Mutex::new(TickerState {
+                text: ticker_text,
+                revision: ticker_revision,
+            }),
+            hands: Mutex::new(Vec::new()),
+            interaction_revision: AtomicU64::new(ticker_revision),
         }
     }
 
@@ -707,6 +787,9 @@ impl Inner {
                         // Deliver anything the teacher queued while this device was
                         // offline, oldest first.
                         self.deliver_next(device);
+                        // Re-send the class ticker and any interaction this device
+                        // has not answered yet.
+                        self.deliver_pending_interactive(&device).await;
                     }
 
                     self.session_loop(&device, &mut session).await;
@@ -827,6 +910,9 @@ impl Inner {
                 Message::FileAbort(abort) => {
                     self.note_file_abort(device, abort);
                 }
+                Message::InteractiveReply(reply) => {
+                    self.note_interactive_reply(device, reply);
+                }
                 Message::CommandResult(result) => {
                     let detail = result.detail.clone();
                     let ok = result.ok;
@@ -920,6 +1006,392 @@ impl Inner {
             }
         }
         self.broadcast_device(*device);
+    }
+
+    // -- classroom interaction (Phase 6A) --------------------------------
+
+    pub fn ticker_view(&self) -> TickerView {
+        let ticker = self.ticker.lock().expect("ticker lock");
+        TickerView {
+            text: ticker.text.clone(),
+            revision: ticker.revision,
+        }
+    }
+
+    pub fn interaction_view(&self) -> Option<InteractionView> {
+        let record = self.store.latest_interaction().ok().flatten()?;
+        let kind = interaction_kind(&record.kind);
+        let responses = self
+            .store
+            .interaction_responses(record.id)
+            .unwrap_or_default();
+        let devices: HashMap<String, String> = self
+            .store
+            .devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| {
+                let name = device
+                    .student_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(device.display_name);
+                (device.device_id, name)
+            })
+            .collect();
+        let option_count = match kind {
+            InteractiveKind::Poll | InteractiveKind::Quiz => record.options.len(),
+            InteractiveKind::Understood => 2,
+            InteractiveKind::Hand => 0,
+        };
+        let mut counts = vec![0usize; option_count];
+        for response in &responses {
+            if let Some(choice) = response.choice {
+                if let Some(slot) = counts.get_mut(usize::from(choice)) {
+                    *slot += 1;
+                }
+            }
+        }
+        let answers = responses
+            .iter()
+            .map(|response| AnswerView {
+                device_id: if record.anonymous {
+                    String::new()
+                } else {
+                    response.device_id.clone()
+                },
+                name: if record.anonymous {
+                    "ناشناس".to_string()
+                } else {
+                    devices
+                        .get(&response.device_id)
+                        .cloned()
+                        .unwrap_or_else(|| response.device_id[..response.device_id.len().min(8)].to_string())
+                },
+                choice: response.choice,
+                text: response.text.clone(),
+                latency_ms: response.latency_ms,
+            })
+            .collect::<Vec<_>>();
+        let mut latencies: Vec<u32> = responses.iter().map(|r| r.latency_ms).collect();
+        latencies.sort_unstable();
+        let latency_avg_ms = if latencies.is_empty() {
+            None
+        } else {
+            Some((latencies.iter().map(|v| u64::from(*v)).sum::<u64>() / latencies.len() as u64) as u32)
+        };
+        let latency_p95_ms = if latencies.is_empty() {
+            None
+        } else {
+            let index = ((latencies.len() as f64 * 0.95).ceil() as usize)
+                .saturating_sub(1)
+                .min(latencies.len() - 1);
+            Some(latencies[index])
+        };
+        let now = netsupp_core::jalali::unix_seconds_now();
+        let hands = self
+            .hands
+            .lock()
+            .expect("hands lock")
+            .iter()
+            .map(|hand| HandView {
+                raised_fa: persian::relative_time_fa(now - hand.raised_at),
+                ..hand.clone()
+            })
+            .collect();
+        Some(InteractionView {
+            id: record.id,
+            kind: kind.as_str().to_string(),
+            kind_fa: kind.label_fa().to_string(),
+            prompt: record.prompt,
+            options: record.options,
+            anonymous: record.anonymous,
+            correct: if record.closed_at.is_some() {
+                record.correct
+            } else {
+                None
+            },
+            revision: record.revision,
+            started_at: record.started_at,
+            closed: record.closed_at.is_some(),
+            invited: record.invited,
+            sent: record.sent,
+            responded: responses.len(),
+            counts,
+            answers,
+            latency_avg_ms,
+            latency_p95_ms,
+            hands,
+        })
+    }
+
+    /// Send an interaction to every authorised device. Offline devices keep the
+    /// row in `interaction_targets` and receive it on their next connection.
+    pub async fn start_interaction(
+        &self,
+        kind: InteractiveKind,
+        prompt: &str,
+        options: Vec<String>,
+        anonymous: bool,
+        correct: Option<u8>,
+    ) -> Result<i64, String> {
+        let prompt = prompt.trim().to_string();
+        if prompt.chars().count() > 300 {
+            return Err("متن درخواست بیش از ۳۰۰ نویسه است".into());
+        }
+        let options: Vec<String> = options
+            .into_iter()
+            .map(|option| option.trim().to_string())
+            .filter(|option| !option.is_empty())
+            .collect();
+        if matches!(kind, InteractiveKind::Poll | InteractiveKind::Quiz) && options.len() < 2 {
+            return Err("دست‌کم دو گزینه لازم است".into());
+        }
+        if options.len() > 4 {
+            return Err("حداکثر چهار گزینه مجاز است".into());
+        }
+        if let Some(index) = correct {
+            if usize::from(index) >= options.len() {
+                return Err("گزینه درست نامعتبر است".into());
+            }
+        }
+        let targets: Vec<String> = self
+            .store
+            .devices()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|device| device.authorized && !device.blocked)
+            .map(|device| device.device_id)
+            .collect();
+        if targets.is_empty() {
+            return Err("هیچ دستگاه مجازی برای این درخواست وجود ندارد".into());
+        }
+        let revision = self.interaction_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let sent_ms = now_ms();
+        let id = self
+            .store
+            .start_interaction(
+                kind.as_str(),
+                &prompt,
+                &options,
+                anonymous,
+                correct,
+                revision,
+                sent_ms,
+                &targets,
+            )
+            .map_err(|err| err.to_string())?;
+        let request = InteractiveRequest {
+            id: id as u64,
+            kind,
+            prompt: prompt.clone(),
+            options,
+            anonymous,
+            sent_ms,
+            revision,
+            closed: false,
+        };
+        for target in &targets {
+            let Ok(device) = DeviceId::from_hex(target) else {
+                continue;
+            };
+            let Some(sender) = self.sender(&device) else {
+                continue;
+            };
+            if sender
+                .send(Message::Interactive(request.clone()))
+                .await
+                .is_ok()
+            {
+                let _ = self.store.mark_interaction_sent(id, target);
+            }
+        }
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::InteractiveRequested,
+            None,
+            &format!("{} — {prompt}", kind.label_fa()),
+        );
+        self.broadcast_snapshot();
+        Ok(id)
+    }
+
+    pub async fn close_interaction(&self) -> Result<Option<i64>, String> {
+        let closed = self.store.close_interaction().map_err(|err| err.to_string())?;
+        if let Some(id) = closed {
+            if let Ok(Some(record)) = self.store.interaction(id) {
+                let request = InteractiveRequest {
+                    id: id as u64,
+                    kind: interaction_kind(&record.kind),
+                    prompt: record.prompt,
+                    options: record.options,
+                    anonymous: record.anonymous,
+                    sent_ms: 0,
+                    revision: record.revision,
+                    closed: true,
+                };
+                for sender in self.broadcast_targets() {
+                    let _ = sender.send(Message::Interactive(request.clone())).await;
+                }
+                let _ = self.audit.append(
+                    "استاد",
+                    AuditAction::InteractiveRequested,
+                    None,
+                    "پایان تعامل کلاسی",
+                );
+            }
+            self.broadcast_snapshot();
+        }
+        Ok(closed)
+    }
+
+    /// A student's answer (or a hand raised without a pending request).
+    pub fn note_interactive_reply(&self, device: &DeviceId, reply: InteractiveReply) {
+        let hex = device.to_hex();
+        let name = self
+            .store
+            .device(&hex)
+            .ok()
+            .flatten()
+            .map(|record| {
+                record
+                    .student_name
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(record.display_name)
+            })
+            .unwrap_or_else(|| device.short_hex());
+        if reply.kind == InteractiveKind::Hand && reply.id == 0 {
+            // An unsolicited hand: measured against the agent's own clock, which
+            // the LAN keeps within a few seconds of the console. Documented in
+            // `docs/INTERACTION.md`.
+            let latency_ms = now_ms().saturating_sub(reply.ts_ms).min(600_000) as u32;
+            let mut hands = self.hands.lock().expect("hands lock");
+            if !hands.iter().any(|hand| hand.device_id == hex) {
+                hands.push(HandView {
+                    device_id: hex.clone(),
+                    name: name.clone(),
+                    raised_at: netsupp_core::jalali::unix_seconds_now(),
+                    raised_fa: String::new(),
+                    latency_ms,
+                });
+            }
+            let _ = self.audit.append(
+                "کنسول",
+                AuditAction::InteractiveReplied,
+                Some(&hex),
+                "دست بلند شد",
+            );
+            self.toast(ToastLevel::Info, &format!("{name} دست بلند کرد"));
+            self.broadcast_snapshot();
+            return;
+        }
+        let Ok(Some(record)) = self.store.interaction(reply.id as i64) else {
+            return;
+        };
+        let latency_ms = now_ms().saturating_sub(record.sent_ms).min(600_000) as u32;
+        let choice = reply.choice.filter(|index| {
+            let limit = match interaction_kind(&record.kind) {
+                InteractiveKind::Understood => 2,
+                _ => record.options.len(),
+            };
+            usize::from(*index) < limit
+        });
+        if let Err(err) = self.store.record_interaction_response(
+            record.id,
+            &hex,
+            choice,
+            reply.text.trim(),
+            latency_ms,
+            netsupp_core::jalali::unix_seconds_now(),
+        ) {
+            warn!(%err, "ثبت پاسخ تعامل ناموفق بود");
+            return;
+        }
+        let _ = self.audit.append(
+            "کنسول",
+            AuditAction::InteractiveReplied,
+            Some(&hex),
+            &format!(
+                "{} — {} ({} میلی‌ثانیه)",
+                interaction_kind(&record.kind).label_fa(),
+                choice
+                    .map(|index| index.to_string())
+                    .unwrap_or_else(|| "—".into()),
+                latency_ms
+            ),
+        );
+        self.broadcast_snapshot();
+    }
+
+    pub fn clear_hands(&self) {
+        self.hands.lock().expect("hands lock").clear();
+        self.broadcast_snapshot();
+    }
+
+    /// Set (or clear, with an empty string) the class ticker. The revision is
+    /// monotonic so a reconnecting device can ignore stale state.
+    pub async fn set_ticker(&self, text: &str) -> TickerView {
+        let text: String = text.trim().chars().take(200).collect();
+        let revision = self.interaction_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut ticker = self.ticker.lock().expect("ticker lock");
+            ticker.text = text.clone();
+            ticker.revision = revision;
+        }
+        let _ = self.store.set_setting("ticker_text", &text);
+        let _ = self.store.set_setting("ticker_revision", &revision.to_string());
+        let message = Message::Ticker(Ticker {
+            text: text.clone(),
+            revision,
+        });
+        for sender in self.broadcast_targets() {
+            let _ = sender.send(message.clone()).await;
+        }
+        let _ = self.audit.append(
+            "استاد",
+            AuditAction::TickerUpdated,
+            None,
+            if text.is_empty() {
+                "پاک کردن تیکر کلاس"
+            } else {
+                &text
+            },
+        );
+        self.broadcast_snapshot();
+        self.ticker_view()
+    }
+
+    /// Re-send the ticker and every unanswered interaction to a device that just
+    /// connected.
+    pub async fn deliver_pending_interactive(&self, device: &DeviceId) {
+        let Some(sender) = self.sender(device) else {
+            return;
+        };
+        let ticker = self.ticker_view();
+        if !ticker.text.is_empty() {
+            let _ = sender
+                .send(Message::Ticker(Ticker {
+                    text: ticker.text,
+                    revision: ticker.revision,
+                }))
+                .await;
+        }
+        let hex = device.to_hex();
+        for record in self.store.open_interactions_for(&hex).unwrap_or_default() {
+            let request = InteractiveRequest {
+                id: record.id as u64,
+                kind: interaction_kind(&record.kind),
+                prompt: record.prompt,
+                options: record.options,
+                anonymous: record.anonymous,
+                sent_ms: record.sent_ms,
+                revision: record.revision,
+                closed: false,
+            };
+            if sender.send(Message::Interactive(request)).await.is_ok() {
+                let _ = self.store.mark_interaction_sent(record.id, &hex);
+            }
+        }
     }
 
     // -- file transfer ---------------------------------------------------
@@ -1873,6 +2345,8 @@ impl Inner {
             classrooms: classroom_count,
             now_fa: netsupp_localization::now_fa(),
             broadcast: self.broadcast_view(),
+            interactive: self.interaction_view(),
+            ticker: self.ticker_view(),
             auto_accept: !self.config.require_approval,
         }
     }
@@ -1968,6 +2442,22 @@ fn describe_connect_error(err: &NetworkError) -> String {
         NetworkError::Io(io) => format!("اتصال برقرار نشد: {io}"),
         other => other.to_string(),
     }
+}
+
+fn interaction_kind(kind: &str) -> InteractiveKind {
+    match kind {
+        "hand" => InteractiveKind::Hand,
+        "understood" => InteractiveKind::Understood,
+        "quiz" => InteractiveKind::Quiz,
+        _ => InteractiveKind::Poll,
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn compat_profile_for(build: u32, major: u32, minor: u32) -> CompatProfile {

@@ -174,6 +174,7 @@ pub fn create_shortcut(
         }
         let desc_w = wide(description);
         let _ = link.SetDescription(PCWSTR(desc_w.as_ptr()));
+        let _ = link.SetShowCmd(SW_SHOWNORMAL);
         if let Some(parent) = lnk.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("ساخت پوشه میان‌بر ممکن نشد: {err}"))?;
@@ -218,13 +219,20 @@ pub struct UninstallInfo<'a> {
     pub setup_exe: &'a Path,
 }
 
-pub fn write_uninstall_entry(info: &UninstallInfo<'_>) -> Result<(), String> {
+/// Register the app in «Programs and Features». `machine` chooses HKLM (needs
+/// administrator rights) or HKCU (a per-user install on a locked-down PC).
+pub fn write_uninstall_entry(info: &UninstallInfo<'_>, machine: bool) -> Result<(), String> {
     const SUBKEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetSupp";
     let subkey_w = wide(SUBKEY);
     let mut key = HKEY::default();
+    let root = if machine {
+        HKEY_LOCAL_MACHINE
+    } else {
+        windows::Win32::System::Registry::HKEY_CURRENT_USER
+    };
     let status = unsafe {
         RegCreateKeyExW(
-            HKEY_LOCAL_MACHINE,
+            root,
             PCWSTR(subkey_w.as_ptr()),
             None,
             PCWSTR::null(),
@@ -280,6 +288,10 @@ pub fn delete_uninstall_entry() {
     let subkey = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NetSupp");
     unsafe {
         let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(subkey.as_ptr()));
+        let _ = RegDeleteTreeW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+        );
     }
 }
 
@@ -473,6 +485,48 @@ pub fn program_data() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
 }
 
+/// `%LOCALAPPDATA%\Programs\NetSupp` — the per-user install root used when the
+/// teacher cannot (or will not) approve an administrator prompt.
+pub fn user_programs() -> PathBuf {
+    local_app_data().join("Programs").join("NetSupp")
+}
+
+pub fn local_app_data() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(|profile| PathBuf::from(profile).join("AppData").join("Local"))
+        })
+        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local"))
+}
+
+/// Desktop folder that receives the shortcut: Public for a machine install, the
+/// signed-in user's own Desktop otherwise (a standard user cannot write to the
+/// public one).
+pub fn desktop_dir(machine: bool) -> PathBuf {
+    if machine {
+        public_dir().join("Desktop")
+    } else {
+        std::env::var_os("USERPROFILE")
+            .map(|profile| PathBuf::from(profile).join("Desktop"))
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(|| public_dir().join("Desktop"))
+    }
+}
+
+/// Start-menu Programs folder for the same two cases.
+pub fn start_menu_dir(machine: bool) -> PathBuf {
+    let programs = PathBuf::from("Microsoft").join("Windows").join("Start Menu").join("Programs");
+    if machine {
+        program_data().join(programs)
+    } else {
+        std::env::var_os("APPDATA")
+            .map(|appdata| PathBuf::from(appdata).join(&programs))
+            .unwrap_or_else(|| program_data().join(programs))
+    }
+}
+
 pub fn program_files() -> PathBuf {
     std::env::var_os("ProgramFiles")
         .map(PathBuf::from)
@@ -506,6 +560,7 @@ pub const MB_OK: u32 = 0x0000_0000;
 pub const MB_YESNOCANCEL: u32 = 0x0000_0003;
 pub const MB_ICONERROR: u32 = 0x0000_0010;
 pub const MB_ICONQUESTION: u32 = 0x0000_0020;
+pub const MB_ICONINFORMATION: u32 = 0x0000_0040;
 pub const IDYES: i32 = 6;
 pub const IDNO: i32 = 7;
 

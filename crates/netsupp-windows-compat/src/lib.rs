@@ -53,6 +53,63 @@ pub fn init_process_dpi_awareness() {
     }
 }
 
+/// Show a blocking message box, used when a GUI program cannot start.
+///
+/// A double-clicked shortcut only looks broken when the program dies quietly:
+/// the console window closes before anyone can read the reason. Every fatal
+/// start-up path reports through here instead.
+pub fn message_box(title: &str, text: &str) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            MB_ICONERROR, MB_OK, MESSAGEBOX_STYLE, MessageBoxW,
+        };
+        use windows::core::PCWSTR;
+
+        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            MessageBoxW(
+                None,
+                PCWSTR(text.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                MESSAGEBOX_STYLE(MB_OK.0 | MB_ICONERROR.0),
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("{title}: {text}");
+    }
+}
+
+/// Bring a window with this exact title to the front, so starting the program a
+/// second time focuses the window that is already open instead of doing nothing.
+pub fn summon_window(title: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        use windows::core::PCWSTR;
+
+        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let Ok(hwnd) = (unsafe { FindWindowW(None, PCWSTR(title.as_ptr())) }) else {
+            return false;
+        };
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        false
+    }
+}
+
 /// True when the process is running with administrator rights, which is required
 /// for service installation and for several administrative commands.
 pub fn is_elevated() -> bool {

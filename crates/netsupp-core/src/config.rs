@@ -162,6 +162,11 @@ pub struct AgentConfig {
     /// harness can interrupt a transfer deterministically. Zero in production.
     #[serde(default)]
     pub file_test_chunk_delay_ms: u64,
+    /// Test-only: answer classroom interaction requests automatically with the
+    /// first option instead of showing the student window. The end-to-end harness
+    /// uses this so it never opens a window on the machine running the tests.
+    #[serde(default)]
+    pub interactive_test_mode: bool,
     /// Thumbnail stream defaults used when a console requests monitoring.
     #[serde(default)]
     pub thumbnail: ThumbnailSettings,
@@ -241,6 +246,7 @@ impl Default for AgentConfig {
             max_file_mb: default_max_file_mb(),
             blocked_file_extensions: default_blocked_extensions(),
             file_test_chunk_delay_ms: 0,
+            interactive_test_mode: false,
             thumbnail: ThumbnailSettings::default(),
         }
     }

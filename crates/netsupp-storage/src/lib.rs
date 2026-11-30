@@ -18,9 +18,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 /// Current schema. Version 2 adds remote-control session metadata and the file
-/// transfer journal (Phase 5); every step is applied in order so an existing
-/// classroom database is upgraded in place, never recreated.
-pub const SCHEMA_VERSION: i64 = 2;
+/// transfer journal (Phase 5); version 3 adds classroom interactions (Phase 6A).
+/// Every step is applied in order so an existing classroom database is upgraded
+/// in place, never recreated.
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -91,6 +92,36 @@ pub struct QueuedDelivery {
     pub device_id: String,
     pub name: String,
     pub size_bytes: u64,
+}
+
+/// One classroom interaction (poll, quiz, pulse or hand request) as stored by
+/// the console. Responses live in `interaction_responses`, so the same device can
+/// answer each request exactly once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InteractionRecord {
+    pub id: i64,
+    pub kind: String,
+    pub prompt: String,
+    pub options: Vec<String>,
+    pub anonymous: bool,
+    pub correct: Option<u8>,
+    pub revision: u64,
+    pub sent_ms: u64,
+    pub started_at: i64,
+    pub closed_at: Option<i64>,
+    /// Devices the request went out to (offline devices included).
+    pub invited: usize,
+    /// Devices that have actually been handed the request.
+    pub sent: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InteractionResponseRecord {
+    pub device_id: String,
+    pub choice: Option<u8>,
+    pub text: String,
+    pub latency_ms: u32,
+    pub ts: i64,
 }
 
 pub struct ClassroomRecord {
@@ -242,6 +273,41 @@ impl Store {
             )?;
         }
 
+        // Step 2 -> 3: classroom interaction (Phase 6A).
+        if current < 3 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS interactions (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind        TEXT NOT NULL,
+                    prompt      TEXT NOT NULL,
+                    options     TEXT NOT NULL DEFAULT '[]',
+                    anonymous   INTEGER NOT NULL DEFAULT 0,
+                    correct     INTEGER,
+                    revision    INTEGER NOT NULL DEFAULT 0,
+                    sent_ms     INTEGER NOT NULL DEFAULT 0,
+                    started_at  INTEGER NOT NULL,
+                    closed_at   INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS interaction_targets (
+                    interaction_id INTEGER NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
+                    device_id      TEXT NOT NULL,
+                    sent_at        INTEGER,
+                    PRIMARY KEY (interaction_id, device_id)
+                );
+                CREATE TABLE IF NOT EXISTS interaction_responses (
+                    interaction_id INTEGER NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
+                    device_id      TEXT NOT NULL,
+                    choice         INTEGER,
+                    text           TEXT NOT NULL DEFAULT '',
+                    latency_ms     INTEGER NOT NULL DEFAULT 0,
+                    ts             INTEGER NOT NULL,
+                    PRIMARY KEY (interaction_id, device_id)
+                );
+                "#,
+            )?;
+        }
+
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -335,6 +401,169 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // -- classroom interaction (Phase 6A) -------------------------------
+
+    /// Start an interaction and close any older open one. `targets` are the
+    /// devices expected to answer; offline devices are queued, not rejected.
+    pub fn start_interaction(
+        &self,
+        kind: &str,
+        prompt: &str,
+        options: &[String],
+        anonymous: bool,
+        correct: Option<u8>,
+        revision: u64,
+        sent_ms: u64,
+        targets: &[String],
+    ) -> Result<i64> {
+        let mut conn = self.conn.lock().expect("storage lock poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE interactions SET closed_at = ?1 WHERE closed_at IS NULL",
+            params![now()],
+        )?;
+        let options_json = serde_json::to_string(options).unwrap_or_else(|_| "[]".into());
+        tx.execute(
+            "INSERT INTO interactions (kind, prompt, options, anonymous, correct, revision, sent_ms, started_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                kind,
+                prompt,
+                options_json,
+                anonymous as i64,
+                correct.map(i64::from),
+                revision as i64,
+                sent_ms as i64,
+                now()
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        for device in targets {
+            tx.execute(
+                "INSERT OR IGNORE INTO interaction_targets (interaction_id, device_id) VALUES (?1, ?2)",
+                params![id, device],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Close the newest open interaction; returns its id (if any).
+    pub fn close_interaction(&self) -> Result<Option<i64>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let open: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM interactions WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = open {
+            conn.execute(
+                "UPDATE interactions SET closed_at = ?2 WHERE id = ?1",
+                params![id, now()],
+            )?;
+        }
+        Ok(open)
+    }
+
+    pub fn mark_interaction_sent(&self, id: i64, device_id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE interaction_targets SET sent_at = ?3 WHERE interaction_id = ?1 AND device_id = ?2",
+            params![id, device_id, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn open_interaction(&self) -> Result<Option<InteractionRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            &format!("{INTERACTION_SELECT} WHERE i.closed_at IS NULL ORDER BY i.id DESC LIMIT 1"),
+            [],
+            row_to_interaction,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn latest_interaction(&self) -> Result<Option<InteractionRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            &format!("{INTERACTION_SELECT} ORDER BY i.id DESC LIMIT 1"),
+            [],
+            row_to_interaction,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn interaction(&self, id: i64) -> Result<Option<InteractionRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.query_row(
+            &format!("{INTERACTION_SELECT} WHERE i.id = ?1"),
+            params![id],
+            row_to_interaction,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    /// Open interactions this device still has to answer (offline queue).
+    pub fn open_interactions_for(&self, device_id: &str) -> Result<Vec<InteractionRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt = conn.prepare(&format!(
+            "{INTERACTION_SELECT} WHERE i.closed_at IS NULL AND EXISTS (\n                 SELECT 1 FROM interaction_targets t\n                 WHERE t.interaction_id = i.id AND t.device_id = ?1)\n             AND NOT EXISTS (\n                 SELECT 1 FROM interaction_responses r\n                 WHERE r.interaction_id = i.id AND r.device_id = ?1)\n             ORDER BY i.id ASC"
+        ))?;
+        let rows = stmt
+            .query_map(params![device_id], row_to_interaction)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn record_interaction_response(
+        &self,
+        interaction_id: i64,
+        device_id: &str,
+        choice: Option<u8>,
+        text: &str,
+        latency_ms: u32,
+        ts: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO interaction_responses (interaction_id, device_id, choice, text, latency_ms, ts)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6)\n             ON CONFLICT(interaction_id, device_id) DO UPDATE SET\n                 choice = excluded.choice, text = excluded.text,\n                 latency_ms = excluded.latency_ms, ts = excluded.ts",
+            params![
+                interaction_id,
+                device_id,
+                choice.map(i64::from),
+                text,
+                i64::from(latency_ms),
+                ts
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn interaction_responses(&self, interaction_id: i64) -> Result<Vec<InteractionResponseRecord>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT device_id, choice, text, latency_ms, ts FROM interaction_responses
+             WHERE interaction_id = ?1 ORDER BY ts ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![interaction_id], |row| {
+                Ok(InteractionResponseRecord {
+                    device_id: row.get(0)?,
+                    choice: row.get::<_, Option<i64>>(1)?.map(|value| value as u8),
+                    text: row.get(2)?,
+                    latency_ms: row.get::<_, i64>(3)?.max(0) as u32,
+                    ts: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -541,6 +770,26 @@ impl Store {
     }
 }
 
+const INTERACTION_SELECT: &str = "\n    SELECT i.id, i.kind, i.prompt, i.options, i.anonymous, i.correct, i.revision,\n           i.sent_ms, i.started_at, i.closed_at,\n           (SELECT COUNT(*) FROM interaction_targets t WHERE t.interaction_id = i.id),\n           (SELECT COUNT(*) FROM interaction_targets t WHERE t.interaction_id = i.id AND t.sent_at IS NOT NULL)\n    FROM interactions i";
+
+fn row_to_interaction(row: &rusqlite::Row<'_>) -> rusqlite::Result<InteractionRecord> {
+    let options: String = row.get(3)?;
+    Ok(InteractionRecord {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        prompt: row.get(2)?,
+        options: serde_json::from_str(&options).unwrap_or_default(),
+        anonymous: row.get::<_, i64>(4)? != 0,
+        correct: row.get::<_, Option<i64>>(5)?.map(|value| value as u8),
+        revision: row.get::<_, i64>(6)?.max(0) as u64,
+        sent_ms: row.get::<_, i64>(7)?.max(0) as u64,
+        started_at: row.get(8)?,
+        closed_at: row.get(9)?,
+        invited: row.get::<_, i64>(10)?.max(0) as usize,
+        sent: row.get::<_, i64>(11)?.max(0) as usize,
+    })
+}
+
 fn row_to_device(row: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
     Ok(DeviceRecord {
         device_id: row.get(0)?,
@@ -726,6 +975,100 @@ mod tests {
             let store = Store::open(&path).unwrap();
             assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn interactions_journal_targets_and_responses() {
+        let store = Store::open_memory().unwrap();
+        let targets = vec!["dev-a".to_string(), "dev-b".to_string()];
+        let id = store
+            .start_interaction(
+                "poll",
+                "کدام پروتکل؟",
+                &["TCP".into(), "UDP".into()],
+                true,
+                Some(1),
+                4,
+                1_000,
+                &targets,
+            )
+            .unwrap();
+        let open = store.open_interaction().unwrap().unwrap();
+        assert_eq!(open.id, id);
+        assert_eq!(open.options, vec!["TCP", "UDP"]);
+        assert_eq!(open.correct, Some(1));
+        assert_eq!(open.invited, 2);
+        assert_eq!(open.sent, 0);
+        assert!(open.anonymous);
+
+        // An offline device keeps the interaction queued until it answers.
+        assert_eq!(store.open_interactions_for("dev-b").unwrap().len(), 1);
+        store.mark_interaction_sent(id, "dev-a").unwrap();
+        store
+            .record_interaction_response(id, "dev-a", Some(1), "", 120, 10)
+            .unwrap();
+        assert!(store.open_interactions_for("dev-a").unwrap().is_empty());
+        assert_eq!(store.open_interactions_for("dev-b").unwrap().len(), 1);
+
+        let responses = store.interaction_responses(id).unwrap();
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].choice, Some(1));
+        assert_eq!(responses[0].latency_ms, 120);
+
+        // Starting a second interaction closes the first.
+        let second = store
+            .start_interaction("hand", "", &[], false, None, 5, 2_000, &targets)
+            .unwrap();
+        assert!(second > id);
+        assert!(store.interaction(id).unwrap().unwrap().closed_at.is_some());
+        assert_eq!(store.close_interaction().unwrap(), Some(second));
+        assert!(store.open_interaction().unwrap().is_none());
+    }
+
+    #[test]
+    fn migrates_a_version_2_database_to_interactions() {
+        let dir = std::env::temp_dir().join(format!(
+            "netsupp-store-v2-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("console.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE classrooms (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+                CREATE TABLE devices (device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+                    public_key BLOB, os_name TEXT NOT NULL DEFAULT '', os_build INTEGER NOT NULL DEFAULT 0,
+                    arch TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT 'modern',
+                    authorized INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0,
+                    classroom_id INTEGER, student_name TEXT, last_ip TEXT, last_seen INTEGER,
+                    agent_version TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL,
+                    actor TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER,
+                    mode TEXT NOT NULL DEFAULT 'view');
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE transfers (id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+                    direction TEXT NOT NULL, name TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT, state TEXT NOT NULL DEFAULT 'pending',
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                CREATE TABLE transfer_chunks (transfer_id TEXT NOT NULL, idx INTEGER NOT NULL,
+                    crc32 INTEGER NOT NULL, PRIMARY KEY (transfer_id, idx));
+                INSERT INTO meta(key, value) VALUES('schema_version', '2');
+                INSERT INTO transfers(id, device_id, direction, name, created_at, updated_at)
+                    VALUES('77', 'dev-a', 'agent', 'درس.pdf', 1, 1);
+                "#,
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.transfers_for("dev-a", 10).unwrap().len(), 1);
+        assert!(store.open_interaction().unwrap().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -15,6 +15,7 @@
 
 mod api;
 mod broadcast;
+mod native;
 mod state;
 mod trust;
 
@@ -38,6 +39,10 @@ use tracing::{error, info};
 
 use crate::trust::ConsoleTrust;
 
+/// Title of the console window. Starting the program twice focuses this window
+/// instead of failing to bind the local port and disappearing.
+pub const WINDOW_TITLE: &str = "نت‌ساپ کلاس — سامانه مدیریت کلاس درس";
+
 #[derive(Parser)]
 #[command(
     name = "netsupp-console",
@@ -51,6 +56,12 @@ struct Cli {
     /// اجرا بدون پنجره بومی (فقط سرور محلی، مناسب توسعه)
     #[arg(long)]
     headless: bool,
+    /// باز کردن داشبورد در WebView2 به‌جای پنجرهٔ بومی GPUI
+    #[arg(long)]
+    web: bool,
+    /// آزمون پنجره: باز کردن پنجرهٔ بومی و بستن آن پس از این تعداد میلی‌ثانیه
+    #[arg(long, hide = true)]
+    smoke_ms: Option<u64>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -81,7 +92,7 @@ fn main() -> anyhow::Result<()> {
     config.data_dir = data_dir.clone();
 
     match cli.command.unwrap_or(Command::Run) {
-        Command::Run => run(config, config_path, cli.headless),
+        Command::Run => run(config, config_path, cli.headless, cli.web, cli.smoke_ms),
         Command::Diagnostics => diagnostics(),
         Command::Code => {
             let store = Arc::new(Store::open(config.data_dir.join("console.db"))?);
@@ -141,7 +152,13 @@ fn diagnostics() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run(config: ConsoleConfig, config_path: PathBuf, headless: bool) -> anyhow::Result<()> {
+fn run(
+    config: ConsoleConfig,
+    config_path: PathBuf,
+    headless: bool,
+    web: bool,
+    smoke_ms: Option<u64>,
+) -> anyhow::Result<()> {
     init_logging(&config)?;
     std::fs::create_dir_all(&config.data_dir)?;
     if !config_path.exists() {
@@ -153,11 +170,58 @@ fn run(config: ConsoleConfig, config_path: PathBuf, headless: bool) -> anyhow::R
         .enable_all()
         .build()?;
 
-    let (state, url) = runtime.block_on(bootstrap(config.clone(), &config_path))?;
+    let (state, url) = match runtime.block_on(bootstrap(config.clone(), &config_path)) {
+        Ok(result) => result,
+        Err(err) => {
+            // Most often this is the port already belonging to a running console.
+            if !headless && netsupp_windows_compat::summon_window(WINDOW_TITLE) {
+                return Ok(());
+            }
+            if !headless {
+                let log = config.data_dir.join("console.log");
+                netsupp_windows_compat::message_box(
+                    "نت‌ساپ کلاس — خطای اجرا",
+                    &format!(
+                        "کنسول استاد اجرا نشد.\n\n{err}\n\nگزارش کامل: {}",
+                        log.display()
+                    ),
+                );
+            }
+            return Err(err);
+        }
+    };
     println!("کنسول استاد در حال اجراست: {url}");
 
     if !headless && config.native_window {
-        open_window(url, runtime, state)?;
+        // Native GPUI window first: no browser engine, no HTML. If the machine
+        // has no usable GPU adapter, fall back to the WebView2 dashboard and
+        // then to the default browser, so the shortcut always opens something.
+        if !web {
+            let port = config.http_port;
+            let data_dir = config.data_dir.clone();
+            match native::run(state.clone(), port, data_dir, smoke_ms) {
+                Ok(()) => {
+                    state.shutdown.store(true, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(err) => {
+                    info!(%err, "پنجرهٔ بومی باز نشد؛ رفتن به نمای وب");
+                }
+            }
+        }
+        if let Err(err) = open_window(url.clone(), runtime, state.clone()) {
+            state.shutdown.store(true, Ordering::Relaxed);
+            let log = config.data_dir.join("console.log");
+            netsupp_windows_compat::message_box(
+                "نت‌ساپ کلاس — خطای پنجره",
+                &format!(
+                    "پنجرهٔ کنسول باز نشد.\n\n{err}\n\nگزارش کامل: {}\n\nمی‌توانید نشانی {url} را در مرورگر باز کنید.",
+                    log.display()
+                ),
+            );
+            return Err(err);
+        }
+        state.shutdown.store(true, Ordering::Relaxed);
         Ok(())
     } else {
         runtime.block_on(async {
@@ -318,7 +382,7 @@ fn open_window(url: String, _runtime: tokio::runtime::Runtime, state: AppState) 
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title("نت‌ساپ کلاس — سامانه مدیریت کلاس درس")
+        .with_title(WINDOW_TITLE)
         .with_inner_size(LogicalSize::new(1380.0, 880.0))
         .with_min_inner_size(LogicalSize::new(1024.0, 640.0))
         .build(&event_loop)

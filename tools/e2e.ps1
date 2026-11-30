@@ -71,6 +71,10 @@ try {
         # Slow the receiver enough that the harness can cut a transfer midway and
         # prove that the next offer resumes from the agent's checkpoint.
         file_test_chunk_delay_ms = 40
+        # Phase 6A: answer classroom interactions automatically. The alternative
+        # is a topmost window on a machine that may be in use, and the harness
+        # must never take over the host desktop.
+        interactive_test_mode = $true
     } | ConvertTo-Json
     # Write without a BOM: most JSON parsers (including the agent's) reject one.
     [System.IO.File]::WriteAllText("$tmp\agent\agent.json", ($cfgJson | Out-String), (New-Object System.Text.UTF8Encoding $false))
@@ -415,6 +419,81 @@ try {
     $resumedLogged = Get-Content $agentAuditPath -Encoding UTF8 | Where-Object { $_ -match 'ازسرگیری' }
     if (-not $resumedLogged) { Fail 'عامل ازسرگیری را ثبت نکرد؛ انتقال از ابتدا انجام شده است' }
     Ok 'انتقال پس از قطع از نقطه ذخیره‌شده ادامه یافت و هش دو سر برابر است'
+
+    # Classroom interaction (Phase 6A): the teacher opens a poll, the agent
+    # answers automatically (interactive_test_mode never opens a window on this
+    # machine), the console counts the vote and measures round-trip latency.
+    $interactiveJson = @{
+        kind = 'poll'
+        prompt = 'Which topology is a star?'
+        options = @('star', 'ring', 'bus')
+    } | ConvertTo-Json
+    $started = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/interactive' `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($interactiveJson))
+    if (-not $started.ok) { Fail 'تعامل کلاسی آغاز نشد' }
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $active = $null
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        $active = $state.snapshot.interactive
+        if ($active -and $active.responded -ge 1) { break }
+    }
+    if (-not $active -or $active.responded -lt 1) { Fail 'پاسخی برای نظرسنجی در کنسول ثبت نشد' }
+    if ($active.counts[0] -lt 1) { Fail "رأی گزینهٔ اول ثبت نشد (counts=$($active.counts -join ','))" }
+    if (-not $active.latency_p95_ms) { Fail 'تأخیر پاسخ اندازه‌گیری نشد' }
+    Ok "نظرسنجی: $($active.responded) پاسخ از $($active.invited) دستگاه، رأی اول: $($active.counts[0])، تأخیر p95: $($active.latency_p95_ms)ms"
+
+    $closed = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/interactive/close' `
+        -ContentType 'application/json' -Body '{}'
+    if (-not $closed.ok) { Fail 'تعامل کلاسی بسته نشد' }
+    $reclose = $null
+    try {
+        Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/interactive/close' `
+            -ContentType 'application/json' -Body '{}' | Out-Null
+    } catch { $reclose = $true }
+    if (-not $reclose) { Fail 'بستن دوبارهٔ تعاملی که بسته شده باید رد شود' }
+    Ok 'تعامل کلاسی بسته شد و بستن دوباره رد می‌شود'
+
+    # A hand request travels the same path; the agent answers it in test mode.
+    $handJson = @{ kind = 'hand'; prompt = 'Raise your hand' } | ConvertTo-Json
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/interactive' `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($handJson)) | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $handSeen = $false
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+        $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+        if ($state.snapshot.interactive -and $state.snapshot.interactive.responded -ge 1) { $handSeen = $true; break }
+    }
+    if (-not $handSeen) { Fail 'درخواست دست بلند کردن به کنسول پاسخ نداد' }
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/interactive/close' `
+        -ContentType 'application/json' -Body '{}' | Out-Null
+    Ok 'درخواست «دست بلند کردن» پاسخ گرفت'
+
+    # Ticker: one line of class news, pushed to every student window.
+    $tickerJson = @{ text = 'Midterm exam - Saturday 10:00' } | ConvertTo-Json
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47830/api/ticker' `
+        -ContentType 'application/json; charset=utf-8' `
+        -Body ([System.Text.Encoding]::UTF8.GetBytes($tickerJson)) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $state = Invoke-RestMethod 'http://127.0.0.1:47830/api/state'
+    if ($state.snapshot.ticker.text -ne 'Midterm exam - Saturday 10:00') {
+        Fail "تیکر کلاس ذخیره نشد (مقدار: $($state.snapshot.ticker.text))"
+    }
+    if ($state.snapshot.ticker.revision -lt 1) { Fail 'نسخهٔ تیکر افزایش نیافت' }
+    Ok "تیکر کلاس به‌روزرسانی شد (revision=$($state.snapshot.ticker.revision))"
+
+    # The agent must have answered on its own, without a teacher click.
+    $agentInteractive = Get-Content (Join-Path $tmp 'agentdata\audit.jsonl') -Encoding UTF8 |
+        Where-Object { $_ -match 'پاسخ خودکار آزمون' }
+    if (-not $agentInteractive) { Fail 'عامل پاسخ تعامل را در حسابرسی ثبت نکرد' }
+    $consoleInteractive = Get-Content (Join-Path $tmp 'console\audit.jsonl') -Encoding UTF8 |
+        Where-Object { $_ -match 'interaction_requested|interactive_requested' }
+    if (-not $consoleInteractive) { Fail 'کنسول درخواست تعامل را در حسابرسی ثبت نکرد' }
+    Ok 'تعامل کلاسی در حسابرسی دو طرف ثبت شد'
 
     # Audit chain
     $auditPath = Join-Path $tmp 'console\audit.jsonl'

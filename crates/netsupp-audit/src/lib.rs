@@ -79,6 +79,9 @@ pub enum AuditAction {
     FileTransferFailed,
     FileTransferPaused,
     PolicyViolation,
+    InteractiveRequested,
+    InteractiveReplied,
+    TickerUpdated,
 }
 
 impl AuditAction {
@@ -116,6 +119,9 @@ impl AuditAction {
             AuditAction::FileTransferFailed => "file_transfer_failed",
             AuditAction::FileTransferPaused => "file_transfer_paused",
             AuditAction::PolicyViolation => "policy_violation",
+            AuditAction::InteractiveRequested => "interactive_requested",
+            AuditAction::InteractiveReplied => "interactive_replied",
+            AuditAction::TickerUpdated => "ticker_updated",
         }
     }
 
@@ -153,6 +159,9 @@ impl AuditAction {
             AuditAction::FileTransferFailed => "شکست انتقال فایل",
             AuditAction::FileTransferPaused => "توقف انتقال برای ازسرگیری",
             AuditAction::PolicyViolation => "نقض سیاست دستگاه",
+            AuditAction::InteractiveRequested => "درخواست تعامل کلاسی",
+            AuditAction::InteractiveReplied => "پاسخ دانش‌آموز به تعامل",
+            AuditAction::TickerUpdated => "به‌روزرسانی تیکر کلاس",
         }
     }
 }

@@ -118,13 +118,26 @@ fn write_agent_config(data_dir: &Path, code: &str) -> Result<(), String> {
 }
 
 fn remove_legacy_shortcuts() {
-    let public = sys::public_dir();
-    for name in ["نت‌ساپ کلاس.lnk", "?????? ????.lnk", "NetSupp Classroom.lnk"] {
-        let _ = fs::remove_file(public.join("Desktop").join(name));
+    // Both the machine and the per-user locations are cleaned: a reinstall after
+    // an earlier version must never leave two icons, one of them pointing at a
+    // deleted executable (which is exactly what looked like a broken item).
+    for desktop in [sys::public_dir().join("Desktop"), sys::desktop_dir(false)] {
+        for name in [
+            "نت‌ساپ کلاس.lnk",
+            "?????? ????.lnk",
+            "NetSupp Classroom.lnk",
+            "NetSupp Classroom Agent.lnk",
+        ] {
+            let _ = fs::remove_file(desktop.join(name));
+        }
     }
-    let programs = sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs");
-    for name in ["نت‌ساپ کلاس.lnk", "?????? ????.lnk"] {
-        let _ = fs::remove_file(programs.join(name));
+    for programs in [
+        sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs"),
+        sys::start_menu_dir(false),
+    ] {
+        for name in ["نت‌ساپ کلاس.lnk", "?????? ????.lnk"] {
+            let _ = fs::remove_file(programs.join(name));
+        }
     }
     let startup = sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs\StartUp");
     let _ = fs::remove_file(startup.join("NetSupp Agent.lnk"));
@@ -132,6 +145,9 @@ fn remove_legacy_shortcuts() {
 }
 
 pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), String> {
+    // A machine install registers a firewall rule and a SYSTEM watchdog; a
+    // per-user install (no administrator prompt) skips both instead of failing.
+    let machine = sys::is_elevated();
     progress(4, "آماده‌سازی پوشه نصب");
     fs::create_dir_all(&req.install_dir)
         .map_err(|err| format!("ساخت پوشه نصب ممکن نشد: {err}"))?;
@@ -158,11 +174,15 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         write_agent_config(&data, &code)?;
 
         progress(44, "تنظیم دسترسی پوشه داده");
-        sys::modify_users_acl(&data)?;
+        if machine {
+            sys::modify_users_acl(&data)?;
+        }
 
         progress(58, "باز کردن پورت‌های فایروال");
-        sys::ensure_firewall_rule("NetSupp-Agent-Discovery", "UDP", 47823)?;
-        sys::ensure_firewall_rule("NetSupp-Agent-Session", "TCP", 47824)?;
+        if machine {
+            sys::ensure_firewall_rule("NetSupp-Agent-Discovery", "UDP", 47823)?;
+            sys::ensure_firewall_rule("NetSupp-Agent-Session", "TCP", 47824)?;
+        }
 
         progress(70, "ساخت میان‌بر شروع خودکار");
         let startup = sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs\StartUp");
@@ -176,17 +196,22 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         )?;
 
         progress(84, "نصب نگهبان سامانه‌ای");
-        sys::register_watchdog(&agent, &data, &sys::program_data())?;
+        if machine {
+            sys::register_watchdog(&agent, &data, &sys::program_data())?;
+        }
 
         progress(93, "ثبت در فهرست برنامه‌ها");
-        sys::write_uninstall_entry(&sys::UninstallInfo {
-            label: req.role.label(),
-            version: VERSION,
-            publisher: PUBLISHER,
-            install_dir: &req.install_dir,
-            icon: &icon,
-            setup_exe: &setup_exe,
-        })?;
+        sys::write_uninstall_entry(
+            &sys::UninstallInfo {
+                label: req.role.label(),
+                version: VERSION,
+                publisher: PUBLISHER,
+                install_dir: &req.install_dir,
+                icon: &icon,
+                setup_exe: &setup_exe,
+            },
+            machine,
+        )?;
 
         progress(97, "اجرای عامل در نشست کاربر");
         let mut command = std::process::Command::new(&agent);
@@ -204,19 +229,21 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         let console = copy_payload(&req.payload_dir, &req.install_dir, "netsupp-console.exe")?;
 
         progress(40, "ساخت میان‌برهای میزکار و منوی شروع");
-        let public_desktop = sys::public_dir().join("Desktop");
+        let desktop = sys::desktop_dir(machine);
         remove_legacy_shortcuts();
         // A machine changing from student to teacher must stop relaunching the agent.
-        sys::remove_watchdog();
+        if machine {
+            sys::remove_watchdog();
+        }
         sys::create_shortcut(
-            &public_desktop.join("نت‌ساپ کلاس.lnk"),
+            &desktop.join("نت‌ساپ کلاس.lnk"),
             &console,
             "",
             &req.install_dir,
             Some(&icon),
             "نت‌ساپ کلاس — سامانه مدیریت کلاس درس",
         )?;
-        let programs = sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs");
+        let programs = sys::start_menu_dir(machine);
         sys::create_shortcut(
             &programs.join("نت‌ساپ کلاس.lnk"),
             &console,
@@ -227,17 +254,22 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         )?;
 
         progress(62, "باز کردن پورت فایروال");
-        sys::ensure_firewall_rule("NetSupp-Console-Discovery", "UDP", 47823)?;
+        if machine {
+            sys::ensure_firewall_rule("NetSupp-Console-Discovery", "UDP", 47823)?;
+        }
 
         progress(88, "ثبت در فهرست برنامه‌ها");
-        sys::write_uninstall_entry(&sys::UninstallInfo {
-            label: req.role.label(),
-            version: VERSION,
-            publisher: PUBLISHER,
-            install_dir: &req.install_dir,
-            icon: &icon,
-            setup_exe: &setup_exe,
-        })?;
+        sys::write_uninstall_entry(
+            &sys::UninstallInfo {
+                label: req.role.label(),
+                version: VERSION,
+                publisher: PUBLISHER,
+                install_dir: &req.install_dir,
+                icon: &icon,
+                setup_exe: &setup_exe,
+            },
+            machine,
+        )?;
     }
 
     progress(100, "پایان");

@@ -351,6 +351,84 @@ pub struct FileAbort {
     pub reason: String,
 }
 
+// ---------------------------------------------------------------------------
+// Classroom interaction (Phase 6A)
+// ---------------------------------------------------------------------------
+
+/// What the teacher is asking the class. `Hand` and `Understood` carry no
+/// options; `Poll` and `Quiz` carry two to four.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InteractiveKind {
+    /// A student raises their hand (also used by the teacher to ask for hands).
+    Hand,
+    /// "I understood" / "I did not understand" pulse.
+    Understood,
+    Poll,
+    Quiz,
+}
+
+impl InteractiveKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InteractiveKind::Hand => "hand",
+            InteractiveKind::Understood => "understood",
+            InteractiveKind::Poll => "poll",
+            InteractiveKind::Quiz => "quiz",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            InteractiveKind::Hand => "دست بلند",
+            InteractiveKind::Understood => "فهمیدم / نگرفتم",
+            InteractiveKind::Poll => "نظرسنجی",
+            InteractiveKind::Quiz => "تست برق‌آسا",
+        }
+    }
+}
+
+/// One classroom interaction pushed to every authorised device. `sent_ms` is the
+/// console's clock when the request went out; the agent echoes it so the console
+/// can measure the response time without trusting the student's clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractiveRequest {
+    pub id: u64,
+    pub kind: InteractiveKind,
+    pub prompt: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub anonymous: bool,
+    pub sent_ms: u64,
+    /// Monotonic class-state revision, so a device that reconnects can tell a
+    /// stale request from the current one.
+    #[serde(default)]
+    pub revision: u64,
+    /// True closes the request on the student side (`id` identifies it).
+    #[serde(default)]
+    pub closed: bool,
+}
+
+/// A student's answer. `id` is `0` for a hand raised without a pending request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractiveReply {
+    pub id: u64,
+    pub kind: InteractiveKind,
+    #[serde(default)]
+    pub choice: Option<u8>,
+    #[serde(default)]
+    pub text: String,
+    /// Agent wall clock (Unix ms) when the student acted.
+    pub ts_ms: u64,
+}
+
+/// A one-line message pinned on every student screen (the class ticker).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ticker {
+    pub text: String,
+    pub revision: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Message {
     Hello(Hello),
@@ -386,6 +464,11 @@ pub enum Message {
     FileChunk(FileChunk),
     FileComplete(FileComplete),
     FileAbort(FileAbort),
+
+    // -- protocol 4 (Phase 6A) -- appended, never reordered.
+    Interactive(InteractiveRequest),
+    InteractiveReply(InteractiveReply),
+    Ticker(Ticker),
 }
 
 impl Message {
@@ -416,6 +499,9 @@ impl Message {
             | Message::FileChunk(_)
             | Message::FileComplete(_)
             | Message::FileAbort(_) => crate::Channel::Files,
+            Message::Interactive(_) | Message::InteractiveReply(_) | Message::Ticker(_) => {
+                crate::Channel::Control
+            }
             Message::Inventory(_) => crate::Channel::Bulk,
             _ => crate::Channel::Control,
         }
@@ -450,6 +536,9 @@ impl Message {
             Message::FileChunk(_) => "قطعه فایل",
             Message::FileComplete(_) => "پایان فایل",
             Message::FileAbort(_) => "لغو انتقال فایل",
+            Message::Interactive(_) => "درخواست تعامل کلاسی",
+            Message::InteractiveReply(_) => "پاسخ دانش‌آموز",
+            Message::Ticker(_) => "تیکر کلاس",
             Message::Error { .. } => "خطا",
         }
     }
@@ -640,7 +729,42 @@ mod tests {
                 id: 11,
                 reason: "فضای دیسک کافی نیست".into(),
             }),
+            Message::Interactive(InteractiveRequest {
+                id: 21,
+                kind: InteractiveKind::Poll,
+                prompt: "کدام پروتکل لایه انتقال است؟".into(),
+                options: vec!["TCP".into(), "UDP".into(), "ICMP".into()],
+                anonymous: true,
+                sent_ms: 1_764_000_006_000,
+                revision: 3,
+                closed: false,
+            }),
+            Message::InteractiveReply(InteractiveReply {
+                id: 21,
+                kind: InteractiveKind::Poll,
+                choice: Some(1),
+                text: String::new(),
+                ts_ms: 1_764_000_006_120,
+            }),
+            Message::Ticker(Ticker {
+                text: "آزمون تا ۵ دقیقه دیگر آغاز می‌شود".into(),
+                revision: 4,
+            }),
         ]
+    }
+
+    #[test]
+    fn interactive_traffic_uses_the_control_channel() {
+        assert_eq!(
+            Message::Ticker(Ticker {
+                text: "x".into(),
+                revision: 1
+            })
+            .channel(),
+            crate::Channel::Control
+        );
+        assert_eq!(InteractiveKind::Quiz.as_str(), "quiz");
+        assert!(!InteractiveKind::Understood.label_fa().is_empty());
     }
 
     #[test]

@@ -13,8 +13,10 @@ use windows::Win32::Foundation::{
     HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, EndPaint,
-    FF_DONTCARE, HDC, InvalidateRect, OUT_TT_PRECIS, PAINTSTRUCT,
+    BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DeleteDC, DeleteObject, EndPaint,
+    FF_DONTCARE, HBITMAP, HDC, HGDIOBJ, InvalidateRect, OUT_TT_PRECIS, PAINTSTRUCT, SRCCOPY,
+    SelectObject,
 };
 use windows::Win32::Graphics::GdiPlus::{
     FillModeAlternate, FontStyleBold, FontStyleRegular, GdiplusStartup, GdiplusStartupInput, GpBrush,
@@ -34,7 +36,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, ES_AUTOHSCROLL, ES_CENTER, ES_UPPERCASE, GWLP_USERDATA, GetClientRect,
     GetMessageW, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HMENU, IDC_ARROW,
     IDC_HAND, KillTimer, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOW,
@@ -79,6 +81,55 @@ pub struct Job {
     pub result: Option<Result<(), String>>,
 }
 
+/// One off-screen frame. Every paint goes into this surface and is copied to the
+/// window in a single `BitBlt`, which is what removes the flashing: GDI+ draws
+/// anti-aliased text and rounded paths straight into the window otherwise, so
+/// each redraw was visible as a partial frame.
+struct FrameBuffer {
+    hdc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    width: i32,
+    height: i32,
+}
+
+impl FrameBuffer {
+    fn new(width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        unsafe {
+            let hdc = CreateCompatibleDC(None);
+            if hdc.is_invalid() {
+                return None;
+            }
+            let bitmap = CreateCompatibleBitmap(hdc, width, height);
+            if bitmap.is_invalid() {
+                let _ = DeleteDC(hdc);
+                return None;
+            }
+            let previous = SelectObject(hdc, HGDIOBJ(bitmap.0));
+            Some(Self {
+                hdc,
+                bitmap,
+                previous,
+                width,
+                height,
+            })
+        }
+    }
+}
+
+impl Drop for FrameBuffer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.hdc, self.previous);
+            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            let _ = DeleteDC(self.hdc);
+        }
+    }
+}
+
 pub struct Ui {
     pub mode: Mode,
     pub role: Role,
@@ -97,6 +148,7 @@ pub struct Ui {
     pub job: Arc<Mutex<Job>>,
     pub purge: bool,
     preview: bool,
+    frame: Option<FrameBuffer>,
 }
 
 impl Ui {
@@ -142,6 +194,7 @@ impl Ui {
             })),
             purge,
             preview: false,
+            frame: None,
         }
     }
 
@@ -171,6 +224,18 @@ impl Ui {
 
     fn can_install(&self) -> bool {
         self.mode == Mode::Uninstall || !self.role.is_student() || self.code_valid()
+    }
+
+    /// A DC holding the previous frame, recreated only when the window resizes.
+    fn frame_dc(&mut self, width: i32, height: i32) -> Option<HDC> {
+        let stale = match &self.frame {
+            Some(frame) => frame.width != width || frame.height != height,
+            None => true,
+        };
+        if stale {
+            self.frame = FrameBuffer::new(width, height);
+        }
+        self.frame.as_ref().map(|frame| frame.hdc)
     }
 }
 
@@ -1149,7 +1214,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let hdc = BeginPaint(hwnd, &mut ps);
                 let mut rect = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rect);
-                paint(hdc, rect.right, rect.bottom, (*ui).dpi / 96.0, &*ui);
+                let scale = (*ui).dpi / 96.0;
+                match (*ui).frame_dc(rect.right, rect.bottom) {
+                    Some(target) => {
+                        paint(target, rect.right, rect.bottom, scale, &*ui);
+                        let _ = BitBlt(
+                            hdc,
+                            0,
+                            0,
+                            rect.right,
+                            rect.bottom,
+                            Some(target),
+                            0,
+                            0,
+                            SRCCOPY,
+                        );
+                    }
+                    None => paint(hdc, rect.right, rect.bottom, scale, &*ui),
+                }
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
             }
@@ -1278,11 +1360,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         Ok(job) => (job.percent, job.label.clone(), job.result.clone()),
                         Err(_) => (0, String::new(), None),
                     };
+                    let mut changed = app.percent != percent;
                     app.percent = percent;
-                    if !label.is_empty() {
+                    if !label.is_empty() && label != app.status {
                         app.status = label;
+                        changed = true;
                     }
                     if let Some(result) = result {
+                        changed = true;
                         let _ = KillTimer(Some(hwnd), TIMER_ID);
                         match result {
                             Ok(()) => {
@@ -1301,7 +1386,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             }
                         }
                     }
-                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    // Only the frames that actually changed are repainted.
+                    if changed {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                 }
                 LRESULT(0)
             }
@@ -1351,7 +1439,9 @@ pub fn run(mut ui: Ui) -> Result<(), String> {
         let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
         let cursor = LoadCursorW(None, IDC_ARROW).map_err(|err| format!("LoadCursor: {err}"))?;
         let class = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
+            // No CS_HREDRAW/CS_VREDRAW: resizing must not invalidate the whole
+            // window (that is one of the two sources of the flashing).
+            style: windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES(0),
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             hCursor: cursor,

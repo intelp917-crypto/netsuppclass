@@ -34,6 +34,7 @@ const TRAY_MESSAGE: u32 = WM_APP + 1;
 const MENU_STATUS: usize = 1;
 const MENU_ABOUT: usize = 2;
 const MENU_FOLDER: usize = 3;
+const MENU_HAND: usize = 4;
 
 static SESSIONS: AtomicU32 = AtomicU32::new(0);
 static BROADCASTING: AtomicBool = AtomicBool::new(false);
@@ -212,6 +213,8 @@ unsafe fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("درباره برنامه"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("پوشه گزارش‌ها"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(menu, MF_STRING, MENU_HAND, w!("دست بلند کردن"));
     }
     let mut point = POINT::default();
     // SAFETY: standard menu tracking; `point` is a stack value.
@@ -244,6 +247,13 @@ unsafe fn show_menu(hwnd: HWND) {
                     w!("درباره نت‌ساپ کلاس"),
                     Default::default(),
                 );
+            }
+        }
+        MENU_HAND => {
+            if crate::interactive::raise_hand() {
+                balloon(hwnd, "دست بلند شد", "درخواست شما به استاد ارسال شد.");
+            } else {
+                balloon(hwnd, "اتصال برقرار نیست", "هنوز به کلاس متصل نشده‌اید.");
             }
         }
         MENU_FOLDER => {

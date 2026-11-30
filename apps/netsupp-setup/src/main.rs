@@ -45,7 +45,13 @@ fn payload_dir() -> PathBuf {
 }
 
 fn default_install_dir() -> PathBuf {
-    sys::program_files().join("NetSupp")
+    if sys::is_elevated() {
+        sys::program_files().join("NetSupp")
+    } else {
+        // A standard user cannot write under Program Files; installing into
+        // their own profile keeps the product usable on a locked-down machine.
+        sys::user_programs()
+    }
 }
 
 fn log_failure(message: &str) {
@@ -69,7 +75,9 @@ fn log_failure(message: &str) {
 }
 
 fn ensure_elevated(args: &[String], silent: bool) -> bool {
-    if sys::is_elevated() || args.iter().any(|arg| arg == "--elevated") {
+    if sys::is_elevated()
+        || args.iter().any(|arg| arg == "--elevated" || arg == "--per-user")
+    {
         return true;
     }
     match stage_and_elevate(args) {
@@ -77,11 +85,20 @@ fn ensure_elevated(args: &[String], silent: bool) -> bool {
             std::process::exit(code);
         }
         Err(err) => {
-            log_failure(&err);
+            // The administrator prompt was declined (or the shell refused it).
+            // A per-user install still delivers a working program, so the
+            // installer continues instead of ending with a dead-end error.
+            log_failure(&format!("{err} — ادامه با نصب کاربری"));
             if !silent {
-                sys::message_box(&err, "نصب متوقف شد", sys::MB_OK | sys::MB_ICONERROR);
+                sys::message_box(
+                    &format!(
+                        "دسترسی مدیر داده نشد، بنابراین برنامه برای همین کاربر نصب می‌شود.\n\nقواعد فایروال و نگهبان سامانه در این حالت ثبت نمی‌شوند و لازم است استاد هنگام اجرای اولیه، اجازهٔ عبور از فایروال را تأیید کند.\n\nجزئیات: {err}"
+                    ),
+                    "نصب بدون دسترسی مدیر",
+                    sys::MB_OK | sys::MB_ICONINFORMATION,
+                );
             }
-            std::process::exit(1);
+            true
         }
     }
 }

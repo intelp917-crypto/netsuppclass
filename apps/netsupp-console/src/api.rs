@@ -15,7 +15,9 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use netsupp_audit::AuditAction;
 use netsupp_core::DeviceId;
-use netsupp_protocol::{AgentCommand, CommandRequest, ControlMode, InputBatch, InputEvent, Message};
+use netsupp_protocol::{
+    AgentCommand, CommandRequest, ControlMode, InputBatch, InputEvent, InteractiveKind, Message,
+};
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -47,6 +49,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/share", get(list_shared_files))
         .route("/api/device/{id}/share", post(send_shared_file))
         .route("/api/group/share", post(group_shared_file))
+        .route("/api/interactive", post(interactive_start))
+        .route("/api/interactive/close", post(interactive_close))
+        .route("/api/hands/clear", post(clear_hands))
+        .route("/api/ticker", post(set_ticker))
         .route("/api/device/{id}/authorize", post(device_authorize))
         .route("/api/device/{id}/block", post(device_block))
         .route("/api/device/{id}/rename", post(device_rename))
@@ -542,6 +548,73 @@ async fn group_shared_file(
         "failed": failed,
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct InteractionBody {
+    kind: String,
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    anonymous: bool,
+    #[serde(default)]
+    correct: Option<u8>,
+}
+
+async fn interactive_start(
+    State(state): State<AppState>,
+    Json(body): Json<InteractionBody>,
+) -> Response {
+    let kind = match body.kind.as_str() {
+        "hand" => InteractiveKind::Hand,
+        "understood" => InteractiveKind::Understood,
+        "poll" => InteractiveKind::Poll,
+        "quiz" => InteractiveKind::Quiz,
+        other => return bad_request(&format!("نوع تعامل ناشناخته: {other}")),
+    };
+    let prompt = if body.prompt.trim().is_empty() {
+        match kind {
+            InteractiveKind::Hand => "دست خود را بلند کنید".to_string(),
+            InteractiveKind::Understood => "آیا مطلب را فهمیدید؟".to_string(),
+            InteractiveKind::Poll => "نظر شما چیست؟".to_string(),
+            InteractiveKind::Quiz => "پاسخ درست کدام است؟".to_string(),
+        }
+    } else {
+        body.prompt
+    };
+    match state
+        .start_interaction(kind, &prompt, body.options, body.anonymous, body.correct)
+        .await
+    {
+        Ok(id) => Json(serde_json::json!({ "ok": true, "id": id })).into_response(),
+        Err(err) => conflict(&err),
+    }
+}
+
+async fn interactive_close(State(state): State<AppState>) -> Response {
+    match state.close_interaction().await {
+        Ok(Some(id)) => Json(serde_json::json!({ "ok": true, "id": id })).into_response(),
+        Ok(None) => conflict("تعامل بازی وجود ندارد"),
+        Err(err) => conflict(&err),
+    }
+}
+
+#[derive(Deserialize)]
+struct TickerBody {
+    #[serde(default)]
+    text: String,
+}
+
+async fn set_ticker(State(state): State<AppState>, Json(body): Json<TickerBody>) -> Response {
+    let ticker = state.set_ticker(&body.text).await;
+    Json(serde_json::json!({ "ok": true, "ticker": ticker })).into_response()
+}
+
+async fn clear_hands(State(state): State<AppState>) -> Response {
+    state.clear_hands();
+    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 #[derive(Deserialize)]

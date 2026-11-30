@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+gpui = "0.2.2"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive"] }
 netsupp-audit = { path = "../../crates/netsupp-audit" }
