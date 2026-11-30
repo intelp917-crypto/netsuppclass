@@ -55,7 +55,7 @@ impl Inner {
         tokio::spawn(async move {
             let started = std::time::Instant::now();
             let mut seq: u32 = 0;
-            info!("پخش صفحه استاد آغاز شد");
+            info!("teacher broadcast started");
             loop {
                 if state.shutdown.load(Ordering::Relaxed)
                     || !state.broadcast_active.load(Ordering::Relaxed)
@@ -97,18 +97,18 @@ impl Inner {
                         state.broadcast_seq.store(seq, Ordering::Relaxed);
                         state.broadcast_viewers.store(delivered, Ordering::Relaxed);
                         if seq % 30 == 0 {
-                            debug!(seq, delivered, "فریم پخش ارسال شد");
+                            debug!(seq, delivered, "broadcast frame sent");
                         }
                     }
                     Ok(Err(err)) => {
-                        warn!(%err, "ضبط صفحه استاد برای پخش ناموفق بود");
+                        warn!(%err, "could not record the teacher screen for broadcast");
                         // A transient capture failure (locked session, display
                         // change) must not kill the broadcast.
                         tokio::time::sleep(Duration::from_millis(500)).await;
                         continue;
                     }
                     Err(err) => {
-                        warn!(%err, "وظیفه ضبط صفحه لغو شد");
+                        warn!(%err, "screen recording task cancelled");
                         break;
                     }
                 }
@@ -136,7 +136,7 @@ impl Inner {
             info!(
                 frames = seq,
                 secs = started.elapsed().as_secs(),
-                "پخش صفحه استاد پایان یافت"
+                "teacher broadcast ended"
             );
             state.publish_broadcast();
         });

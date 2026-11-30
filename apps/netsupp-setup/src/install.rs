@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use crate::sys;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const PUBLISHER: &str = "دانشگاه ملی مهارت";
+pub const PUBLISHER: &str = "National University of Skills";
 pub const DATA_DIR_NAME: &str = "NetSupp";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,8 +24,8 @@ impl Role {
 
     pub fn label(self) -> &'static str {
         match self {
-            Role::Teacher => "کنسول استاد",
-            Role::Student => "عامل دانش‌آموز",
+            Role::Teacher => "Teacher console",
+            Role::Student => "Student agent",
         }
     }
 }
@@ -50,7 +50,7 @@ pub fn normalize_code(code: &str) -> Result<String, String> {
     let trimmed = code.trim();
     let valid = trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_alphanumeric());
     if !valid {
-        return Err("کد ثبت باید دقیقاً شش نویسه (حرف یا رقم انگلیسی) باشد.".to_string());
+        return Err("The class code must be exactly six letters or digits.".to_string());
     }
     Ok(trimmed.to_ascii_uppercase())
 }
@@ -59,12 +59,13 @@ fn copy_payload(payload_dir: &Path, install_dir: &Path, name: &str) -> Result<Pa
     let source = payload_dir.join(name);
     if !source.is_file() {
         return Err(format!(
-            "فایل لازم برای نصب پیدا نشد: {}\nبسته نصب کامل نیست؛ آن را دوباره از فایل ZIP بیرون بیاورید.",
+            "A file needed for installation is missing: {}
+The package is incomplete; extract the ZIP again.",
             source.display()
         ));
     }
     fs::copy(&source, install_dir.join(name))
-        .map_err(|err| format!("کپی «{name}» در پوشه نصب ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not copy \"{name}\" into the install folder: {err}"))?;
     Ok(install_dir.join(name))
 }
 
@@ -78,7 +79,7 @@ fn write_agent_config(data_dir: &Path, code: &str) -> Result<(), String> {
     let existing = existing_config(&config_path);
 
     let mut config = Map::new();
-    let computer = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "رایانه".to_string());
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "computer".to_string());
     let device_name = existing
         .as_ref()
         .and_then(|v| v.get("device_name"))
@@ -109,11 +110,11 @@ fn write_agent_config(data_dir: &Path, code: &str) -> Result<(), String> {
     config.insert("enrollment_code".into(), Value::String(enrollment));
 
     let json = serde_json::to_string_pretty(&Value::Object(config))
-        .map_err(|err| format!("ساخت پیکربندی ناموفق بود: {err}"))?;
+        .map_err(|err| format!("Could not build the configuration: {err}"))?;
     fs::create_dir_all(data_dir)
-        .map_err(|err| format!("ساخت پوشه داده ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not create the data folder: {err}"))?;
     fs::write(&config_path, json)
-        .map_err(|err| format!("نوشتن پیکربندی ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not write the configuration: {err}"))?;
     Ok(())
 }
 
@@ -123,7 +124,7 @@ fn remove_legacy_shortcuts() {
     // deleted executable (which is exactly what looked like a broken item).
     for desktop in [sys::public_dir().join("Desktop"), sys::desktop_dir(false)] {
         for name in [
-            "نت‌ساپ کلاس.lnk",
+            "NetSupp Classroom.lnk",
             "?????? ????.lnk",
             "NetSupp Classroom.lnk",
             "NetSupp Classroom Agent.lnk",
@@ -135,7 +136,7 @@ fn remove_legacy_shortcuts() {
         sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs"),
         sys::start_menu_dir(false),
     ] {
-        for name in ["نت‌ساپ کلاس.lnk", "?????? ????.lnk"] {
+        for name in ["NetSupp Classroom.lnk", "نت‌ساپ کلاس.lnk", "?????? ????.lnk"] {
             let _ = fs::remove_file(programs.join(name));
         }
     }
@@ -148,12 +149,12 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
     // A machine install registers a firewall rule and a SYSTEM watchdog; a
     // per-user install (no administrator prompt) skips both instead of failing.
     let machine = sys::is_elevated();
-    progress(4, "آماده‌سازی پوشه نصب");
+    progress(4, "Preparing the install folder");
     fs::create_dir_all(&req.install_dir)
-        .map_err(|err| format!("ساخت پوشه نصب ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not create the install folder: {err}"))?;
     sys::stop_app_processes();
 
-    progress(16, "کپی فایل‌های برنامه");
+    progress(16, "Copying program files");
     let icon = copy_payload(&req.payload_dir, &req.install_dir, "netsupp.ico")?;
     let _logo = copy_payload(
         &req.payload_dir,
@@ -163,28 +164,28 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
     let setup_exe = copy_payload(&req.payload_dir, &req.install_dir, "netsupp-setup.exe")?;
 
     let data = data_dir();
-    fs::create_dir_all(&data).map_err(|err| format!("ساخت پوشه داده ممکن نشد: {err}"))?;
+    fs::create_dir_all(&data).map_err(|err| format!("Could not create the data folder: {err}"))?;
 
     if req.role.is_student() {
         let code = normalize_code(&req.code)?;
         let agent = copy_payload(&req.payload_dir, &req.install_dir, "netsupp-agent.exe")?;
 
-        progress(32, "نوشتن پیکربندی دانش‌آموز");
+        progress(32, "Writing the student configuration");
         remove_legacy_shortcuts();
         write_agent_config(&data, &code)?;
 
-        progress(44, "تنظیم دسترسی پوشه داده");
+        progress(44, "Securing the data folder");
         if machine {
             sys::modify_users_acl(&data)?;
         }
 
-        progress(58, "باز کردن پورت‌های فایروال");
+        progress(58, "Opening firewall ports");
         if machine {
             sys::ensure_firewall_rule("NetSupp-Agent-Discovery", "UDP", 47823)?;
             sys::ensure_firewall_rule("NetSupp-Agent-Session", "TCP", 47824)?;
         }
 
-        progress(70, "ساخت میان‌بر شروع خودکار");
+        progress(70, "Creating the startup shortcut");
         let startup = sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs\StartUp");
         sys::create_shortcut(
             &startup.join("NetSupp Agent.lnk"),
@@ -192,15 +193,15 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
             &format!("run --config \"{}\"", data.display()),
             &req.install_dir,
             Some(&icon),
-            "نت‌ساپ کلاس — عامل دانش‌آموز",
+            "NetSupp Classroom — Student agent",
         )?;
 
-        progress(84, "نصب نگهبان سامانه‌ای");
+        progress(84, "Installing the system watchdog");
         if machine {
             sys::register_watchdog(&agent, &data, &sys::program_data())?;
         }
 
-        progress(93, "ثبت در فهرست برنامه‌ها");
+        progress(93, "Registering in the program list");
         sys::write_uninstall_entry(
             &sys::UninstallInfo {
                 label: req.role.label(),
@@ -213,7 +214,7 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
             machine,
         )?;
 
-        progress(97, "اجرای عامل در نشست کاربر");
+        progress(97, "Starting the agent in the user session");
         let mut command = std::process::Command::new(&agent);
         command
             .args(["run", "--config", &data.to_string_lossy()])
@@ -228,7 +229,7 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
     } else {
         let console = copy_payload(&req.payload_dir, &req.install_dir, "netsupp-console.exe")?;
 
-        progress(40, "ساخت میان‌برهای میزکار و منوی شروع");
+        progress(40, "Creating desktop and Start menu shortcuts");
         let desktop = sys::desktop_dir(machine);
         remove_legacy_shortcuts();
         // A machine changing from student to teacher must stop relaunching the agent.
@@ -236,29 +237,29 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
             sys::remove_watchdog();
         }
         sys::create_shortcut(
-            &desktop.join("نت‌ساپ کلاس.lnk"),
+            &desktop.join("NetSupp Classroom.lnk"),
             &console,
             "",
             &req.install_dir,
             Some(&icon),
-            "نت‌ساپ کلاس — سامانه مدیریت کلاس درس",
+            "NetSupp Classroom — Classroom management",
         )?;
         let programs = sys::start_menu_dir(machine);
         sys::create_shortcut(
-            &programs.join("نت‌ساپ کلاس.lnk"),
+            &programs.join("NetSupp Classroom.lnk"),
             &console,
             "",
             &req.install_dir,
             Some(&icon),
-            "نت‌ساپ کلاس — سامانه مدیریت کلاس درس",
+            "NetSupp Classroom — Classroom management",
         )?;
 
-        progress(62, "باز کردن پورت فایروال");
+        progress(62, "Opening the firewall port");
         if machine {
             sys::ensure_firewall_rule("NetSupp-Console-Discovery", "UDP", 47823)?;
         }
 
-        progress(88, "ثبت در فهرست برنامه‌ها");
+        progress(88, "Registering in the program list");
         sys::write_uninstall_entry(
             &sys::UninstallInfo {
                 label: req.role.label(),
@@ -272,21 +273,21 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         )?;
     }
 
-    progress(100, "پایان");
+    progress(100, "Done");
     Ok(())
 }
 
 pub fn uninstall(req: &UninstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), String> {
-    progress(8, "توقف برنامه‌های در حال اجرا");
+    progress(8, "Stopping running programs");
     sys::stop_app_processes();
 
-    progress(24, "حذف نگهبان سامانه‌ای");
+    progress(24, "Removing the system watchdog");
     sys::remove_watchdog();
 
-    progress(38, "حذف میان‌برها");
+    progress(38, "Removing shortcuts");
     remove_legacy_shortcuts();
 
-    progress(52, "حذف قواعد فایروال");
+    progress(52, "Removing firewall rules");
     for name in [
         "NetSupp-Agent-Discovery",
         "NetSupp-Agent-Session",
@@ -298,12 +299,12 @@ pub fn uninstall(req: &UninstallRequest, progress: &dyn Fn(u8, &str)) -> Result<
         sys::remove_firewall_rule(name);
     }
 
-    progress(64, "حذف ثبت برنامه");
+    progress(64, "Removing the program registration");
     sys::delete_uninstall_entry();
 
-    progress(76, "پاک کردن فایل‌ها");
+    progress(76, "Deleting files");
     for entry in fs::read_dir(&req.install_dir)
-        .map_err(|err| format!("خواندن پوشه نصب ممکن نشد: {err}"))?
+        .map_err(|err| format!("Could not read the install folder: {err}"))?
         .flatten()
     {
         let path = entry.path();
@@ -322,11 +323,11 @@ pub fn uninstall(req: &UninstallRequest, progress: &dyn Fn(u8, &str)) -> Result<
     }
 
     if req.purge_data {
-        progress(88, "پاک کردن داده‌ها و گزارش‌ها");
+        progress(88, "Deleting data and reports");
         let _ = fs::remove_dir_all(data_dir());
     }
 
-    progress(100, "پایان");
+    progress(100, "Done");
     Ok(())
 }
 
@@ -341,7 +342,7 @@ pub fn self_test(dir: &Path) -> Result<String, String> {
     if value.get("enrollment_code").and_then(Value::as_str) != Some("ABC123") {
         return Err("self-test: enrollment_code missing".to_string());
     }
-    let lnk = dir.join("نت‌ساپ کلاس.lnk");
+    let lnk = dir.join("NetSupp Classroom.lnk");
     let _ = fs::remove_file(&lnk);
     let notepad = PathBuf::from(r"C:\Windows\System32\notepad.exe");
     sys::create_shortcut(
@@ -350,7 +351,7 @@ pub fn self_test(dir: &Path) -> Result<String, String> {
         "",
         dir,
         None,
-        "نت‌ساپ کلاس — آزمون میان‌بر",
+        "NetSupp Classroom — Shortcut test",
     )?;
     if !lnk.is_file() {
         return Err(format!("self-test: shortcut not written: {}", lnk.display()));

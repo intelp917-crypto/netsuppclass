@@ -32,8 +32,8 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
 
 fn parse_role(value: &str) -> Option<Role> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "teacher" | "استاد" => Some(Role::Teacher),
-        "student" | "دانش‌آموز" | "student-agent" => Some(Role::Student),
+        "teacher" => Some(Role::Teacher),
+        "student" | "student-agent" => Some(Role::Student),
         _ => None,
     }
 }
@@ -89,13 +89,13 @@ fn ensure_elevated(args: &[String], silent: bool) -> bool {
             // The administrator prompt was declined (or the shell refused it).
             // A per-user install still delivers a working program, so the
             // installer continues instead of ending with a dead-end error.
-            log_failure(&format!("{err} — ادامه با نصب کاربری"));
+            log_failure(&format!("{err} — continuing with a per-user install"));
             if !silent {
                 sys::message_box(
-                    &format!(
-                        "دسترسی مدیر داده نشد، بنابراین برنامه برای همین کاربر نصب می‌شود.\n\nقواعد فایروال و نگهبان سامانه در این حالت ثبت نمی‌شوند و لازم است استاد هنگام اجرای اولیه، اجازهٔ عبور از فایروال را تأیید کند.\n\nجزئیات: {err}"
-                    ),
-                    "نصب بدون دسترسی مدیر",
+                    "Administrator rights were not granted, so the program installs for this user only.
+
+Firewall rules and the system watchdog are not registered in that case; the teacher has to set them up by hand before running the console.",
+                    "Installing without administrator rights",
                     sys::MB_OK | sys::MB_ICONINFORMATION,
                 );
             }
@@ -115,7 +115,7 @@ fn stage_and_elevate(args: &[String]) -> Result<i32, String> {
         // A locked-down ProgramData still lets the user write to their own TEMP.
         stage = std::env::temp_dir().join("NetSuppSetup").join(&name);
         std::fs::create_dir_all(&stage)
-            .map_err(|err| format!("ساخت پوشه موقت نصب ممکن نشد: {err}"))?;
+            .map_err(|err| format!("Could not create the temporary install folder: {err}"))?;
     }
     for name in [
         "netsupp-setup.exe",
@@ -128,7 +128,7 @@ fn stage_and_elevate(args: &[String]) -> Result<i32, String> {
         let from = source.join(name);
         if from.is_file() {
             std::fs::copy(&from, stage.join(name))
-                .map_err(|err| format!("آماده‌سازی فایل‌های نصب ممکن نشد: {err}"))?;
+                .map_err(|err| format!("Could not prepare the install files: {err}"))?;
         }
     }
 
@@ -189,7 +189,7 @@ fn run_silent(args: &[String]) -> i32 {
         };
     }
 
-    log_failure("حالت بی‌صدا بدون --role اجرا شد.");
+    log_failure("silent mode ran without --role.");
     1
 }
 
@@ -221,7 +221,7 @@ fn run_wizard(args: &[String]) -> i32 {
     let result = ui::run(app);
     if let Err(err) = result {
         log_failure(&err);
-        sys::message_box(&err, "نصب متوقف شد", sys::MB_OK | sys::MB_ICONERROR);
+        sys::message_box(&err, "Installation stopped", sys::MB_OK | sys::MB_ICONERROR);
         return 1;
     }
     let completed = job
@@ -282,7 +282,7 @@ fn render_preview(path: &Path, scene: &str, scale: f32) -> Result<(), String> {
         };
         let mut bits = std::ptr::null_mut();
         let dib = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-            .map_err(|err| format!("ساخت تصویر پیش‌نمایش ممکن نشد: {err}"))?;
+            .map_err(|err| format!("Could not build the preview image: {err}"))?;
         let old = SelectObject(memory, dib.into());
         ui::paint_for_preview(
             memory,
@@ -307,10 +307,10 @@ fn render_preview(path: &Path, scene: &str, scale: f32) -> Result<(), String> {
             );
             let _ = GdipDisposeImage(bitmap);
             if status.0 != 0 {
-                return Err("ذخیره تصویر پیش‌نمایش ناموفق بود.".to_string());
+                return Err("Could not save the preview image.".to_string());
             }
         } else {
-            return Err("تبدیل پنجره به تصویر ممکن نشد.".to_string());
+            return Err("Could not convert the window to an image.".to_string());
         }
         let _ = SelectObject(memory, old);
         let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(dib.0));

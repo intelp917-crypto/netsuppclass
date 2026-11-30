@@ -70,7 +70,7 @@ pub fn present(jpeg: &[u8]) -> bool {
 
     let shown = FRAMES_SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
     if shown == 1 {
-        tracing::info!("پخش صفحه استاد روی این دستگاه آغاز شد");
+        tracing::info!("teacher broadcast started on this device");
     }
     if viewer_handle().is_none() {
         spawn_viewer();
@@ -92,7 +92,7 @@ pub fn present(jpeg: &[u8]) -> bool {
 pub fn dismiss() {
     let shown = FRAMES_SHOWN.swap(0, Ordering::Relaxed);
     if shown > 0 {
-        tracing::info!(frames = shown, "پخش صفحه استاد روی این دستگاه پایان یافت");
+        tracing::info!(frames = shown, "teacher broadcast ended on this device");
     }
     if let Some(hwnd) = viewer_handle() {
         // SAFETY: posting WM_CLOSE to our own window; the handler destroys it.
@@ -133,7 +133,7 @@ fn spawn_viewer() {
                 let hwnd = match CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     class_name,
-                    w!("پخش صفحه استاد — نت‌ساپ"),
+                    w!("Teacher screen — NetSupp"),
                     WS_POPUP | WS_VISIBLE,
                     0,
                     0,

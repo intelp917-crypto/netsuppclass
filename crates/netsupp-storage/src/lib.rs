@@ -25,11 +25,11 @@ pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("خطای پایگاه داده: {0}")]
+    #[error("Database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("خطای ورودی/خروجی: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("نسخه پایگاه داده پشتیبانی نمی‌شود: {0}")]
+    #[error("Unsupported database version: {0}")]
     UnsupportedSchema(i64),
 }
 
@@ -872,7 +872,7 @@ mod tests {
         let store = Store::open_memory().unwrap();
         let id = "22223333444455556666777788889999";
         store.upsert_discovered(&discovery(id, "LAB-04")).unwrap();
-        let room = store.create_classroom("آزمایشگاه شبکه", "طبقه دوم").unwrap();
+        let room = store.create_classroom("Network lab", "Second floor").unwrap();
         store.assign_classroom(id, Some(room)).unwrap();
         assert_eq!(store.classrooms().unwrap().len(), 1);
         assert_eq!(
@@ -899,7 +899,7 @@ mod tests {
     fn transfer_journal_records_state_changes() {
         let store = Store::open_memory().unwrap();
         store
-            .begin_transfer("42", "aabb", "agent", "درس.mp4", 1024)
+            .begin_transfer("42", "aabb", "agent", "lesson.mp4", 1024)
             .unwrap();
         store
             .finish_transfer("42", "completed", Some("deadbeef"))
@@ -985,7 +985,7 @@ mod tests {
         let id = store
             .start_interaction(
                 "poll",
-                "کدام پروتکل؟",
+                "Which protocol?",
                 &["TCP".into(), "UDP".into()],
                 true,
                 Some(1),
@@ -1060,7 +1060,7 @@ mod tests {
                     crc32 INTEGER NOT NULL, PRIMARY KEY (transfer_id, idx));
                 INSERT INTO meta(key, value) VALUES('schema_version', '2');
                 INSERT INTO transfers(id, device_id, direction, name, created_at, updated_at)
-                    VALUES('77', 'dev-a', 'agent', 'درس.pdf', 1, 1);
+                    VALUES('77', 'dev-a', 'agent', 'lesson.pdf', 1, 1);
                 "#,
             )
             .unwrap();

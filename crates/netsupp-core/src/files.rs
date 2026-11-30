@@ -34,7 +34,7 @@ const RESERVED: [&str; 22] = [
 pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err("نام فایل خالی است".into());
+        return Err("The file name is empty".into());
     }
     // Keep only the last path component, whichever separator arrived.
     let base = raw
@@ -44,7 +44,7 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
         .trim()
         .trim_end_matches(['.', ' ']);
     if base.is_empty() || base == "." || base == ".." {
-        return Err("نام فایل نامعتبر است".into());
+        return Err("Invalid file name".into());
     }
     let mut out: String = base
         .chars()

@@ -84,7 +84,7 @@ impl SessionCrypto {
         let counter = self.counter;
         let next = counter
             .checked_add(1)
-            .ok_or_else(|| SecurityError::Crypto("شمارنده نشست سرریز شد".into()))?;
+            .ok_or_else(|| SecurityError::Crypto("the session counter overflowed".into()))?;
         let nonce = Nonce::from(Self::nonce(counter));
         let sealed = self
             .cipher
@@ -92,7 +92,7 @@ impl SessionCrypto {
                 msg: plaintext,
                 aad,
             })
-            .map_err(|_| SecurityError::Crypto("رمزگذاری ناموفق بود".into()))?;
+            .map_err(|_| SecurityError::Crypto("encryption failed".into()))?;
         self.counter = next;
         Ok(sealed)
     }
@@ -112,7 +112,7 @@ impl SessionCrypto {
             .map_err(|_| SecurityError::BadSignature)?;
         self.counter = counter
             .checked_add(1)
-            .ok_or_else(|| SecurityError::Crypto("شمارنده نشست سرریز شد".into()))?;
+            .ok_or_else(|| SecurityError::Crypto("the session counter overflowed".into()))?;
         Ok(opened)
     }
 }

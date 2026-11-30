@@ -57,18 +57,18 @@ impl FileReceiver {
         offer: &FileOffer,
     ) -> Result<Opened, String> {
         if offer.size == 0 {
-            return Err("فایل خالی است".into());
+            return Err("The file is empty".into());
         }
         let max_bytes = config.max_file_mb.max(1).saturating_mul(1024 * 1024);
         if offer.size > max_bytes {
             return Err(format!(
-                "حجم فایل ({}) از سقف مجاز این دستگاه ({}) بیشتر است",
+                "The file ({} bytes) is larger than this device's limit ({} bytes)",
                 netsupp_core::persian::format_bytes_fa(offer.size),
                 netsupp_core::persian::format_bytes_fa(max_bytes)
             ));
         }
         if offer.sha256.len() != 32 {
-            return Err("چکیده SHA-256 فایل نامعتبر است".into());
+            return Err("The file SHA-256 is not valid".into());
         }
         let name = sanitize_file_name(&offer.name)?;
         if let Some(extension) = extension_of(&name) {
@@ -77,14 +77,14 @@ impl FileReceiver {
                 .iter()
                 .any(|blocked| blocked.eq_ignore_ascii_case(&extension))
             {
-                return Err(format!("دریافت فایل با پسوند «{extension}» مجاز نیست"));
+                return Err(format!("Receiving a .{extension} file is not allowed"));
             }
         }
 
         let parts_dir = download_dir.join(".parts");
         tokio::fs::create_dir_all(&parts_dir)
             .await
-            .map_err(|err| format!("ساخت پوشه دریافت ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not create the receive folder: {err}"))?;
         let sha_hex = hex(&offer.sha256);
         let key = format!("{}-{}", &sha_hex[..16], offer.size);
         let part = parts_dir.join(format!("{key}.part"));
@@ -113,7 +113,7 @@ impl FileReceiver {
             .create_new(true)
             .open(&part)
             .await
-            .map_err(|err| format!("ساخت فایل موقت ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not create the temporary file: {err}"))?;
         let receiver = FileReceiver {
             id: offer.id,
             name,
@@ -137,31 +137,31 @@ impl FileReceiver {
 
     pub async fn write_chunk(&mut self, chunk: &FileChunk) -> Result<(), String> {
         if chunk.id != self.id {
-            return Err("شناسه انتقال مطابقت ندارد".into());
+            return Err("The transfer id does not match".into());
         }
         if chunk.data.len() > FILE_CHUNK_SIZE {
-            return Err("قطعه فایل بیش از حد بزرگ است".into());
+            return Err("That file chunk is too large".into());
         }
         if chunk.index != self.next_index {
             return Err(format!(
-                "ترتیب قطعه‌ها نامعتبر است (انتظار {}، دریافت {})",
+                "Chunks arrived out of order (expected {}, got {})",
                 self.next_index, chunk.index
             ));
         }
         let expected_offset = u64::from(chunk.index) * FILE_CHUNK_SIZE as u64;
         if self.received != expected_offset {
-            return Err("جابه‌جایی داده در انتقال شناسایی شد".into());
+            return Err("Data substitution detected in the transfer".into());
         }
         if crc32(&chunk.data) != chunk.crc32 {
-            return Err("CRC قطعه فایل مطابقت ندارد".into());
+            return Err("The chunk CRC does not match".into());
         }
         if self.received + chunk.data.len() as u64 > self.size {
-            return Err("داده بیش از حجم اعلام‌شده است".into());
+            return Err("More data arrived than announced".into());
         }
         self.file
             .write_all(&chunk.data)
             .await
-            .map_err(|err| format!("نوشتن فایل ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not write the file: {err}"))?;
         self.hasher.update(&chunk.data);
         self.received += chunk.data.len() as u64;
         self.next_index += 1;
@@ -187,37 +187,37 @@ impl FileReceiver {
         let tmp = self.meta.with_extension("json.tmp");
         tokio::fs::write(&tmp, &text)
             .await
-            .map_err(|err| format!("نوشتن وضعیت انتقال ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not write the transfer state: {err}"))?;
         tokio::fs::rename(&tmp, &self.meta)
             .await
-            .map_err(|err| format!("ثبت وضعیت انتقال ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not record the transfer state: {err}"))?;
         Ok(())
     }
 
     /// Verify the digest, flush to disk and rename the partial file into place.
     pub async fn finish(mut self, expected: &[u8]) -> Result<PathBuf, String> {
         if self.received != self.size {
-            let error = format!("انتقال ناقص است ({} از {})", self.received, self.size);
+            let error = format!("Transfer incomplete ({} of {})", self.received, self.size);
             self.discard_files().await;
             return Err(error);
         }
         let digest = self.hasher.clone().finalize();
         if expected.len() != 32 || digest.as_slice() != expected {
             self.discard_files().await;
-            return Err("چکیده SHA-256 فایل مطابقت ندارد".into());
+            return Err("The file SHA-256 does not match".into());
         }
         self.file
             .flush()
             .await
-            .map_err(|err| format!("تکمیل نوشتن ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not finish writing: {err}"))?;
         self.file
             .sync_all()
             .await
-            .map_err(|err| format!("همگام‌سازی دیسک ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not sync the disk: {err}"))?;
         drop(self.file);
         tokio::fs::rename(&self.part, &self.final_path)
             .await
-            .map_err(|err| format!("ثبت نهایی فایل ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not finalise the file: {err}"))?;
         let _ = tokio::fs::remove_file(&self.meta).await;
         Ok(self.final_path)
     }
@@ -418,7 +418,7 @@ mod tests {
     async fn receives_and_verifies_a_two_chunk_file() {
         let dir = temp_dir("ok");
         let bytes = vec![0xABu8; FILE_CHUNK_SIZE + 1234];
-        let mut receiver = FileReceiver::open(&dir, &AgentConfig::default(), &offer("درس.mp4", &bytes))
+        let mut receiver = FileReceiver::open(&dir, &AgentConfig::default(), &offer("lesson.mp4", &bytes))
             .await
             .unwrap()
             .receiver;

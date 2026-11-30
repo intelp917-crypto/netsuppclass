@@ -89,7 +89,7 @@ impl PeerTable {
                         device = %info.device_id.short_hex(),
                         from = %existing.addr,
                         to = %info.addr,
-                        "آدرس دستگاه تغییر کرد"
+                        "the device address changed"
                     );
                 }
                 info.first_seen_unix = existing.first_seen_unix;

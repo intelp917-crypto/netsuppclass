@@ -102,7 +102,7 @@ pub fn inject(events: &[InputEvent]) -> InjectReport {
     if events.len() > 256 {
         return InjectReport {
             applied: 0,
-            error: Some("دسته ورودی بیش از حد بزرگ است".into()),
+            error: Some("That input batch is too large".into()),
         };
     }
 
@@ -208,7 +208,7 @@ pub fn inject(events: &[InputEvent]) -> InjectReport {
         InjectReport {
             applied: sent as u16,
             error: Some(format!(
-                "تزریق ورودی ناقص انجام شد ({}/{}، خطای {}) — احتمالاً پنجره مقصد با دسترسی بالاتر باز است",
+                "Input injection was partial ({}/{}, error {}) — the target window probably runs elevated",
                 sent,
                 inputs.len(),
                 code.0
@@ -222,7 +222,7 @@ pub fn inject(events: &[InputEvent]) -> InjectReport {
     InjectReport {
         applied: 0,
         error: Some(format!(
-            "تزریق ورودی روی این سیستم‌عامل پشتیبانی نمی‌شود ({} رویداد نادیده گرفته شد)",
+            "Input injection is not supported on this OS ({} events ignored)",
             events.len()
         )),
     }

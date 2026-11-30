@@ -1,16 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    نمونه‌گیری مصرف منابع کنسول و عامل NetSupp.
+    Sample resource use of the NetSupp console and agent.
 
 .DESCRIPTION
-    برای هر فرایند، working set، private bytes، تعداد رشته/دسته و درصد CPU را در
-    بازه‌های مساوی نمونه‌گیری می‌کند و در پایان خلاصه و CSV می‌دهد.
+    For each process it samples working set, private bytes, thread/handle counts and CPU percent
+    at equal intervals, then prints a summary and writes a CSV.
 
 .PARAMETER Seconds
-    مدت کل سنجش (پیش‌فرض ۳۰ ثانیه).
+    Total measurement window (default 30 s).
 
 .PARAMETER Interval
-    فاصله نمونه‌ها (پیش‌فرض ۵ ثانیه).
+    Sample interval (default 5 s).
 
 .EXAMPLE
     .\tools\bench.ps1 -Seconds 60
@@ -80,5 +80,5 @@ $samples | Group-Object process | ForEach-Object {
     }
 } | Format-Table -AutoSize
 
-Write-Host "هسته‌ها: $cores  |  CSV: $csv"
-Write-Host 'یادآوری: اعداد debug با release مقایسه‌شدنی نیستند؛ ساخت را در گزارش ذکر کنید.'
+Write-Host "Cores: $cores  |  CSV: $csv"
+Write-Host 'Note: debug numbers are not comparable with release; state the build in the report.'

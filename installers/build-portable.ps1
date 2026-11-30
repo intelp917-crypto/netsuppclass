@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    ساخت بسته پرتابل نت‌ساپ (کنسول + عامل + مستندات).
+    Build the portable NetSupp package (console + agent + docs).
 
 .DESCRIPTION
-    نسخه release را می‌سازد و باینری‌ها را همراه مستندات و اسکریپت نصب در
-    dist/NetSupp-<version>/ کپی می‌کند و یک فایل ZIP می‌سازد.
+    Builds the release and copies the binaries with the docs and the install script into
+    dist/NetSupp-<version>/, then writes a ZIP.
 
 .EXAMPLE
     .\build-portable.ps1
@@ -21,9 +21,9 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 if (-not $SkipBuild) {
-    Write-Host 'ساخت نسخه release…'
+    Write-Host 'Building the release…'
     cargo build --release -p netsupp-console -p netsupp-agent
-    if ($LASTEXITCODE -ne 0) { throw 'ساخت ناموفق بود.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 }
 
 $version = (Select-String -Path 'Cargo.toml' -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
@@ -47,4 +47,4 @@ Get-ChildItem $dist -Recurse -File |
 $zip = Join-Path $root "dist\$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$dist\*" -DestinationPath $zip
-Write-Host "بسته آماده است: $zip" -ForegroundColor Green
+Write-Host "Package ready: $zip" -ForegroundColor Green

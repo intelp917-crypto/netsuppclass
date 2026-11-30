@@ -111,12 +111,12 @@ pub fn spawn_collector(
         for iface in crate::list_interfaces() {
             if let Some(ip) = iface.primary_ipv4() {
                 if let Err(err) = socket.join_multicast_v4(config.multicast_group, ip) {
-                    tracing::debug!(%ip, %err, "پیوستن به گروه چندپخشی ناموفق بود");
+                    tracing::debug!(%ip, %err, "could not join the multicast group");
                 }
             }
         }
         if let Err(err) = socket.join_multicast_v4(config.multicast_group, Ipv4Addr::UNSPECIFIED) {
-            tracing::debug!(%err, "پیوستن به گروه چندپخشی پیش‌فرض ناموفق بود");
+            tracing::debug!(%err, "could not join the default multicast group");
         }
     }
 
@@ -149,7 +149,7 @@ pub fn spawn_collector(
                     let (len, from) = match received {
                         Ok(v) => v,
                         Err(err) => {
-                            tracing::debug!(%err, "خطای دریافت بسته کشف");
+                            tracing::debug!(%err, "discovery packet receive error");
                             tokio::time::sleep(Duration::from_millis(200)).await;
                             continue;
                         }

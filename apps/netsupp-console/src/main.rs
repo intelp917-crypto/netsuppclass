@@ -51,7 +51,7 @@ pub const WINDOW_TITLE: &str = "NetSupp Classroom — Classroom management";
 #[derive(Parser)]
 #[command(
     name = "netsupp-console",
-    about = "کنسول استاد نت‌ساپ — سامانه مدیریت کلاس درس",
+    about = "NetSupp Classroom console — Classroom management",
     version
 )]
 struct Cli {
@@ -104,15 +104,15 @@ fn main() -> anyhow::Result<()> {
             let store = Arc::new(Store::open(config.data_dir.join("console.db"))?);
             let trust = ConsoleTrust::load(store);
             match trust.current_code() {
-                Some(code) => println!("کد ثبت فعلی: {code}"),
-                None => println!("ثبت دستگاه جدید غیرفعال است."),
+                Some(code) => println!("Current class code: {code}"),
+                None => println!("New device registration is disabled."),
             }
             Ok(())
         }
         Command::RotateCode => {
             let store = Arc::new(Store::open(config.data_dir.join("console.db"))?);
             let trust = ConsoleTrust::load(store);
-            println!("کد ثبت جدید: {}", trust.rotate_code());
+            println!("New class code: {}", trust.rotate_code());
             Ok(())
         }
     }
@@ -134,7 +134,7 @@ fn init_logging(config: &ConsoleConfig) -> anyhow::Result<()> {
         .with_ansi(false)
         .with_target(false)
         .init();
-    info!(path = %log_path.display(), "گزارش‌گیری کنسول آغاز شد");
+    info!(path = %log_path.display(), "console logging started");
     Ok(())
 }
 
@@ -186,9 +186,13 @@ fn run(
             if !headless {
                 let log = config.data_dir.join("console.log");
                 netsupp_windows_compat::message_box(
-                    "نت‌ساپ کلاس — خطای اجرا",
+                    "NetSupp Classroom — Run error",
                     &format!(
-                        "کنسول استاد اجرا نشد.\n\n{err}\n\nگزارش کامل: {}",
+                        "The teacher console did not start.
+
+{err}
+
+Full log: {}",
                         log.display()
                     ),
                 );
@@ -196,7 +200,7 @@ fn run(
             return Err(err);
         }
     };
-    println!("کنسول استاد در حال اجراست: {url}");
+    println!("Teacher console running at {url}");
 
     if !headless && config.native_window {
         // Native GPUI window first: no browser engine, no HTML. If the machine
@@ -211,7 +215,7 @@ fn run(
                     return Ok(());
                 }
                 Err(err) => {
-                    info!(%err, "پنجرهٔ بومی باز نشد؛ رفتن به نمای وب");
+                    info!(%err, "native window did not open; falling back to the web view");
                 }
             }
         }
@@ -219,9 +223,15 @@ fn run(
             state.shutdown.store(true, Ordering::Relaxed);
             let log = config.data_dir.join("console.log");
             netsupp_windows_compat::message_box(
-                "نت‌ساپ کلاس — خطای پنجره",
+                "NetSupp Classroom — Window error",
                 &format!(
-                    "پنجرهٔ کنسول باز نشد.\n\n{err}\n\nگزارش کامل: {}\n\nمی‌توانید نشانی {url} را در مرورگر باز کنید.",
+                    "The console window did not open.
+
+{err}
+
+Full log: {}
+
+You can open {url} in a browser.",
                     log.display()
                 ),
             );
@@ -250,11 +260,11 @@ async fn bootstrap(
     let caps = netsupp_windows_compat::detect();
 
     audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::ConsoleStarted,
         Some(&identity.device_id().to_hex()),
         &format!(
-            "نسخه {} — سازگاری {} — مسیر {}",
+            "version {} — compatible {} — path {}",
             env!("CARGO_PKG_VERSION"),
             caps.profile.as_str(),
             config_path.display()
@@ -319,13 +329,13 @@ async fn bootstrap(
                         sink.handle_peer_event(event);
                     }
                 });
-                info!("کشف خودکار شبکه فعال شد");
+                info!("automatic network discovery enabled");
             }
             Err(err) => {
-                error!(%err, "کشف خودکار شبکه فعال نشد؛ اتصال دستی لازم است");
+                error!(%err, "automatic network discovery failed; manual connect is required");
                 state.toast(
                     state::ToastLevel::Warning,
-                    "کشف خودکار شبکه فعال نشد؛ پورت کشف ممکن است اشغال باشد",
+                    "Automatic discovery is unavailable; the discovery port may be in use",
                 );
             }
         }
@@ -363,11 +373,11 @@ async fn bootstrap(
     let bind = SocketAddr::from(([127, 0, 0, 1], config.http_port));
     let listener = tokio::net::TcpListener::bind(bind)
         .await
-        .with_context(|| format!("شنود روی {bind} ناموفق بود (پورت اشغال است؟)"))?;
+        .with_context(|| format!("Could not listen on {bind} (is the port in use?)"))?;
     let url = format!("http://127.0.0.1:{}", config.http_port);
     tokio::spawn(async move {
         if let Err(err) = axum::serve(listener, app).await {
-            error!(%err, "سرور محلی متوقف شد");
+            error!(%err, "local server stopped");
         }
     });
 
@@ -393,13 +403,13 @@ fn open_window(url: String, _runtime: tokio::runtime::Runtime, state: AppState) 
         .with_inner_size(LogicalSize::new(1380.0, 880.0))
         .with_min_inner_size(LogicalSize::new(1024.0, 640.0))
         .build(&event_loop)
-        .context("ایجاد پنجره ناموفق بود")?;
+        .context("Could not create the window")?;
 
     let webview = wry::WebViewBuilder::new()
         .with_url(url)
         .with_background_color((11, 16, 22, 255))
         .build(&window)
-        .context("ایجاد نمای وب ناموفق بود")?;
+        .context("Could not create the web view")?;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

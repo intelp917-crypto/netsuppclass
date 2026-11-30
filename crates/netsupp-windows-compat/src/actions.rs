@@ -81,7 +81,7 @@ pub fn logoff() -> Result<(), String> {
             EWX_FORCEIFHUNG, EWX_LOGOFF, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED,
         };
         enable_privilege(windows::core::w!("SeShutdownPrivilege"))
-            .map_err(|e| format!("دسترسی خروج از سیستم در دسترس نیست: {e}"))?;
+            .map_err(|e| format!("logoff access is not available: {e}"))?;
         unsafe {
             ExitWindowsEx(EWX_LOGOFF | EWX_FORCEIFHUNG, SHTDN_REASON_FLAG_PLANNED)
                 .map_err(|e| format!("ExitWindowsEx: {e}"))
@@ -108,7 +108,7 @@ fn power_action(shutdown: bool) -> Result<(), String> {
         SHTDN_REASON_FLAG_PLANNED,
     };
     enable_privilege(windows::core::w!("SeShutdownPrivilege"))
-        .map_err(|e| format!("دسترسی خاموش کردن سیستم در دسترس نیست: {e}"))?;
+        .map_err(|e| format!("shutdown access is not available: {e}"))?;
     let flags = if shutdown {
         EWX_SHUTDOWN | EWX_POWEROFF | EWX_FORCEIFHUNG
     } else {
@@ -147,7 +147,7 @@ pub fn send_session_message(
 
         let session = unsafe { WTSGetActiveConsoleSessionId() };
         if session == u32::MAX {
-            return Err("هیچ کاربری وارد سیستم نشده است".into());
+            return Err("No user is signed in".into());
         }
         let title_w: Vec<u16> = title.encode_utf16().collect();
         let body_w: Vec<u16> = body.encode_utf16().collect();
@@ -186,7 +186,7 @@ mod tests {
     fn session_message_reports_missing_session() {
         // On a headless CI machine or a non-interactive session this must return
         // an error rather than panicking or hanging.
-        let _ = super::send_session_message("آزمون", "متن", 1);
+        let _ = super::send_session_message("Test", "text", 1);
     }
 }
 
@@ -216,16 +216,16 @@ pub fn set_system_mute(mute: bool) -> Result<(), String> {
             let result = (|| -> Result<(), String> {
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                        .map_err(|e| format!("سرویس صدا در دسترس نیست: {e}"))?;
+                        .map_err(|e| format!("the audio service is not available: {e}"))?;
                 let device = enumerator
                     .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .map_err(|e| format!("دستگاه پخش صدا یافت نشد: {e}"))?;
+                    .map_err(|e| format!("no audio output device: {e}"))?;
                 let volume: IAudioEndpointVolume = device
                     .Activate(CLSCTX_ALL, None)
-                    .map_err(|e| format!("کنترل صدا در دسترس نیست: {e}"))?;
+                    .map_err(|e| format!("audio control is not available: {e}"))?;
                 volume
                     .SetMute(mute, std::ptr::null())
-                    .map_err(|e| format!("تغییر وضعیت صدا ناموفق بود: {e}"))
+                    .map_err(|e| format!("could not change the audio state: {e}"))
             })();
             if init.is_ok() {
                 CoUninitialize();

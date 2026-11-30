@@ -51,14 +51,14 @@ use tracing::{error, info, warn};
 #[derive(Parser)]
 #[command(
     name = "netsupp-agent",
-    about = "عامل دانش‌آموز نت‌ساپ — سامانه مدیریت کلاس درس",
+    about = "NetSupp Classroom student agent — Classroom management",
     version
 )]
 struct Cli {
-    /// مسیر فایل پیکربندی
+    /// Path to the configuration file
     #[arg(long, global = true)]
     config: Option<PathBuf>,
-    /// اجرا بدون آیکون سینی (آزمون خودکار و عیب‌یابی)
+    /// Run without a tray icon (automated tests and diagnostics)
     #[arg(long, global = true)]
     no_tray: bool,
     #[command(subcommand)]
@@ -67,33 +67,33 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// اجرای عامل (حالت پیش‌فرض)
+    /// Run the agent (the default)
     Run,
-    /// نگهبان سامانه‌ای: در صورت بسته‌شدن عامل، آن را دوباره اجرا می‌کند
+    /// System watchdog: restarts the agent if it is closed
     Watch,
-    /// نمایش وضعیت دستگاه و اتصال
+    /// Show device status and connection
     Status,
-    /// ثبت دستگاه با کد دریافتی از کنسول استاد
+    /// Enroll the device with a code from the teacher console
     Enroll {
-        /// کد شش‌رقمی ثبت
+        /// The six-character enrollment code
         #[arg(long)]
         code: String,
     },
-    /// نصب عامل به‌عنوان سرویس ویندوز
+    /// Install the agent as a Windows service
     InstallService {
         #[arg(long)]
         code: Option<String>,
     },
-    /// حذف سرویس ویندوز
+    /// Remove the Windows service
     UninstallService,
-    /// گزارش کامل سازگاری و امکانات
+    /// Full compatibility and capability report
     Diagnostics,
-    /// گرفتن یک تصویر آزمایشی از صفحه و ذخیره آن
+    /// Capture one test screenshot and save it
     Capture {
         #[arg(long, default_value = "thumbnail.jpg")]
         out: PathBuf,
     },
-    /// پاک کردن کلید کنسول ثبت‌شده (ثبت مجدد)
+    /// Forget the enrolled console key (to enroll again)
     ForgetConsole,
 }
 
@@ -126,24 +126,24 @@ fn status(config_path: &PathBuf) -> anyhow::Result<()> {
     let keystore = Keystore::new(&config.data_dir, DpapiScope::Machine);
     println!("{}\n", netsupp_localization::ui::APP_SUBTITLE);
     println!("{}", netsupp_localization::ui::OFFLINE_MODE);
-    println!("فایل پیکربندی: {}", config_path.display());
-    println!("پوشه داده: {}", config.data_dir.display());
+    println!("Configuration file: {}", config_path.display());
+    println!("Data folder: {}", config.data_dir.display());
     if keystore.exists() {
         let identity = keystore.load()?;
         let trust = trust::AgentTrust::load(config_path, &config);
         println!("{}", trust::describe(&identity, &trust));
         if let Some(at) = trust.enrolled_at() {
             let date = netsupp_core::jalali::from_unix_seconds(at);
-            println!("تاریخ ثبت: {}", date.format_fa());
+            println!("Enrolled: {}", date.format_iso());
         }
     } else {
-        println!("هویت دستگاه هنوز ایجاد نشده است (اولین اجرا آن را می‌سازد).");
+        println!("The device identity does not exist yet (the first run creates it).");
     }
     let service = win::service::status();
-    println!("سرویس ویندوز: {}", service.label_fa());
+    println!("Windows service: {}", service.label_fa());
     let free_mb = win::metrics::disk_free_mb();
     println!(
-        "فضای آزاد دیسک: {}",
+        "Free disk space: {}",
         persian::format_bytes_fa(u64::from(free_mb) * 1024 * 1024)
     );
     Ok(())
@@ -154,7 +154,7 @@ fn enroll(config_path: &PathBuf, code: &str) -> anyhow::Result<()> {
     config.enrollment_code = Some(code.trim().to_uppercase());
     config.save(config_path)?;
     // Persist the code in a file readable only by administrators/SYSTEM.
-    println!("کد ثبت ذخیره شد. عامل را اجرا کنید تا اتصال برقرار شود.");
+    println!("Class code saved. Start the agent to connect.");
     println!("{}", netsupp_localization::messages::ENROLLED);
     Ok(())
 }
@@ -163,31 +163,31 @@ fn forget_console(config_path: &PathBuf) -> anyhow::Result<()> {
     let config = AgentConfig::load_or_default(config_path)?;
     let trust_store = trust::AgentTrust::load(config_path, &config);
     trust_store.forget_console()?;
-    println!("کلید کنسول ثبت‌شده پاک شد؛ برای ثبت مجدد به کد جدید نیاز است.");
+    println!("The enrolled console key was cleared; enroll again with a new code.");
     Ok(())
 }
 
 fn install_service(config_path: &PathBuf, code: Option<&str>) -> anyhow::Result<()> {
     if !win::is_elevated() {
-        anyhow::bail!("برای نصب سرویس، خط فرمان را با دسترسی مدیر اجرا کنید.");
+        anyhow::bail!("Run the command prompt as administrator to install the service.");
     }
     if let Some(code) = code {
         enroll(config_path, code)?;
     }
-    let exe = std::env::current_exe().context("مسیر فایل اجرایی شناسایی نشد")?;
+    let exe = std::env::current_exe().context("could not resolve the executable path")?;
     let args = format!("--config \"{}\"", config_path.display());
     win::service::install(&exe, &args).map_err(anyhow::Error::msg)?;
     win::service::start().map_err(anyhow::Error::msg)?;
-    println!("سرویس «{}» نصب و راه‌اندازی شد.", win::service::SERVICE_DISPLAY_FA);
+    println!("Service \"{}\" installed and started.", win::service::SERVICE_DISPLAY_FA);
     Ok(())
 }
 
 fn uninstall_service() -> anyhow::Result<()> {
     if !win::is_elevated() {
-        anyhow::bail!("برای حذف سرویس، خط فرمان را با دسترسی مدیر اجرا کنید.");
+        anyhow::bail!("Run the command prompt as administrator to remove the service.");
     }
     win::service::uninstall().map_err(anyhow::Error::msg)?;
-    println!("سرویس حذف شد.");
+    println!("Service removed.");
     Ok(())
 }
 
@@ -230,7 +230,7 @@ fn capture_command(out: &PathBuf) -> anyhow::Result<()> {
     let shot = win::capture_primary_thumbnail(960, 70)?;
     std::fs::write(out, &shot.jpeg)?;
     println!(
-        "تصویر {}×{} ذخیره شد: {} ({})",
+        "Saved a {}×{} image: {} ({})",
         shot.width,
         shot.height,
         out.display(),
@@ -267,7 +267,7 @@ fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
         .with_ansi(false)
         .with_target(false)
         .init();
-    info!(path = %log_path.display(), "گزارش‌گیری آغاز شد");
+    info!(path = %log_path.display(), "logging started");
     Ok(())
 }
 
@@ -296,11 +296,11 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
         let capabilities = Arc::new(win::detect());
 
         audit.append(
-            "عامل",
+            "Agent",
             AuditAction::AgentStarted,
             Some(&identity.device_id().to_hex()),
             &format!(
-                "نسخه {} — سازگاری {} — تصویربرداری {}",
+                "version {} — compatible {} — capture {}",
                 env!("CARGO_PKG_VERSION"),
                 capabilities.profile.as_str(),
                 capabilities.capture.as_str()
@@ -319,7 +319,7 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             warn!(
                 os = %capabilities.os.name,
                 build = capabilities.os.build,
-                "این نسخه ویندوز پشتیبانی نمی‌شود؛ امکانات پایه فعال می‌ماند"
+                "This Windows version is not supported; core features stay available"
             );
         }
 
@@ -364,8 +364,8 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
                 capabilities: capabilities.capability_strings(),
             };
             match spawn_announcer(announcer, announcement) {
-                Ok(_handle) => info!("اعلام حضور در شبکه آغاز شد"),
-                Err(err) => warn!(%err, "آغاز اعلام حضور ناموفق بود؛ اتصال دستی ممکن است"),
+                Ok(_handle) => info!("presence announcement started"),
+                Err(err) => warn!(%err, "could not announce presence; manual connect may be needed"),
             }
         }
 
@@ -373,8 +373,8 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
         let bind = SocketAddr::from(([0, 0, 0, 0], config.session_port));
         let listener = TcpListener::bind(bind)
             .await
-            .with_context(|| format!("شنود روی {bind} ناموفق بود"))?;
-        info!(%bind, "عامل آماده است");
+            .with_context(|| format!("Could not listen on {bind}"))?;
+        info!(%bind, "agent ready");
 
         let context = AgentContext {
             identity: identity.clone(),
@@ -392,14 +392,14 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             let (stream, peer) = match listener.accept().await {
                 Ok(pair) => pair,
                 Err(err) => {
-                    error!(%err, "پذیرش اتصال ناموفق بود");
+                    error!(%err, "could not accept the connection");
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
                 }
             };
             let now = std::time::Instant::now();
             if !limiter.allow(peer.ip(), now) {
-                warn!(%peer, "اتصال به دلیل تلاش‌های ناموفق رد شد");
+                warn!(%peer, "connection rejected after repeated failures");
                 continue;
             }
             let context = context.clone();
@@ -407,7 +407,7 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
                 match handle_session(stream, peer, context).await {
                     Ok(()) => {}
                     Err(err) => {
-                        warn!(%peer, %err, "نشست پایان یافت");
+                        warn!(%peer, %err, "session ended");
                     }
                 }
             });
@@ -446,7 +446,7 @@ async fn handle_session(
                 _ => AuditAction::AuthFailure,
             };
             let _ = context.audit.append(
-                "شبکه",
+                "Network",
                 action,
                 None,
                 &format!("{peer} — {err}"),
@@ -456,12 +456,12 @@ async fn handle_session(
     };
 
     if established.enrolled_now {
-        info!(%peer, "کنسول جدید ثبت شد");
+        info!(%peer, "new console enrolled");
         let _ = context.audit.append(
-            "کنسول",
+            "Console",
             AuditAction::AgentEnrolled,
             Some(&established.peer.device_id.to_hex()),
-            &format!("ثبت از {peer}"),
+            &format!("enrolled from {peer}"),
         );
     }
 
@@ -471,7 +471,7 @@ async fn handle_session(
         &console_name,
         AuditAction::SessionOpened,
         Some(&console_id.to_hex()),
-        &format!("از {peer}"),
+        &format!("from {peer}"),
     );
     let sessions = context.sessions.fetch_add(1, Ordering::Relaxed) + 1;
     crate::tray::set_sessions(sessions);
@@ -510,7 +510,7 @@ async fn handle_session(
                     ts_ms: now_ms(),
                 };
                 let _ = context.audit.append(
-                    "دانش‌آموز",
+                    "Student",
                     AuditAction::InteractiveReplied,
                     Some(&context.identity.device_id().to_hex()),
                     &format!("{} — {:?}", message.kind.label_fa(), message.choice),
@@ -554,7 +554,7 @@ async fn handle_session(
                                 let receiver = opened.receiver;
                                 let detail = if opened.resume_from > 0 {
                                     format!(
-                                        "{} ({}) — ازسرگیری از {}",
+                                        "{} ({}) — resuming from {}",
                                         receiver.name,
                                         offer.size,
                                         netsupp_core::persian::format_bytes_fa(opened.resume_from)
@@ -563,7 +563,7 @@ async fn handle_session(
                                     format!("{} ({})", receiver.name, offer.size)
                                 };
                                 let _ = context.audit.append(
-                                    "کنسول",
+                                    "Console",
                                     AuditAction::FileTransferStarted,
                                     Some(&context.identity.device_id().to_hex()),
                                     &detail,
@@ -588,7 +588,7 @@ async fn handle_session(
                             }
                             Err(reason) => {
                                 let _ = context.audit.append(
-                                    "کنسول",
+                                    "Console",
                                     AuditAction::FileTransferFailed,
                                     Some(&context.identity.device_id().to_hex()),
                                     &format!("{} — {reason}", offer.name),
@@ -606,7 +606,7 @@ async fn handle_session(
                     Message::FileChunk(chunk) => {
                         let failure = match receiving.as_mut() {
                             Some(receiver) => receiver.write_chunk(&chunk).await.err(),
-                            None => Some("انتقال فعالی وجود ندارد".to_string()),
+                            None => Some("No transfer is running".to_string()),
                         };
                         if let Some(reason) = failure {
                             if let Some(receiver) = receiving.take() {
@@ -614,7 +614,7 @@ async fn handle_session(
                                 let name = receiver.name.clone();
                                 receiver.abort().await;
                                 let _ = context.audit.append(
-                                    "کنسول",
+                                    "Console",
                                     AuditAction::FileTransferFailed,
                                     Some(&context.identity.device_id().to_hex()),
                                     &format!("{name} — {reason}"),
@@ -630,7 +630,7 @@ async fn handle_session(
                             let _ = sender
                                 .send(Message::FileAbort(FileAbort {
                                     id: complete.id,
-                                    reason: "انتقال فعالی وجود ندارد".into(),
+                                    reason: "No transfer is running".into(),
                                 }))
                                 .await;
                             continue;
@@ -639,7 +639,7 @@ async fn handle_session(
                         match receiver.finish(&complete.sha256).await {
                             Ok(path) => {
                                 let _ = context.audit.append(
-                                    "کنسول",
+                                    "Console",
                                     AuditAction::FileTransferCompleted,
                                     Some(&context.identity.device_id().to_hex()),
                                     &format!("{name} → {}", path.display()),
@@ -648,7 +648,7 @@ async fn handle_session(
                             }
                             Err(reason) => {
                                 let _ = context.audit.append(
-                                    "کنسول",
+                                    "Console",
                                     AuditAction::FileTransferFailed,
                                     Some(&context.identity.device_id().to_hex()),
                                     &format!("{name} — {reason}"),
@@ -667,7 +667,7 @@ async fn handle_session(
                             let name = receiver.name.clone();
                             receiver.abort().await;
                             let _ = context.audit.append(
-                                "کنسول",
+                                "Console",
                                 AuditAction::FileTransferFailed,
                                 Some(&context.identity.device_id().to_hex()),
                                 &format!("{name} — {}", abort.reason),
@@ -688,15 +688,15 @@ async fn handle_session(
                                 ts_ms: now_ms(),
                             };
                             let _ = context.audit.append(
-                                "دانش‌آموز",
+                                "Student",
                                 AuditAction::InteractiveReplied,
                                 Some(&context.identity.device_id().to_hex()),
-                                &format!("پاسخ خودکار آزمون — {}", request.kind.label_fa()),
+                                &format!("Automatic quiz answer — {}", request.kind.label_fa()),
                             );
                             sender.send(Message::InteractiveReply(reply)).await?;
                         } else {
                             let _ = context.audit.append(
-                                "کنسول",
+                                "Console",
                                 AuditAction::InteractiveRequested,
                                 Some(&context.identity.device_id().to_hex()),
                                 &format!("{} — {}", request.kind.label_fa(), request.prompt),
@@ -707,7 +707,7 @@ async fn handle_session(
                     Message::Ticker(ticker) => {
                         crate::interactive::set_ticker(&ticker.text);
                         let _ = context.audit.append(
-                            "کنسول",
+                            "Console",
                             AuditAction::TickerUpdated,
                             Some(&context.identity.device_id().to_hex()),
                             &ticker.text,
@@ -717,19 +717,19 @@ async fn handle_session(
                         if frame.last {
                             crate::broadcast::dismiss();
                             crate::tray::set_broadcast(false);
-                            info!("پخش صفحه استاد پایان یافت");
+                            info!("teacher broadcast ended");
                         } else {
                             crate::tray::set_broadcast(true);
                             if !crate::broadcast::present(&frame.jpeg) {
-                                warn!("فریم پخش صفحه قابل رمزگشایی نبود");
+                                warn!("a broadcast frame could not be decoded");
                             }
                         }
                     }
                     Message::Error { message, .. } => {
-                        warn!(%message, "کنسول خطا گزارش کرد");
+                        warn!(%message, "console reported an error");
                     }
                     other => {
-                        tracing::debug!(kind = other.kind_fa(), "پیام نادیده‌گرفته شد");
+                        tracing::debug!(kind = other.kind_fa(), "message ignored");
                     }
                 }
             }
@@ -747,7 +747,7 @@ async fn handle_session(
             &console_name,
             AuditAction::FileTransferPaused,
             Some(&console_id.to_hex()),
-            &format!("{name} — قطع اتصال، آماده ازسرگیری"),
+            &format!("{name} — disconnected, ready to resume"),
         );
     }
     if control.active {
@@ -759,7 +759,7 @@ async fn handle_session(
             &console_name,
             AuditAction::ControlStopped,
             Some(&console_id.to_hex()),
-            &format!("پایان خودکار کنترل پس از {seconds} ثانیه"),
+            &format!("control ended automatically after {seconds} s"),
         );
     }
     // A session that ends while the class lock or the broadcast is up must not
@@ -777,7 +777,7 @@ async fn handle_session(
         &console_name,
         AuditAction::SessionClosed,
         Some(&console_id.to_hex()),
-        &format!("نشست با {peer} بسته شد"),
+        &format!("session with {peer} closed"),
     );
     session.close();
     Ok(())
@@ -823,7 +823,7 @@ async fn handle_command(
     let id = request.id;
     let audit_issued = |detail: &str| {
         let _ = context.audit.append(
-            "کنسول",
+            "Console",
             AuditAction::CommandIssued,
             Some(&context.identity.device_id().to_hex()),
             detail,
@@ -833,7 +833,7 @@ async fn handle_command(
     // Every command except read-only ones is gated by the administrator's
     // configuration and audited *before* execution.
     let outcome: Result<String, String> = match request.command {
-        AgentCommand::Ping => Ok("پاسخ داده شد".to_string()),
+        AgentCommand::Ping => Ok("answered".to_string()),
         AgentCommand::RequestInventory => {
             let inventory = win::inventory::collect();
             let report = InventoryReport {
@@ -850,7 +850,7 @@ async fn handle_command(
                 profile: context.capabilities.profile.as_str().to_string(),
             };
             match sender.send(Message::Inventory(report)).await {
-                Ok(()) => Ok("گزارش سخت‌افزار ارسال شد".to_string()),
+                Ok(()) => Ok("hardware inventory sent".to_string()),
                 Err(err) => Err(err.to_string()),
             }
         }
@@ -859,53 +859,53 @@ async fn handle_command(
             body,
             timeout_secs,
         } => {
-            audit_issued(&format!("نمایش پیام: {title}"));
+            audit_issued(&format!("Show message: {title}"));
             match tokio::task::spawn_blocking(move || {
                 win::actions::send_session_message(&title, &body, timeout_secs)
             })
             .await
             {
-                Ok(Ok(())) => Ok("پیام نمایش داده شد".to_string()),
+                Ok(Ok(())) => Ok("message displayed".to_string()),
                 Ok(Err(err)) => Err(err),
                 Err(err) => Err(err.to_string()),
             }
         }
         AgentCommand::LockSession => {
             if !context.config.allow_admin_commands {
-                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+                Err("Management commands are disabled in this device's settings".into())
             } else {
-                audit_issued("قفل نشست");
-                win::actions::lock_workstation().map(|()| "نشست قفل شد".to_string())
+                audit_issued("lock session");
+                win::actions::lock_workstation().map(|()| "session locked".to_string())
             }
         }
         AgentCommand::Logoff => {
             if !context.config.allow_admin_commands {
-                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+                Err("Management commands are disabled in this device's settings".into())
             } else {
-                audit_issued("خروج کاربر");
-                win::actions::logoff().map(|()| "کاربر از سیستم خارج می‌شود".to_string())
+                audit_issued("user logoff");
+                win::actions::logoff().map(|()| "the user is being logged off".to_string())
             }
         }
         AgentCommand::Shutdown { delay_secs } => {
             if !context.config.allow_admin_commands {
-                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+                Err("Management commands are disabled in this device's settings".into())
             } else {
-                audit_issued("خاموش کردن دستگاه");
+                audit_issued("shut down the device");
                 if delay_secs > 0 {
                     tokio::time::sleep(Duration::from_secs(delay_secs as u64)).await;
                 }
-                win::actions::shutdown().map(|()| "دستگاه خاموش می‌شود".to_string())
+                win::actions::shutdown().map(|()| "the device is shutting down".to_string())
             }
         }
         AgentCommand::Restart { delay_secs } => {
             if !context.config.allow_admin_commands {
-                Err("فرمان‌های مدیریتی در تنظیمات این دستگاه غیرفعال است".into())
+                Err("Management commands are disabled in this device's settings".into())
             } else {
-                audit_issued("راه‌اندازی مجدد دستگاه");
+                audit_issued("restart the device");
                 if delay_secs > 0 {
                     tokio::time::sleep(Duration::from_secs(delay_secs as u64)).await;
                 }
-                win::actions::restart().map(|()| "دستگاه راه‌اندازی مجدد می‌شود".to_string())
+                win::actions::restart().map(|()| "the device is restarting".to_string())
             }
         }
         AgentCommand::StartScreenWatch {
@@ -914,9 +914,9 @@ async fn handle_command(
             quality,
         } => {
             if !context.config.allow_screen_monitoring {
-                Err("نمایش صفحه در تنظیمات این دستگاه غیرفعال است".into())
+                Err("Screen viewing is disabled in this device's settings".into())
             } else {
-                audit_issued("آغاز پایش صفحه");
+                audit_issued("screen watch started");
                 if let Some(previous) = watch.take() {
                     previous.stop();
                 }
@@ -932,20 +932,20 @@ async fn handle_command(
                 if context.config.activity_notifications {
                     let _ = tokio::task::spawn_blocking(|| {
                         win::actions::send_session_message(
-                            "پایش صفحه",
-                            "این رایانه اکنون توسط استاد مشاهده می‌شود.",
+                            "Screen viewing",
+                            "This computer is now visible to the teacher.",
                             4,
                         )
                     })
                     .await;
                 }
                 let _ = context.audit.append(
-                    "کنسول",
+                    "Console",
                     AuditAction::ScreenWatchStarted,
                     Some(&context.identity.device_id().to_hex()),
-                    "پایش صفحه آغاز شد",
+                    "screen watch started",
                 );
-                Ok("پایش صفحه آغاز شد".to_string())
+                Ok("Screen viewing started".to_string())
             }
         }
         AgentCommand::StopScreenWatch => {
@@ -953,33 +953,33 @@ async fn handle_command(
                 previous.stop();
             }
             let _ = context.audit.append(
-                "کنسول",
+                "Console",
                 AuditAction::ScreenWatchStopped,
                 Some(&context.identity.device_id().to_hex()),
-                "پایش صفحه پایان یافت",
+                "screen watch ended",
             );
-            Ok("پایش صفحه پایان یافت".to_string())
+            Ok("Screen viewing ended".to_string())
         }
         AgentCommand::ShowOverlay { title, body } => {
-            audit_issued(&format!("قفل کلاس: {title}"));
+            audit_issued(&format!("Class lock: {title}"));
             crate::overlay::show(&title, &body);
-            Ok("پوشش تمام‌صفحه نمایش داده شد".to_string())
+            Ok("Full-screen overlay shown".to_string())
         }
         AgentCommand::DismissOverlay => {
             crate::overlay::dismiss();
-            Ok("پوشش تمام‌صفحه برداشته شد".to_string())
+            Ok("Full-screen overlay removed".to_string())
         }
         AgentCommand::MuteAudio { mute } => {
             audit_issued(if mute {
-                "بی‌صدا کردن صدای دستگاه"
+                "muting device audio"
             } else {
-                "فعال کردن صدای دستگاه"
+                "unmuting device audio"
             });
             match tokio::task::spawn_blocking(move || win::actions::set_system_mute(mute)).await {
                 Ok(Ok(())) => Ok(if mute {
-                    "صدای دستگاه بی‌صدا شد".to_string()
+                    "Device audio muted".to_string()
                 } else {
-                    "صدای دستگاه فعال شد".to_string()
+                    "Device audio unmuted".to_string()
                 }),
                 Ok(Err(err)) => Err(err),
                 Err(err) => Err(err.to_string()),
@@ -992,7 +992,7 @@ async fn handle_command(
         Err(detail) => (false, detail),
     };
     let _ = context.audit.append(
-        "کنسول",
+        "Console",
         if ok {
             AuditAction::CommandSucceeded
         } else {
@@ -1048,15 +1048,15 @@ async fn apply_control_session(
     if session.active {
         if !context.config.allow_remote_control {
             let _ = context.audit.append(
-                "کنسول",
+                "Console",
                 AuditAction::ControlRejected,
                 Some(&device),
-                "کنترل از راه دور در تنظیمات این دستگاه غیرفعال است",
+                "Remote control is disabled in this device's settings",
             );
             let _ = sender
                 .send(Message::Notice {
                     level: netsupp_protocol::NoticeLevel::Warning,
-                    text: "کنترل از راه دور روی این دستگاه غیرفعال است".into(),
+                    text: "Remote control is disabled on this device".into(),
                 })
                 .await;
             return;
@@ -1069,12 +1069,12 @@ async fn apply_control_session(
         control.ack_counter = 0;
         win::input::post_layout_to_foreground(session.layout_hkl);
         let _ = context.audit.append(
-            "کنسول",
+            "Console",
             AuditAction::ControlStarted,
             Some(&device),
-            &format!("{} — چیدمان 0x{:08X}", session.mode.label_fa(), session.layout_hkl),
+            &format!("{} — layout 0x{:08X}", session.mode.label_fa(), session.layout_hkl),
         );
-        tracing::info!(mode = session.mode.as_str(), "نشست کنترل آغاز شد");
+        tracing::info!(mode = session.mode.as_str(), "control session started");
     } else {
         if control.active {
             let seconds = control.started_at.map(|t| t.elapsed().as_secs()).unwrap_or(0);
@@ -1084,10 +1084,10 @@ async fn apply_control_session(
             let _ = tokio::task::spawn_blocking(win::input::release_all).await;
             drop(guard);
             let _ = context.audit.append(
-                "کنسول",
+                "Console",
                 AuditAction::ControlStopped,
                 Some(&device),
-                &format!("{} — {seconds} ثانیه", control.mode.label_fa()),
+                &format!("{} — {seconds} s", control.mode.label_fa()),
             );
         }
         control.active = false;
@@ -1107,7 +1107,7 @@ async fn apply_input_batch(
             seq: batch.seq,
             applied: 0,
             ts_ms,
-            error: Some("نشست کنترل فعال نیست".into()),
+            error: Some("No control session is active".into()),
         };
     }
     if batch.events.len() > 256 {
@@ -1115,7 +1115,7 @@ async fn apply_input_batch(
             seq: batch.seq,
             applied: 0,
             ts_ms,
-            error: Some("دسته ورودی بیش از حد بزرگ است".into()),
+            error: Some("That input batch is too large".into()),
         };
     }
     if context.config.input_test_mode {
@@ -1136,7 +1136,7 @@ async fn apply_input_batch(
     match report {
         Ok(report) => {
             if let Some(error) = &report.error {
-                tracing::warn!(%error, "تزریق ورودی ناموفق بود");
+                tracing::warn!(%error, "input injection failed");
             }
             InputAck {
                 seq: batch.seq,
@@ -1194,24 +1194,24 @@ impl ScreenWatch {
                         };
                         if !sender.send_droppable(Message::ScreenFrame(frame)) {
                             // The link is saturated; skipping is correct.
-                            tracing::trace!("قاب تصویر حذف شد");
+                            tracing::trace!("frame dropped");
                         }
                     }
                     Ok(Err(err)) => {
                         failures += 1;
-                        warn!(%err, "گرفتن تصویر ناموفق بود");
+                        warn!(%err, "could not capture the screen");
                         if failures >= 10 {
                             let _ = context.audit.append(
-                                "عامل",
+                                "Agent",
                                 AuditAction::ScreenWatchStopped,
                                 None,
-                                &format!("توقف پایش پس از خطاهای پی‌درپی: {err}"),
+                                &format!("Stopped watching after repeated errors: {err}"),
                             );
                             break;
                         }
                     }
                     Err(err) => {
-                        warn!(%err, "وظیفه تصویربرداری ناموفق بود");
+                        warn!(%err, "capture task failed");
                         break;
                     }
                 }

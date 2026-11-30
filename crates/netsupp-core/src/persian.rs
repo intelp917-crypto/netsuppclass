@@ -72,6 +72,23 @@ pub fn format_duration_en(total_seconds: u64) -> String {
     }
 }
 
+/// `1.4 GB`, `812 KB` — the same spans as `format_bytes_fa`, for the English UI.
+pub fn format_bytes_en(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 /// `۲ ساعت و ۵ دقیقه`
 pub fn format_duration_fa(total_seconds: u64) -> String {
     let days = total_seconds / 86_400;

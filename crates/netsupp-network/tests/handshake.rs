@@ -70,7 +70,7 @@ async fn agent_accepts_handshake_and_serves_a_command() {
             stream,
             &agent_id,
             agent_trust_for_task.as_ref(),
-            &ServerOptions::new("کنسول آزمایشگاه"),
+            &ServerOptions::new("Lab console"),
         )
         .await
         .expect("agent handshake");
@@ -86,7 +86,7 @@ async fn agent_accepts_handshake_and_serves_a_command() {
                         .send(Message::CommandResult(CommandResult {
                             id: request.id,
                             ok: true,
-                            detail: "انجام شد".into(),
+                            detail: "done".into(),
                         }))
                         .await
                         .unwrap();
@@ -103,7 +103,7 @@ async fn agent_accepts_handshake_and_serves_a_command() {
     let console_trust = Arc::new(TestTrust::default());
     *console_trust.code.lock().unwrap() = Some("ABC123".into());
 
-    let mut options = ClientOptions::new("کنسول استاد");
+    let mut options = ClientOptions::new("Teacher console");
     options.enrollment_code = Some("ABC123".into());
     options.expected_device = Some(agent_device);
 
@@ -155,14 +155,14 @@ async fn wrong_enrollment_code_is_rejected() {
             stream,
             &agent_id,
             agent_trust_task.as_ref(),
-            &ServerOptions::new("کنسول"),
+            &ServerOptions::new("Console"),
         )
         .await;
     });
 
     let console_trust = Arc::new(TestTrust::default());
     *console_trust.code.lock().unwrap() = Some("WRONG1".into());
-    let mut options = ClientOptions::new("کنسول");
+    let mut options = ClientOptions::new("Console");
     options.enrollment_code = Some("WRONG1".into());
 
     let result = connect(addr, &console_id, console_trust.as_ref(), &options).await;
@@ -208,7 +208,7 @@ async fn pinned_peers_reconnect_without_a_code() {
             session.close();
         });
 
-        let mut options = ClientOptions::new("کنسول");
+        let mut options = ClientOptions::new("Console");
         options.enrollment_code = Some("ABC123".into());
         options.expected_device = Some(agent_id.device_id());
         let (stream, established) = connect(addr, &console_id, console_trust.as_ref(), &options)
@@ -241,7 +241,7 @@ async fn pinned_peers_reconnect_without_a_code() {
         session.close();
     });
 
-    let mut options = ClientOptions::new("کنسول");
+    let mut options = ClientOptions::new("Console");
     options.expected_device = Some(agent_id.device_id());
     let (stream, established) = connect(addr, &console_id, console_trust.as_ref(), &options)
         .await
@@ -275,7 +275,7 @@ async fn changed_agent_key_is_refused() {
         let _ = accept(stream, &agent, agent_trust.as_ref(), &ServerOptions::new("c")).await;
     });
 
-    let mut options = ClientOptions::new("کنسول");
+    let mut options = ClientOptions::new("Console");
     options.enrollment_code = Some("ABC123".into());
     options.expected_device = Some(agent_device);
     let result = connect(addr, &console_id, console_trust.as_ref(), &options).await;

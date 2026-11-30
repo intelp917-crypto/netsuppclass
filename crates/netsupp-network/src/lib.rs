@@ -44,25 +44,25 @@ use netsupp_security::SecurityError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetworkError {
-    #[error("خطای شبکه: {0}")]
+    #[error("Network error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("خطای پروتکل: {0}")]
+    #[error("Protocol error: {0}")]
     Protocol(#[from] ProtocolError),
-    #[error("خطای امنیتی: {0}")]
+    #[error("Security error: {0}")]
     Security(#[from] SecurityError),
-    #[error("احراز هویت ناموفق بود: {0}")]
+    #[error("Authentication failed: {0}")]
     HandshakeRejected(String),
-    #[error("دستگاه هنوز ثبت نشده است؛ کد ثبت را در کنسول وارد کنید")]
+    #[error("This device is not enrolled yet; type the class code from the console")]
     EnrollmentRequired,
-    #[error("کد ثبت نامعتبر است")]
+    #[error("Invalid class code")]
     BadEnrollmentCode,
-    #[error("کلید عمومی دستگاه با کلید ثبت‌شده مطابقت ندارد")]
+    #[error("The device public key does not match the enrolled key")]
     TrustMismatch,
-    #[error("نسخه پروتکل پشتیبانی نمی‌شود (دستگاه: {peer})")]
+    #[error("Unsupported protocol version (device: {peer})")]
     VersionMismatch { peer: u16 },
-    #[error("نشست بسته شده است")]
+    #[error("The session is closed")]
     Closed,
-    #[error("مهلت زمانی به پایان رسید")]
+    #[error("Timed out")]
     Timeout,
 }
 

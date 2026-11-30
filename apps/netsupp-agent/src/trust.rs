@@ -109,7 +109,7 @@ impl AgentTrust {
             Err(err) => {
                 // Never block enrollment because the config file is unreadable;
                 // the in-memory code is still cleared, which is what matters.
-                tracing::warn!(%err, "بازنویسی پیکربندی پس از ثبت دستگاه ناموفق بود");
+                tracing::warn!(%err, "could not rewrite the configuration after enrollment");
             }
         }
         Ok(())
@@ -180,13 +180,13 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 /// Identity + trust summary for `netsupp-agent status`.
 pub fn describe(identity: &Identity, trust: &AgentTrust) -> String {
     format!(
-        "شناسه دستگاه: {}\nکلید عمومی: {}\nوضعیت ثبت: {}",
+        "Device id: {}\nPublic key: {}\nEnrollment: {}",
         identity.device_id().short_hex(),
         netsupp_security::identity::hex(&identity.public_key_bytes())[..16].to_string(),
         if trust.is_enrolled() {
-            "ثبت‌شده برای یک کنسول"
+            "enrolled with a console"
         } else {
-            "ثبت‌نشده (در انتظار کد ثبت)"
+            "not enrolled (waiting for a class code)"
         }
     )
 }

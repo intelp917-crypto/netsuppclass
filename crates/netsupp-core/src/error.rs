@@ -6,21 +6,21 @@ pub type Result<T> = std::result::Result<T, CoreError>;
 
 #[derive(Debug, Error)]
 pub enum CoreError {
-    #[error("شناسه نامعتبر است: {0}")]
+    #[error("Invalid identifier: {0}")]
     InvalidId(String),
 
-    #[error("خطای مولد اعداد تصادفی: {0}")]
+    #[error("Random number generator error: {0}")]
     Random(String),
 
-    #[error("خطای ورودی/خروجی: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("خطای قالب‌بندی داده: {0}")]
+    #[error("Data format error: {0}")]
     Serde(#[from] serde_json::Error),
 
-    #[error("پیکربندی نامعتبر است: {0}")]
+    #[error("Invalid configuration: {0}")]
     Config(String),
 
-    #[error("تاریخ میلادی نامعتبر است: {0}")]
+    #[error("Invalid Gregorian date: {0}")]
     InvalidDate(String),
 }

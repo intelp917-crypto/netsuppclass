@@ -94,7 +94,7 @@ impl TrustStore for ConsoleTrust {
             self.store
                 .upsert_discovered(&netsupp_storage::DiscoveryRecord {
                     device_id: &id,
-                    display_name: "دستگاه تازه",
+                    display_name: "New device",
                     os_name: "",
                     os_build: 0,
                     arch: "",

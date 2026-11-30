@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    ساخت بسته نصب نت‌ساپ کلاس (عامل + کنسول + نصب‌کننده بومی).
+    Build the NetSupp Classroom install package (agent + console + native installer).
 
 .DESCRIPTION
-    نسخه release را می‌سازد و در dist\NetSupp-Setup-<version>\ کنار هم می‌گذارد:
-    netsupp-setup.exe (نصب‌کننده بومی، بدون PowerShell و بدون پنجره کنسول)،
-    netsupp-agent.exe، netsupp-console.exe، netsupp.ico و نشان دانشگاه.
-    در پایان یک ZIP و — اگر IExpress در دسترس باشد — یک فایل تک‌فایلی
-    NetSuppClassroom-Setup.exe می‌سازد.
+    Builds the release and lays it out in dist\NetSupp-Setup-<version>:
+    netsupp-setup.exe (native installer, no PowerShell, no console window),
+    netsupp-agent.exe, netsupp-console.exe, netsupp.ico and the institute mark.
+    Finally a ZIP and — when IExpress is available — a single-file
+    NetSuppClassroom-Setup.exe.
 
 .EXAMPLE
     .\installers\build-setup.ps1
@@ -25,13 +25,13 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 if (-not $SkipBuild) {
-    Write-Host 'ساخت نسخه release…'
+    Write-Host 'Building the release…'
     # A running copy would lock the target\release binary (Access is denied).
     Get-Process netsupp-console, netsupp-agent, netsupp-setup -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
     cargo build --release -p netsupp-console -p netsupp-agent -p netsupp-setup
-    if ($LASTEXITCODE -ne 0) { throw 'ساخت release ناموفق بود.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The release build failed.' }
 }
 
 $version = (Select-String -Path 'Cargo.toml' -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
@@ -49,36 +49,36 @@ $files = @(
     @{ Source = 'National_University_of_Skills.png'; Name = 'National_University_of_Skills.png' }
 )
 foreach ($file in $files) {
-    if (-not (Test-Path $file.Source)) { throw "فایل ورودی پیدا نشد: $($file.Source)" }
+    if (-not (Test-Path $file.Source)) { throw "Input file not found: $($file.Source)" }
     Copy-Item $file.Source (Join-Path $dist $file.Name) -Force
 }
 
 $guide = @"
-نت‌ساپ کلاس — بسته نصب
-دانشگاه ملی مهارت
+NetSupp Classroom — install package
+National University of Skills
 
-روش نصب
-  1) netsupp-setup.exe را اجرا کنید. ویندوز مستقیماً دسترسی مدیر می‌خواهد؛
-     هیچ پنجره PowerShell یا cmd باز نمی‌شود.
-  2) نقش این رایانه را انتخاب کنید:
-       - «استاد»: کنسول مدیریت کلاس.
-       - «دانش‌آموز»: کد ثبت شش‌نویسی کلاس را از کنسول استاد بگیرید و وارد کنید.
-  3) «نصب» را بزنید.
+How to install
+  1) Run netsupp-setup.exe. Windows asks for administrator rights directly;
+     no PowerShell or cmd window opens.
+  2) Choose what this computer does:
+       - Teacher: the class console.
+       - Student: get the six-character class code from the teacher console and type it in.
+  3) Press Install.
 
-نصب بی‌صدا (تصویرسازی آزمایشگاه)
+Silent install (lab imaging)
   netsupp-setup.exe --role student --code ABC123 --silent
   netsupp-setup.exe --role teacher --silent
 
-حذف
-  از «برنامه‌ها و ویژگی‌ها» یا:
+Uninstall
+  From Apps & features, or:
   netsupp-setup.exe --uninstall
   netsupp-setup.exe --uninstall --purge --silent
 
-نکته‌ها
-  * نقش دانش‌آموز پنجره ندارد؛ فقط یک آیکون در سینی سیستم است.
-  * نگهبان سامانه‌ای در صورت بسته‌شدن عامل، آن را دوباره اجرا می‌کند.
-  * میان‌برها با نام فارسی درست ساخته می‌شوند (بدون ????).
-  * برای قفل کامل ورودی صفحه‌کلید به درایور امضاشده نیاز است (نسخه بعد).
+Notes
+  * The student role has no window; it is one icon in the system tray.
+  * The system watchdog restarts the agent if it is closed.
+  * Shortcuts get the real product name (no ????).
+  * Fully blocking keyboard input needs a signed driver (next release).
 "@
 Set-Content -Path (Join-Path $dist 'README-SETUP.txt') -Value $guide -Encoding UTF8
 Copy-Item 'README.md' $dist -Force
@@ -88,12 +88,12 @@ Get-ChildItem $dist -File | Select-Object Name, @{n = 'MB'; e = { [math]::Round(
 $zip = Join-Path $root "dist\$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$dist\*" -DestinationPath $zip
-Write-Host "بسته آماده است: $zip" -ForegroundColor Green
+Write-Host "Package ready: $zip" -ForegroundColor Green
 
 if ($Exe) {
     $iexpress = Get-Command iexpress.exe -ErrorAction SilentlyContinue
     if (-not $iexpress) {
-        Write-Warning 'IExpress در این ویندوز پیدا نشد؛ فقط پوشه و ZIP ساخته شد.'
+        Write-Warning 'IExpress was not found on this Windows; only the folder and ZIP were built.'
         exit 0
     }
     $target = Join-Path $root 'dist\NetSuppClassroom-Setup.exe'
@@ -138,8 +138,8 @@ $($sources -join "`r`n")
     Start-Sleep -Seconds 2
     Remove-Item $sed -Force -ErrorAction SilentlyContinue
     if (Test-Path $target) {
-        Write-Host "فایل نصب تک‌فایلی آماده است: $target" -ForegroundColor Green
+        Write-Host "Single-file installer ready: $target" -ForegroundColor Green
     } else {
-        Write-Warning 'ساخت فایل تک‌فایلی با IExpress ناموفق بود؛ از netsupp-setup.exe داخل پوشه استفاده کنید.'
+        Write-Warning 'IExpress failed to build the single file; use netsupp-setup.exe from the folder.'
     }
 }

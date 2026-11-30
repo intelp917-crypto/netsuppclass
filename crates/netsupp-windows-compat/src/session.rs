@@ -19,7 +19,7 @@ pub fn active_session_id() -> u32 {
 /// A service runs in session 0 and cannot read `USERNAME`, so `WTSQuerySessionInformationW`
 /// is the correct source. When nothing is logged in (locked lab machine at boot,
 /// or a remote-desktop-disconnected session) this returns an empty string and the
-/// console shows "بدون کاربر".
+/// console shows "no user".
 pub fn console_user() -> String {
     #[cfg(windows)]
     {
@@ -66,7 +66,7 @@ pub fn console_user() -> String {
 pub fn console_user_or_placeholder() -> String {
     let user = console_user();
     if user.trim().is_empty() {
-        "بدون کاربر".to_string()
+        "No user".to_string()
     } else {
         user
     }
@@ -83,7 +83,7 @@ mod tests {
         let display = console_user_or_placeholder();
         assert!(!display.is_empty());
         if user.is_empty() {
-            assert_eq!(display, "بدون کاربر");
+            assert_eq!(display, "No user");
         }
     }
 }

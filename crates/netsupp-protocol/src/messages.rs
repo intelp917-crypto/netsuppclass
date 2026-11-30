@@ -265,9 +265,9 @@ impl ControlMode {
 
     pub fn label_fa(self) -> &'static str {
         match self {
-            ControlMode::View => "فقط مشاهده",
-            ControlMode::Shared => "کنترل اشتراکی",
-            ControlMode::Full => "کنترل کامل",
+            ControlMode::View => "View only",
+            ControlMode::Shared => "Shared control",
+            ControlMode::Full => "Full control",
         }
     }
 }
@@ -379,10 +379,10 @@ impl InteractiveKind {
 
     pub fn label_fa(self) -> &'static str {
         match self {
-            InteractiveKind::Hand => "دست بلند",
-            InteractiveKind::Understood => "فهمیدم / نگرفتم",
-            InteractiveKind::Poll => "نظرسنجی",
-            InteractiveKind::Quiz => "تست برق‌آسا",
+            InteractiveKind::Hand => "Hand",
+            InteractiveKind::Understood => "Got it / Not yet",
+            InteractiveKind::Poll => "Poll",
+            InteractiveKind::Quiz => "Quick test",
         }
     }
 }
@@ -510,36 +510,36 @@ impl Message {
     /// Short Persian description used in logs and the audit trail.
     pub fn kind_fa(&self) -> &'static str {
         match self {
-            Message::Hello(_) => "درخواست اتصال",
-            Message::HelloAck(_) => "پاسخ اتصال",
-            Message::Enroll(_) => "درخواست ثبت دستگاه",
-            Message::EnrollAck { .. } => "نتیجه ثبت دستگاه",
-            Message::Auth(_) => "احراز هویت",
-            Message::AuthOk(_) => "تأیید احراز هویت",
-            Message::AuthFail { .. } => "شکست احراز هویت",
-            Message::Ping { .. } => "درخواست پاسخ‌دهی",
-            Message::Pong { .. } => "پاسخ پاسخ‌دهی",
-            Message::Health(_) => "گزارش سلامت",
-            Message::Inventory(_) => "گزارش سخت‌افزار",
-            Message::Command(_) => "فرمان مدیریتی",
-            Message::CommandResult(_) => "نتیجه فرمان",
-            Message::Chat(_) => "پیام",
-            Message::Notice { .. } => "اعلان",
-            Message::Broadcast(_) => "پخش صفحه استاد",
-            Message::ScreenFrame(_) => "تصویر صفحه",
-            Message::Input(_) => "رویداد ورودی",
-            Message::InputAck(_) => "تأیید ورودی",
-            Message::Control(_) => "نشست کنترل",
-            Message::FileOffer(_) => "پیشنهاد فایل",
-            Message::FileAccept(_) => "پذیرش فایل",
-            Message::FileResume(_) => "ازسرگیری فایل",
-            Message::FileChunk(_) => "قطعه فایل",
-            Message::FileComplete(_) => "پایان فایل",
-            Message::FileAbort(_) => "لغو انتقال فایل",
-            Message::Interactive(_) => "درخواست تعامل کلاسی",
-            Message::InteractiveReply(_) => "پاسخ دانش‌آموز",
-            Message::Ticker(_) => "تیکر کلاس",
-            Message::Error { .. } => "خطا",
+            Message::Hello(_) => "connection request",
+            Message::HelloAck(_) => "connection reply",
+            Message::Enroll(_) => "device enrollment request",
+            Message::EnrollAck { .. } => "device enrollment result",
+            Message::Auth(_) => "authentication",
+            Message::AuthOk(_) => "authentication accepted",
+            Message::AuthFail { .. } => "authentication failed",
+            Message::Ping { .. } => "keepalive request",
+            Message::Pong { .. } => "keepalive reply",
+            Message::Health(_) => "health report",
+            Message::Inventory(_) => "hardware inventory",
+            Message::Command(_) => "management command",
+            Message::CommandResult(_) => "command result",
+            Message::Chat(_) => "message",
+            Message::Notice { .. } => "notice",
+            Message::Broadcast(_) => "teacher screen broadcast",
+            Message::ScreenFrame(_) => "screen frame",
+            Message::Input(_) => "input event",
+            Message::InputAck(_) => "input acknowledged",
+            Message::Control(_) => "control session",
+            Message::FileOffer(_) => "file offer",
+            Message::FileAccept(_) => "file accepted",
+            Message::FileResume(_) => "file resume",
+            Message::FileChunk(_) => "file chunk",
+            Message::FileComplete(_) => "file complete",
+            Message::FileAbort(_) => "file transfer aborted",
+            Message::Interactive(_) => "class interaction request",
+            Message::InteractiveReply(_) => "student reply",
+            Message::Ticker(_) => "class ticker",
+            Message::Error { .. } => "error",
         }
     }
 }
@@ -566,7 +566,7 @@ mod tests {
             Message::Hello(Hello {
                 protocol_version: 2,
                 device_id: device,
-                display_name: "آزمایشگاه ۱ — رایانه ۱۲".into(),
+                display_name: "Lab 1 — Computer 12".into(),
                 os: sample_os(),
                 agent_version: "0.2.0".into(),
                 build_number: "20261125.1".into(),
@@ -579,7 +579,7 @@ mod tests {
             Message::HelloAck(HelloAck {
                 protocol_version: 2,
                 console_id: device,
-                display_name: "کنسول استاد".into(),
+                display_name: "Teacher console".into(),
                 nonce: [3u8; 32],
                 public_key: vec![4u8; 32],
                 enrollment_required: true,
@@ -590,7 +590,7 @@ mod tests {
             Message::Enroll(EnrollProof { proof: vec![9u8; 32] }),
             Message::EnrollAck {
                 granted: true,
-                reason: "ثبت شد".into(),
+                reason: "enrolled".into(),
             },
             Message::Auth(AuthProof {
                 signature: vec![5u8; 64],
@@ -604,7 +604,7 @@ mod tests {
                 server_time_unix: 1_764_000_001,
             }),
             Message::AuthFail {
-                reason: "کد ثبت نامعتبر است".into(),
+                reason: "invalid class code".into(),
             },
             Message::Ping { ts_ms: 10 },
             Message::Pong { ts_ms: 11 },
@@ -640,25 +640,25 @@ mod tests {
             Message::Command(CommandRequest {
                 id: 7,
                 command: AgentCommand::ShowMessage {
-                    title: "پیام استاد".into(),
-                    body: "لطفاً تمرین ۳ را باز کنید".into(),
+                    title: "Teacher message".into(),
+                    body: "Please open exercise 3".into(),
                     timeout_secs: 20,
                 },
             }),
             Message::CommandResult(CommandResult {
                 id: 7,
                 ok: true,
-                detail: "انجام شد".into(),
+                detail: "done".into(),
             }),
             Message::Chat(ChatMessage {
                 id: 3,
-                from: "استاد".into(),
-                text: "سلام".into(),
+                from: "Teacher".into(),
+                text: "Hello".into(),
                 ts_unix: 1_764_000_003,
             }),
             Message::Notice {
                 level: NoticeLevel::Warning,
-                text: "آزمون تا ۵ دقیقه دیگر آغاز می‌شود".into(),
+                text: "The quiz starts in 5 minutes".into(),
             },
             Message::ScreenFrame(ScreenFrame {
                 seq: 1,
@@ -670,7 +670,7 @@ mod tests {
             }),
             Message::Error {
                 code: 401,
-                message: "دسترسی مجاز نیست".into(),
+                message: "Access is not allowed".into(),
             },
             Message::Input(InputBatch {
                 seq: 9,
@@ -702,7 +702,7 @@ mod tests {
             }),
             Message::FileOffer(FileOffer {
                 id: 11,
-                name: "تمرین ۳.pdf".into(),
+                name: "exercise-3.pdf".into(),
                 size: 5_242_880,
                 sha256: vec![9u8; 32],
             }),
@@ -727,12 +727,12 @@ mod tests {
             }),
             Message::FileAbort(FileAbort {
                 id: 11,
-                reason: "فضای دیسک کافی نیست".into(),
+                reason: "not enough disk space".into(),
             }),
             Message::Interactive(InteractiveRequest {
                 id: 21,
                 kind: InteractiveKind::Poll,
-                prompt: "کدام پروتکل لایه انتقال است؟".into(),
+                prompt: "Which protocol belongs to the transport layer?".into(),
                 options: vec!["TCP".into(), "UDP".into(), "ICMP".into()],
                 anonymous: true,
                 sent_ms: 1_764_000_006_000,
@@ -747,7 +747,7 @@ mod tests {
                 ts_ms: 1_764_000_006_120,
             }),
             Message::Ticker(Ticker {
-                text: "آزمون تا ۵ دقیقه دیگر آغاز می‌شود".into(),
+                text: "The quiz starts in 5 minutes".into(),
                 revision: 4,
             }),
         ]

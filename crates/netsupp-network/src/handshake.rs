@@ -195,7 +195,7 @@ where
         }
         other => {
             return Err(NetworkError::HandshakeRejected(format!(
-                "پاسخ نامنتظر از دستگاه: {}",
+                "Unexpected reply from the device: {}",
                 other.kind_fa()
             )));
         }
@@ -247,7 +247,7 @@ where
             }
             other => {
                 return Err(NetworkError::HandshakeRejected(format!(
-                    "پاسخ نامنتظر: {}",
+                    "Unexpected reply: {}",
                     other.kind_fa()
                 )));
             }
@@ -272,7 +272,7 @@ where
         Message::Error { message, .. } => return Err(NetworkError::HandshakeRejected(message)),
         other => {
             return Err(NetworkError::HandshakeRejected(format!(
-                "پاسخ نامنتظر: {}",
+                "Unexpected reply: {}",
                 other.kind_fa()
             )));
         }
@@ -285,7 +285,7 @@ where
         &auth_ok.signature,
     ) {
         return Err(NetworkError::HandshakeRejected(
-            "امضای دیجیتال دستگاه معتبر نیست".into(),
+            "The device signature is not valid".into(),
         ));
     }
 
@@ -304,7 +304,7 @@ where
     }
 
     let peer_public = X25519Public::from(<[u8; 32]>::try_from(auth_ok.ephemeral.as_slice())
-        .map_err(|_| NetworkError::HandshakeRejected("کلید موقت نامعتبر".into()))?);
+        .map_err(|_| NetworkError::HandshakeRejected("Invalid ephemeral key".into()))?);
     let shared = ephemeral_secret.diffie_hellman(&peer_public);
     let keys = SessionKeys::derive(shared.as_bytes(), &transcript);
 
@@ -340,7 +340,7 @@ where
         }
         other => {
             return Err(NetworkError::HandshakeRejected(format!(
-                "اولین پیام باید درخواست اتصال باشد، دریافت شد: {}",
+                "The first message must be a connection request, got: {}",
                 other.kind_fa()
             )));
         }
@@ -354,7 +354,7 @@ where
             &Message::Error {
                 code: 426,
                 message: format!(
-                    "نسخه پروتکل پشتیبانی نمی‌شود: {} (این ساخت {}.{} را می‌پذیرد؛ همه دستگاه‌ها را هم‌زمان به‌روز کنید)",
+                    "Unsupported protocol version: {} (this build accepts {}.{}; update every device together)",
                     hello.protocol_version,
                     protocol::MIN_SUPPORTED_VERSION,
                     protocol::PROTOCOL_VERSION
@@ -369,7 +369,7 @@ where
 
     if hello.public_key.len() != 32 {
         return Err(NetworkError::HandshakeRejected(
-            "کلید عمومی نامعتبر است".into(),
+            "Invalid public key".into(),
         ));
     }
 
@@ -391,12 +391,12 @@ where
             stream,
             &Message::Error {
                 code: 403,
-                message: "ثبت دستگاه جدید در حال حاضر غیرفعال است".into(),
+                message: "New device enrollment is disabled right now".into(),
             },
         )
         .await?;
         return Err(NetworkError::HandshakeRejected(
-            "ثبت دستگاه جدید غیرفعال است".into(),
+            "New device enrollment is disabled".into(),
         ));
     }
 
@@ -430,7 +430,7 @@ where
                         stream,
                         &Message::EnrollAck {
                             granted: false,
-                            reason: "کد ثبت نامعتبر است".into(),
+                            reason: "invalid class code".into(),
                         },
                     )
                     .await?;
@@ -440,7 +440,7 @@ where
                     stream,
                     &Message::EnrollAck {
                         granted: true,
-                        reason: "ثبت انجام شد".into(),
+                        reason: "enrolled".into(),
                     },
                 )
                 .await?;
@@ -450,7 +450,7 @@ where
             }
             other => {
                 return Err(NetworkError::HandshakeRejected(format!(
-                    "پاسخ نامنتظر: {}",
+                    "Unexpected reply: {}",
                     other.kind_fa()
                 )));
             }
@@ -464,7 +464,7 @@ where
         }
         other => {
             return Err(NetworkError::HandshakeRejected(format!(
-                "پاسخ نامنتظر: {}",
+                "Unexpected reply: {}",
                 other.kind_fa()
             )));
         }
@@ -474,12 +474,12 @@ where
         send_plain(
             stream,
             &Message::AuthFail {
-                reason: "امضای دیجیتال کنسول معتبر نیست".into(),
+                reason: "The console signature is not valid".into(),
             },
         )
         .await?;
         return Err(NetworkError::HandshakeRejected(
-            "امضای دیجیتال کنسول معتبر نیست".into(),
+            "The console signature is not valid".into(),
         ));
     }
 
@@ -511,7 +511,7 @@ where
     .await?;
 
     let peer_public = X25519Public::from(<[u8; 32]>::try_from(auth.ephemeral.as_slice())
-        .map_err(|_| NetworkError::HandshakeRejected("کلید موقت نامعتبر".into()))?);
+        .map_err(|_| NetworkError::HandshakeRejected("Invalid ephemeral key".into()))?);
     let shared = ephemeral_secret.diffie_hellman(&peer_public);
     let keys = SessionKeys::derive(shared.as_bytes(), &transcript);
 
@@ -545,7 +545,7 @@ where
 {
     let payload = protocol::encode_message(message)?;
     if payload.len() > protocol::MAX_PAYLOAD {
-        return Err(NetworkError::HandshakeRejected("پیام بیش از حد بزرگ".into()));
+        return Err(NetworkError::HandshakeRejected("That message is too large".into()));
     }
     let mut frame = Vec::with_capacity(protocol::HEADER_LEN + payload.len());
     protocol::encode_frame(message.channel(), 0, &payload, &mut frame)?;
@@ -563,7 +563,7 @@ where
     let mut header = [0u8; protocol::HEADER_LEN];
     stream.read_exact(&mut header).await?;
     if header[..4] != protocol::MAGIC {
-        return Err(NetworkError::HandshakeRejected("قاب نامعتبر".into()));
+        return Err(NetworkError::HandshakeRejected("Invalid frame".into()));
     }
     let version = u16::from_le_bytes([header[4], header[5]]);
     if !(protocol::MIN_SUPPORTED_VERSION..=protocol::PROTOCOL_VERSION).contains(&version) {
@@ -572,7 +572,7 @@ where
     let len = u32::from_le_bytes([header[8], header[9], header[10], header[11]]) as usize;
     if len > 64 * 1024 {
         return Err(NetworkError::HandshakeRejected(
-            "اندازه قاب در مرحله احراز هویت بیش از حد مجاز است".into(),
+            "The frame is too large for the authentication step".into(),
         ));
     }
     let mut payload = vec![0u8; len];

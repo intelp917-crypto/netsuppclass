@@ -4,7 +4,7 @@
 //! Windows' own `schtasks`, `netsh` and `taskkill`, always started with
 //! `CREATE_NO_WINDOW`, so the installer never shows a console window and never
 //! needs PowerShell. Shortcuts are written through `IShellLinkW` with UTF-16
-//! paths, which is what keeps a Persian name like «نت‌ساپ کلاس» intact instead
+//! paths, which is what keeps the product name intact instead
 //! of turning into `?????? ????`.
 
 use std::os::windows::ffi::OsStrExt;
@@ -98,9 +98,9 @@ pub fn relaunch_elevated(exe: &Path, args: &[String]) -> Result<i32, String> {
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }
-        .map_err(|err| format!("درخواست دسترسی مدیر انجام نشد: {err}"))?;
+        .map_err(|err| format!("The administrator request failed: {err}"))?;
     if info.hProcess.is_invalid() {
-        return Err("درخواست دسترسی مدیر لغو شد.".to_string());
+        return Err("The administrator request was declined.".to_string());
     }
     unsafe {
         WaitForSingleObject(info.hProcess, INFINITE);
@@ -117,7 +117,7 @@ fn output_of(program: &str, args: &[String]) -> Result<(bool, String), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| format!("اجرای {program} ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not run {program}: {err}"))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -157,34 +157,34 @@ pub fn create_shortcut(
 ) -> Result<(), String> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)
-            .map_err(|err| format!("ساخت میان‌بر ممکن نشد: {err}"))?;
+            .map_err(|err| format!("Could not create the shortcut: {err}"))?;
         let target_w = wide_path(target);
         link.SetPath(PCWSTR(target_w.as_ptr()))
-            .map_err(|err| format!("مسیر میان‌بر نامعتبر است: {err}"))?;
+            .map_err(|err| format!("Invalid shortcut path: {err}"))?;
         let args_w = wide(arguments);
         link.SetArguments(PCWSTR(args_w.as_ptr()))
-            .map_err(|err| format!("پارامترهای میان‌بر نامعتبر است: {err}"))?;
+            .map_err(|err| format!("Invalid shortcut arguments: {err}"))?;
         let dir_w = wide_path(workdir);
         link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
-            .map_err(|err| format!("پوشه کاری میان‌بر نامعتبر است: {err}"))?;
+            .map_err(|err| format!("Invalid shortcut working folder: {err}"))?;
         if let Some(icon) = icon {
             let icon_w = wide_path(icon);
             link.SetIconLocation(PCWSTR(icon_w.as_ptr()), 0)
-                .map_err(|err| format!("نماد میان‌بر نامعتبر است: {err}"))?;
+                .map_err(|err| format!("Invalid shortcut icon: {err}"))?;
         }
         let desc_w = wide(description);
         let _ = link.SetDescription(PCWSTR(desc_w.as_ptr()));
         let _ = link.SetShowCmd(SW_SHOWNORMAL);
         if let Some(parent) = lnk.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|err| format!("ساخت پوشه میان‌بر ممکن نشد: {err}"))?;
+                .map_err(|err| format!("Could not create the shortcut folder: {err}"))?;
         }
         let lnk_w = wide_path(lnk);
         let file: windows::Win32::System::Com::IPersistFile = link
             .cast()
-            .map_err(|err| format!("ذخیره میان‌بر ممکن نشد: {err}"))?;
+            .map_err(|err| format!("Could not save the shortcut: {err}"))?;
         file.Save(PCWSTR(lnk_w.as_ptr()), true)
-            .map_err(|err| format!("نوشتن میان‌بر «{}» ممکن نشد: {err}", lnk.display()))?;
+            .map_err(|err| format!("Could not write the shortcut \"{}\": {err}", lnk.display()))?;
         Ok(())
     }
 }
@@ -196,7 +196,7 @@ fn registry_set_string(key: HKEY, name: PCWSTR, value: &str) -> Result<(), Strin
     };
     let status = unsafe { RegSetValueExW(key, name, None, REG_SZ, Some(bytes)) };
     if status != ERROR_SUCCESS {
-        return Err(format!("نوشتن مقدار «{value}» در رجیستری ناموفق بود."));
+        return Err(format!("Could not write \"{value}\" to the registry."));
     }
     Ok(())
 }
@@ -205,7 +205,7 @@ fn registry_set_dword(key: HKEY, name: PCWSTR, value: u32) -> Result<(), String>
     let bytes = value.to_le_bytes();
     let status = unsafe { RegSetValueExW(key, name, None, REG_DWORD, Some(&bytes)) };
     if status != ERROR_SUCCESS {
-        return Err("نوشتن مقدار عددی در رجیستری ناموفق بود.".to_string());
+        return Err("Could not write a numeric registry value.".to_string());
     }
     Ok(())
 }
@@ -244,10 +244,10 @@ pub fn write_uninstall_entry(info: &UninstallInfo<'_>, machine: bool) -> Result<
         )
     };
     if status != ERROR_SUCCESS {
-        return Err("ثبت برنامه در فهرست «برنامه‌ها و ویژگی‌ها» ناموفق بود.".to_string());
+        return Err("Could not register the program in Apps & features.".to_string());
     }
     let result = (|| {
-        registry_set_string(key, w!("DisplayName"), &format!("نت‌ساپ کلاس — {}", info.label))?;
+        registry_set_string(key, w!("DisplayName"), &format!("NetSupp Classroom — {}", info.label))?;
         registry_set_string(key, w!("DisplayVersion"), info.version)?;
         registry_set_string(key, w!("Publisher"), info.publisher)?;
         registry_set_string(
@@ -308,7 +308,7 @@ pub fn register_watchdog(agent: &Path, data_dir: &Path, program_data: &Path) -> 
     let xml_path = program_data.join("NetSupp").join("watchdog.xml");
     if let Some(parent) = xml_path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|err| format!("ساخت پوشه داده ممکن نشد: {err}"))?;
+            .map_err(|err| format!("Could not create the data folder: {err}"))?;
     }
     let command = xml_escape(&agent.to_string_lossy());
     let arguments = xml_escape(&format!("watch --config \"{}\"", data_dir.display()));
@@ -368,7 +368,7 @@ pub fn register_watchdog(agent: &Path, data_dir: &Path, program_data: &Path) -> 
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     std::fs::write(&xml_path, &bytes)
-        .map_err(|err| format!("نوشتن تعریف وظیفه نگهبان ممکن نشد: {err}"))?;
+        .map_err(|err| format!("Could not write the watchdog task definition: {err}"))?;
 
     let create = run_hidden(
         "schtasks.exe",
@@ -382,7 +382,7 @@ pub fn register_watchdog(agent: &Path, data_dir: &Path, program_data: &Path) -> 
         ],
     );
     let _ = std::fs::remove_file(&xml_path);
-    create.map_err(|err| format!("ساخت وظیفه نگهبان ناموفق بود: {err}"))?;
+    create.map_err(|err| format!("Could not create the watchdog task: {err}"))?;
     let _ = run_hidden(
         "schtasks.exe",
         &["/run".into(), "/tn".into(), "NetSuppWatchdog".into()],
@@ -435,7 +435,7 @@ pub fn ensure_firewall_rule(name: &str, protocol: &str, port: u16) -> Result<(),
     if ok {
         Ok(())
     } else {
-        Err(format!("ساخت قاعده فایروال «{name}» ناموفق بود: {}", text.trim()))
+        Err(format!("Could not create the firewall rule \"{name}\": {}", text.trim()))
     }
 }
 
@@ -565,9 +565,9 @@ pub const IDYES: i32 = 6;
 pub const IDNO: i32 = 7;
 
 pub fn ask_uninstall() -> Option<bool> {
-    let text = "نت‌ساپ کلاس حذف شود؟\n\nآیا داده‌های ثبت، گزارش‌ها و تنظیمات هم پاک شوند؟\n«بله» = حذف کامل، «خیر» = نگه‌داشتن داده‌ها.";
+    let text = "Remove NetSupp Classroom?\n\nDelete the enrollment data, logs and settings too?\nYes = remove everything, No = keep the data.";
     let text_w = wide(text);
-    let title_w = wide("حذف نت‌ساپ کلاس");
+    let title_w = wide("Remove NetSupp Classroom");
     let answer = unsafe {
         windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
             None,
@@ -601,7 +601,7 @@ pub fn modify_users_acl(dir: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "تنظیم دسترسی پوشه داده ناموفق بود: {}",
+            "Could not secure the data folder: {}",
             text.trim()
         ))
     }

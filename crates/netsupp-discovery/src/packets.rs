@@ -97,7 +97,7 @@ mod tests {
             version: PACKET_VERSION,
             kind: PacketKind::Announce,
             device_id: DeviceId::from_bytes([3u8; 16]),
-            display_name: "رایانه ۱ — آزمایشگاه شبکه".into(),
+            display_name: "Computer 1 — Network lab".into(),
             os: OsInfo {
                 name: "Windows 10".into(),
                 major: 10,

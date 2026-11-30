@@ -25,17 +25,17 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
-    #[error("دسترسی به صفحه نمایش ممکن نشد")]
+    #[error("Screen access failed")]
     NoDisplay,
-    #[error("ایجاد بیت‌مپ موقت ناموفق بود")]
+    #[error("Could not create the temporary bitmap")]
     BitmapFailed,
-    #[error("کپی تصویر صفحه ناموفق بود")]
+    #[error("Could not copy the screen image")]
     BlitFailed,
-    #[error("استخراج پیکسل‌ها ناموفق بود")]
+    #[error("Could not read the pixels back")]
     ReadPixelsFailed,
-    #[error("رمزگذاری JPEG ناموفق بود: {0}")]
+    #[error("JPEG encoding failed: {0}")]
     Encode(String),
-    #[error("گرفتن تصویر بیش از حد طول کشید")]
+    #[error("Screen capture took too long")]
     Timeout,
 }
 

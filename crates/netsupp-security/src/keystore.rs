@@ -63,7 +63,7 @@ impl Keystore {
     pub fn load(&self) -> Result<Identity> {
         let raw = std::fs::read(self.path())?;
         if raw.len() < 5 || &raw[..4] != FILE_MAGIC {
-            return Err(SecurityError::Store("قفل هویت نامعتبر است".into()));
+            return Err(SecurityError::Store("The identity vault is not valid".into()));
         }
         let scope = raw[4];
         let body = &raw[5..];

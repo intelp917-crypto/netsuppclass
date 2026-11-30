@@ -31,11 +31,11 @@ pub const GENESIS_HASH: &str = "000000000000000000000000000000000000000000000000
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuditError {
-    #[error("خطای ورودی/خروجی گزارش رویدادها: {0}")]
+    #[error("Audit log I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("خطای قالب گزارش: {0}")]
+    #[error("Audit log format error: {0}")]
     Format(String),
-    #[error("زنجیره گزارش رویدادها شکسته است (رکورد {0})")]
+    #[error("The audit chain is broken (record {0})")]
     ChainBroken(u64),
 }
 
@@ -127,41 +127,41 @@ impl AuditAction {
 
     pub fn label_fa(self) -> &'static str {
         match self {
-            AuditAction::ConsoleStarted => "راه‌اندازی کنسول استاد",
-            AuditAction::AgentStarted => "راه‌اندازی عامل دانش‌آموز",
-            AuditAction::AgentEnrolled => "ثبت دستگاه جدید",
-            AuditAction::EnrollmentRejected => "رد درخواست ثبت",
-            AuditAction::DeviceAuthorized => "تأیید دستگاه",
-            AuditAction::DeviceAutoAuthorized => "پذیرش خودکار دستگاه",
-            AuditAction::DeviceBlocked => "مسدودسازی دستگاه",
-            AuditAction::DeviceRemoved => "حذف دستگاه",
-            AuditAction::AuthFailure => "شکست احراز هویت",
-            AuditAction::SessionOpened => "آغاز نشست",
-            AuditAction::SessionClosed => "پایان نشست",
-            AuditAction::ScreenWatchStarted => "آغاز نمایش صفحه",
-            AuditAction::ScreenWatchStopped => "پایان نمایش صفحه",
-            AuditAction::CommandIssued => "صدور فرمان",
-            AuditAction::CommandSucceeded => "اجرای موفق فرمان",
-            AuditAction::CommandFailed => "اجرای ناموفق فرمان",
-            AuditAction::MessageSent => "ارسال پیام",
-            AuditAction::ClassroomCreated => "ایجاد کلاس",
-            AuditAction::ClassroomDeleted => "حذف کلاس",
-            AuditAction::SettingChanged => "تغییر تنظیمات",
-            AuditAction::DriverStatus => "وضعیت درایور هسته",
-            AuditAction::BroadcastStarted => "آغاز پخش صفحه استاد",
-            AuditAction::BroadcastStopped => "پایان پخش صفحه استاد",
-            AuditAction::ControlStarted => "آغاز کنترل از راه دور",
-            AuditAction::ControlStopped => "پایان کنترل از راه دور",
-            AuditAction::ControlRejected => "رد درخواست کنترل",
-            AuditAction::ClipboardSynced => "همگام‌سازی کلیپ‌بورد",
-            AuditAction::FileTransferStarted => "آغاز انتقال فایل",
-            AuditAction::FileTransferCompleted => "پایان انتقال فایل",
-            AuditAction::FileTransferFailed => "شکست انتقال فایل",
-            AuditAction::FileTransferPaused => "توقف انتقال برای ازسرگیری",
-            AuditAction::PolicyViolation => "نقض سیاست دستگاه",
-            AuditAction::InteractiveRequested => "درخواست تعامل کلاسی",
-            AuditAction::InteractiveReplied => "پاسخ دانش‌آموز به تعامل",
-            AuditAction::TickerUpdated => "به‌روزرسانی تیکر کلاس",
+            AuditAction::ConsoleStarted => "console started",
+            AuditAction::AgentStarted => "student agent started",
+            AuditAction::AgentEnrolled => "device enrolled",
+            AuditAction::EnrollmentRejected => "enrollment rejected",
+            AuditAction::DeviceAuthorized => "device approved",
+            AuditAction::DeviceAutoAuthorized => "device auto-approved",
+            AuditAction::DeviceBlocked => "device blocked",
+            AuditAction::DeviceRemoved => "device removed",
+            AuditAction::AuthFailure => "authentication failed",
+            AuditAction::SessionOpened => "session opened",
+            AuditAction::SessionClosed => "session closed",
+            AuditAction::ScreenWatchStarted => "screen watch started",
+            AuditAction::ScreenWatchStopped => "screen watch stopped",
+            AuditAction::CommandIssued => "command issued",
+            AuditAction::CommandSucceeded => "command succeeded",
+            AuditAction::CommandFailed => "command failed",
+            AuditAction::MessageSent => "message sent",
+            AuditAction::ClassroomCreated => "class created",
+            AuditAction::ClassroomDeleted => "class deleted",
+            AuditAction::SettingChanged => "setting changed",
+            AuditAction::DriverStatus => "kernel driver status",
+            AuditAction::BroadcastStarted => "broadcast started",
+            AuditAction::BroadcastStopped => "broadcast stopped",
+            AuditAction::ControlStarted => "remote control started",
+            AuditAction::ControlStopped => "remote control stopped",
+            AuditAction::ControlRejected => "control request rejected",
+            AuditAction::ClipboardSynced => "clipboard synced",
+            AuditAction::FileTransferStarted => "file transfer started",
+            AuditAction::FileTransferCompleted => "file transfer completed",
+            AuditAction::FileTransferFailed => "file transfer failed",
+            AuditAction::FileTransferPaused => "file transfer paused",
+            AuditAction::PolicyViolation => "device policy violation",
+            AuditAction::InteractiveRequested => "class interaction requested",
+            AuditAction::InteractiveReplied => "student replied to the interaction",
+            AuditAction::TickerUpdated => "class ticker updated",
         }
     }
 }
@@ -409,16 +409,16 @@ mod tests {
     fn appends_and_verifies_chain() {
         let path = temp_file("basic");
         let log = AuditLog::open(&path).unwrap();
-        log.append("استاد", AuditAction::ConsoleStarted, None, "راه‌اندازی")
+        log.append("Teacher", AuditAction::ConsoleStarted, None, "startup")
             .unwrap();
         log.append(
-            "استاد",
+            "Teacher",
             AuditAction::DeviceAuthorized,
             Some("aabbccdd00112233aabbccdd00112233"),
-            "تأیید شد",
+            "approved",
         )
         .unwrap();
-        log.append("استاد", AuditAction::CommandIssued, None, "Shutdown")
+        log.append("Teacher", AuditAction::CommandIssued, None, "Shutdown")
             .unwrap();
 
         let report = verify_file(&path).unwrap();
@@ -433,12 +433,12 @@ mod tests {
         let path = temp_file("resume");
         {
             let log = AuditLog::open(&path).unwrap();
-            log.append("استاد", AuditAction::ConsoleStarted, None, "")
+            log.append("Teacher", AuditAction::ConsoleStarted, None, "")
                 .unwrap();
         }
         let log = AuditLog::open(&path).unwrap();
         let entry = log
-            .append("استاد", AuditAction::SessionOpened, None, "")
+            .append("Teacher", AuditAction::SessionOpened, None, "")
             .unwrap();
         assert_eq!(entry.seq, 2);
         assert!(verify_file(&path).unwrap().ok);
@@ -449,9 +449,9 @@ mod tests {
     fn detects_edited_entry() {
         let path = temp_file("tamper");
         let log = AuditLog::open(&path).unwrap();
-        log.append("استاد", AuditAction::DeviceAuthorized, None, "yes")
+        log.append("Teacher", AuditAction::DeviceAuthorized, None, "yes")
             .unwrap();
-        log.append("استاد", AuditAction::CommandIssued, None, "Shutdown")
+        log.append("Teacher", AuditAction::CommandIssued, None, "Shutdown")
             .unwrap();
         drop(log);
 
@@ -470,7 +470,7 @@ mod tests {
         let path = temp_file("delete");
         let log = AuditLog::open(&path).unwrap();
         for i in 0..4 {
-            log.append("استاد", AuditAction::CommandIssued, None, &format!("cmd{i}"))
+            log.append("Teacher", AuditAction::CommandIssued, None, &format!("cmd{i}"))
                 .unwrap();
         }
         drop(log);
@@ -512,9 +512,9 @@ mod tests {
     fn control_entries_join_and_verify_the_existing_chain() {
         let path = temp_file("control");
         let log = AuditLog::open(&path).unwrap();
-        log.append("استاد", AuditAction::ControlStarted, Some("aabb"), "حالت کامل")
+        log.append("Teacher", AuditAction::ControlStarted, Some("aabb"), "full control")
             .unwrap();
-        log.append("استاد", AuditAction::ControlStopped, Some("aabb"), "۲۳ ثانیه")
+        log.append("Teacher", AuditAction::ControlStopped, Some("aabb"), "23 s")
             .unwrap();
         let report = verify_file(&path).unwrap();
         assert!(report.ok);

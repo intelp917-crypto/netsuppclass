@@ -35,7 +35,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const MIN_RETRY: Duration = Duration::from_secs(4);
 
 pub fn run(data_dir: &Path) -> anyhow::Result<()> {
-    info!("نگهبان عامل دانش‌آموز آغاز شد");
+    info!("student agent watchdog started");
     let mut last_attempt: Option<Instant> = None;
     let mut consecutive_failures = 0u32;
     loop {
@@ -54,11 +54,11 @@ pub fn run(data_dir: &Path) -> anyhow::Result<()> {
                 match relaunch(data_dir) {
                     Ok(()) => {
                         consecutive_failures = 0;
-                        info!(session, "عامل دانش‌آموز دوباره راه‌اندازی شد");
+                        info!(session, "student agent restarted");
                     }
                     Err(err) => {
                         consecutive_failures = consecutive_failures.saturating_add(1);
-                        warn!(%err, "راه‌اندازی مجدد عامل ناموفق بود");
+                        warn!(%err, "could not restart the agent");
                         // Nothing else to fix here: the next iteration retries with
                         // the backoff below.
                     }
@@ -118,11 +118,11 @@ fn relaunch(data_dir: &Path) -> Result<(), String> {
     unsafe {
         let session = WTSGetActiveConsoleSessionId();
         if session == u32::MAX {
-            return Err("هیچ نشست تعاملی فعالی وجود ندارد".into());
+            return Err("There is no active interactive session".into());
         }
         let mut user_token = HANDLE::default();
         WTSQueryUserToken(session, &mut user_token)
-            .map_err(|e| format!("دریافت توکن کاربر ناموفق بود: {e}"))?;
+            .map_err(|e| format!("Could not get the user token: {e}"))?;
         let mut token = HANDLE::default();
         let duplicated = DuplicateTokenEx(
             user_token,
@@ -133,12 +133,12 @@ fn relaunch(data_dir: &Path) -> Result<(), String> {
             &mut token,
         );
         let _ = CloseHandle(user_token);
-        duplicated.map_err(|e| format!("تکثیر توکن کاربر ناموفق بود: {e}"))?;
+        duplicated.map_err(|e| format!("Could not duplicate the user token: {e}"))?;
 
         let mut environment = std::ptr::null_mut();
         let has_environment = CreateEnvironmentBlock(&mut environment, Some(token), false).is_ok();
 
-        let exe = std::env::current_exe().map_err(|e| format!("مسیر فایل اجرایی نامشخص: {e}"))?;
+        let exe = std::env::current_exe().map_err(|e| format!("unknown executable path: {e}"))?;
         let command = format!(
             "\"{}\" run --config \"{}\"",
             exe.display(),
@@ -176,7 +176,7 @@ fn relaunch(data_dir: &Path) -> Result<(), String> {
             let _ = DestroyEnvironmentBlock(environment);
         }
         let _ = CloseHandle(token);
-        created.map_err(|e| format!("اجرای عامل در نشست کاربر ناموفق بود: {e}"))?;
+        created.map_err(|e| format!("Could not start the agent in the user session: {e}"))?;
         let _ = CloseHandle(process.hThread);
         let _ = CloseHandle(process.hProcess);
         Ok(())

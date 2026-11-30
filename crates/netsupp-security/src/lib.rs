@@ -40,19 +40,19 @@ use netsupp_core::DeviceId;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecurityError {
-    #[error("خطای رمزنگاری: {0}")]
+    #[error("Crypto error: {0}")]
     Crypto(String),
-    #[error("امضای دیجیتال نامعتبر است")]
+    #[error("Invalid signature")]
     BadSignature,
-    #[error("کلید عمومی نامعتبر است")]
+    #[error("Invalid public key")]
     BadPublicKey,
-    #[error("شناسه دستگاه نامعتبر است")]
+    #[error("Invalid device id")]
     BadIdentity,
-    #[error("خطای ذخیره‌سازی امن: {0}")]
+    #[error("Secure storage error: {0}")]
     Store(String),
-    #[error("خطای ورودی/خروجی: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("قفل داده خراب است یا با این کاربر قابل بازگشایی نیست")]
+    #[error("The vault is damaged or cannot be opened as this user")]
     UnprotectFailed,
 }
 

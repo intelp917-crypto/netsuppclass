@@ -5,8 +5,8 @@ use crate::platform::CompatProfile;
 use serde::{Deserialize, Serialize};
 
 /// Bumped by the release pipeline (`tools/bump-build.ps1`) or CI.
-pub const BUILD_NUMBER: &str = "20261130.7";
-pub const APP_NAME_FA: &str = "نت‌ساپ کلاس";
+pub const BUILD_NUMBER: &str = "20261130.8";
+pub const APP_NAME_FA: &str = "NetSupp Classroom";
 pub const APP_NAME_EN: &str = "NetSupp Classroom";
 
 /// Institutional credits. These are the *only* official credits for the
@@ -39,23 +39,23 @@ impl AboutInfo {
                 "{} / {}",
                 std::env::consts::ARCH,
                 if cfg!(target_pointer_width = "64") {
-                    "۶۴ بیتی"
+                    "64-bit"
                 } else {
-                    "۳۲ بیتی"
+                    "32-bit"
                 }
             ),
-            developer_fa: "سیامک رویتوند غیاثوند".to_string(),
-            supervisor_fa: "استاد باروتکار".to_string(),
-            institute_fa: "دانشگاه ملی مهارت کرج (شهید بهشتی)".to_string(),
+            developer_fa: "Siamak Royatvand Ghiasvand".to_string(),
+            supervisor_fa: "Prof. Baroutkar".to_string(),
+            institute_fa: "National University of Skills, Karaj (Shahid Beheshti)".to_string(),
             copyright_fa: format!(
-                "© ۱۴۰۵ — تمامی حقوق برای توسعه‌دهنده و مؤسسه آموزشی محفوظ است. نسخه {} (ساخت {})",
+                "© 2026 — All rights reserved by the developer and the institute. Version {} (build {})",
                 env!("CARGO_PKG_VERSION"),
                 BUILD_NUMBER
             ),
-            license_fa: "پروانه استفاده سازمانی — مخصوص دانشگاه ملی مهارت کرج (شهید بهشتی)".to_string(),
+            license_fa: "Institutional license — National University of Skills, Karaj (Shahid Beheshti)".to_string(),
             compatibility_note_fa:
-                "پشتیبانی کامل: ویندوز ۱۰ نسخه ۱۸۰۹ و جدیدتر، ویندوز ۱۱ و ویندوز سرور ۲۰۱۹ و جدیدتر. \
-                 ویندوز ۷ سرویس‌پک ۱، ۸ و ۸.۱ تنها با بسته سازگاری قدیمی و پس از آزمون میدانی."
+                "Fully supported: Windows 10 1809 and newer, Windows 11, Windows Server 2019 and newer. \
+                 Windows 7 SP1, 8 and 8.1 only with the legacy compatibility package and after a pilot."
                     .to_string(),
         }
     }
@@ -91,9 +91,9 @@ mod tests {
     #[test]
     fn official_credits_are_exact() {
         let about = AboutInfo::official();
-        assert_eq!(about.developer_fa, "سیامک رویتوند غیاثوند");
-        assert_eq!(about.supervisor_fa, "استاد باروتکار");
-        assert_eq!(about.institute_fa, "دانشگاه ملی مهارت کرج (شهید بهشتی)");
-        assert!(about.copyright_fa.contains("۱۴۰۵"));
+        assert_eq!(about.developer_fa, "Siamak Royatvand Ghiasvand");
+        assert_eq!(about.supervisor_fa, "Prof. Baroutkar");
+        assert_eq!(about.institute_fa, "National University of Skills, Karaj (Shahid Beheshti)");
+        assert!(about.copyright_fa.contains("2026"));
     }
 }

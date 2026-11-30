@@ -9,7 +9,7 @@
 //! installer, not by this module.
 
 pub const SERVICE_NAME: &str = "NetSuppAgent";
-pub const SERVICE_DISPLAY_FA: &str = "عامل دانش‌آموز نت‌ساپ";
+pub const SERVICE_DISPLAY_FA: &str = "NetSupp Class student agent";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceState {
@@ -25,13 +25,13 @@ pub enum ServiceState {
 impl ServiceState {
     pub fn label_fa(&self) -> &'static str {
         match self {
-            ServiceState::NotInstalled => "نصب نشده",
-            ServiceState::Stopped => "متوقف",
-            ServiceState::StartPending => "در حال راه‌اندازی",
-            ServiceState::Running => "در حال اجرا",
-            ServiceState::StopPending => "در حال توقف",
-            ServiceState::Paused => "موقتاً متوقف",
-            ServiceState::Unknown(_) => "نامشخص",
+            ServiceState::NotInstalled => "Not installed",
+            ServiceState::Stopped => "Stopped",
+            ServiceState::StartPending => "Starting",
+            ServiceState::Running => "Running",
+            ServiceState::StopPending => "Stopping",
+            ServiceState::Paused => "Paused",
+            ServiceState::Unknown(_) => "Unknown",
         }
     }
 
@@ -113,7 +113,7 @@ mod imp {
     pub fn install(exe: &Path, extra_args: &str) -> Result<(), String> {
         unsafe {
             let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
-                .map_err(|e| format!("باز کردن مدیر سرویس ناموفق بود: {e}"))?;
+                .map_err(|e| format!("Could not open the service manager: {e}"))?;
             let name = wide(SERVICE_NAME);
             let display = wide(SERVICE_DISPLAY_FA);
             let existing = OpenServiceW(manager, PCWSTR(name.as_ptr()), SERVICE_ALL_ACCESS);
@@ -122,7 +122,7 @@ mod imp {
                     let _ = CloseServiceHandle(handle);
                 }
                 let _ = CloseServiceHandle(manager);
-                return Err("سرویس از قبل نصب شده است".into());
+                return Err("The service is already installed".into());
             }
 
             let mut command = format!("\"{}\" run", exe.display());
@@ -154,7 +154,7 @@ mod imp {
                     let _ = CloseServiceHandle(handle);
                     Ok(())
                 }
-                Err(err) => Err(format!("ایجاد سرویس ناموفق بود: {err}")),
+                Err(err) => Err(format!("Could not create the service: {err}")),
             }
         }
     }
@@ -162,28 +162,28 @@ mod imp {
     pub fn uninstall() -> Result<(), String> {
         unsafe {
             let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
-                .map_err(|e| format!("باز کردن مدیر سرویس ناموفق بود: {e}"))?;
+                .map_err(|e| format!("Could not open the service manager: {e}"))?;
             let name = wide(SERVICE_NAME);
             let service = OpenServiceW(manager, PCWSTR(name.as_ptr()), SERVICE_ALL_ACCESS)
-                .map_err(|e| format!("سرویس یافت نشد: {e}"))?;
+                .map_err(|e| format!("Service not found: {e}"))?;
             let result = DeleteService(service);
             let _ = CloseServiceHandle(service);
             let _ = CloseServiceHandle(manager);
-            result.map_err(|e| format!("حذف سرویس ناموفق بود: {e}"))
+            result.map_err(|e| format!("Could not remove the service: {e}"))
         }
     }
 
     pub fn start() -> Result<(), String> {
         unsafe {
             let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
-                .map_err(|e| format!("باز کردن مدیر سرویس ناموفق بود: {e}"))?;
+                .map_err(|e| format!("Could not open the service manager: {e}"))?;
             let name = wide(SERVICE_NAME);
             let service = OpenServiceW(manager, PCWSTR(name.as_ptr()), SERVICE_START)
-                .map_err(|e| format!("سرویس یافت نشد: {e}"))?;
+                .map_err(|e| format!("Service not found: {e}"))?;
             let result = StartServiceW(service, None);
             let _ = CloseServiceHandle(service);
             let _ = CloseServiceHandle(manager);
-            result.map_err(|e| format!("راه‌اندازی سرویس ناموفق بود: {e}"))
+            result.map_err(|e| format!("Could not start the service: {e}"))
         }
     }
 }

@@ -99,14 +99,14 @@ pub fn spawn_announcer(
         for iface in crate::list_interfaces() {
             if let Some(ip) = iface.primary_ipv4() {
                 if let Err(err) = socket.join_multicast_v4(config.multicast_group, ip) {
-                    tracing::debug!(%ip, %err, "پیوستن به گروه چندپخشی ناموفق بود");
+                    tracing::debug!(%ip, %err, "could not join the multicast group");
                 }
             }
         }
         // Also join on the wildcard interface as a fallback for adapters that
         // report no address yet (common while DHCP is still negotiating).
         if let Err(err) = socket.join_multicast_v4(config.multicast_group, Ipv4Addr::UNSPECIFIED) {
-            tracing::debug!(%err, "پیوستن به گروه چندپخشی روی رابط پیش‌فرض ناموفق بود");
+            tracing::debug!(%err, "could not join the multicast group on the default interface");
         }
     }
 
@@ -145,7 +145,7 @@ pub fn spawn_announcer(
                             }
                         }
                         Err(err) => {
-                            tracing::debug!(%err, "خطای دریافت بسته کشف");
+                            tracing::debug!(%err, "discovery packet receive error");
                             tokio::time::sleep(Duration::from_millis(500)).await;
                         }
                     }
@@ -164,7 +164,7 @@ async fn send_all(
     let packet = build_packet(announcement, jitter, false);
     let bytes = packets::encode(&packet);
     if bytes.is_empty() {
-        tracing::warn!("بسته اعلان قابل رمزگذاری نبود");
+        tracing::warn!("the announcement packet could not be encrypted");
         return;
     }
 

@@ -258,7 +258,7 @@ async fn writer_task(
         let sealed = match crypto.seal(&aad, &payload) {
             Ok(sealed) => sealed,
             Err(err) => {
-                tracing::error!(%err, "رمزگذاری قاب ناموفق بود");
+                tracing::error!(%err, "could not encrypt the frame");
                 break;
             }
         };
@@ -267,7 +267,7 @@ async fn writer_task(
             break;
         }
         if let Err(err) = write.write_all(&frame).await {
-            tracing::debug!(%err, "نوشتن روی سوکت ناموفق بود");
+            tracing::debug!(%err, "could not write to the socket");
             break;
         }
     }
@@ -293,11 +293,11 @@ async fn reader_task(
             Ok(Ok(0)) => break,
             Ok(Ok(n)) => n,
             Ok(Err(err)) => {
-                tracing::debug!(%err, "خواندن از سوکت ناموفق بود");
+                tracing::debug!(%err, "could not read from the socket");
                 break;
             }
             Err(_) => {
-                tracing::info!("نشست به دلیل بی‌فعالیتی طولانی بسته شد");
+                tracing::info!("session closed after a long idle period");
                 break;
             }
         };
@@ -310,11 +310,11 @@ async fn reader_task(
                     let plain = match crypto.open(&aad, &frame.payload) {
                         Ok(plain) => plain,
                         Err(err) => {
-                            tracing::warn!(%err, "قاب رمزنگاری‌شده معتبر نیست؛ نشست بسته می‌شود");
+                            tracing::warn!(%err, "invalid encrypted frame; closing the session");
                             let _ = incoming
                                 .send(Message::Error {
                                     code: 400,
-                                    message: "قاب معتبر نیست".into(),
+                                    message: "The frame is not valid".into(),
                                 })
                                 .await;
                             break_outer(&closed, &closed_tx).await;
@@ -324,7 +324,7 @@ async fn reader_task(
                     let message = match protocol::decode_message(&plain) {
                         Ok(message) => message,
                         Err(err) => {
-                            tracing::warn!(%err, "پیام نامعتبر؛ نشست بسته می‌شود");
+                            tracing::warn!(%err, "invalid message; closing the session");
                             break_outer(&closed, &closed_tx).await;
                             return;
                         }
@@ -345,7 +345,7 @@ async fn reader_task(
                                 // stale screen frames instead of applying
                                 // backpressure to the peer.
                                 if incoming.try_send(other).is_err() {
-                                    tracing::trace!("قاب صفحه حذف شد (صف پر است)");
+                                    tracing::trace!("screen frame dropped (queue full)");
                                 }
                             } else if incoming.send(other).await.is_err() {
                                 break_outer(&closed, &closed_tx).await;
@@ -356,7 +356,7 @@ async fn reader_task(
                 }
                 Ok(None) => break,
                 Err(err) => {
-                    tracing::warn!(%err, "خطای قاب‌بندی؛ نشست بسته می‌شود");
+                    tracing::warn!(%err, "framing error; closing the session");
                     break_outer(&closed, &closed_tx).await;
                     return;
                 }

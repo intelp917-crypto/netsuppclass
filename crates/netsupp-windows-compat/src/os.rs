@@ -46,7 +46,7 @@ pub fn os_name_for(major: u32, minor: u32, build: u32, product_type: u32) -> Str
         }
         (6, 0) => "Windows Vista".to_string(),
         (5, _) => "Windows XP".to_string(),
-        _ => format!("Windows (نسخه {major}.{minor}.{build})"),
+        _ => format!("Windows ({major}.{minor}.{build})"),
     }
 }
 

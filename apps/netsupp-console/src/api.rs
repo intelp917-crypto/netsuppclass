@@ -254,13 +254,13 @@ async fn device_authorize(
     Json(body): Json<AuthorizeBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if let Err(err) = state.store.set_authorized(&id, body.authorized) {
         return conflict(&err.to_string());
     }
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         if body.authorized {
             AuditAction::DeviceAuthorized
         } else {
@@ -268,9 +268,9 @@ async fn device_authorize(
         },
         Some(&id),
         if body.authorized {
-            "تأیید دسترسی به دستگاه"
+            "approved device access"
         } else {
-            "لغو تأیید دستگاه"
+            "revoked device approval"
         },
     );
     if body.authorized {
@@ -281,9 +281,9 @@ async fn device_authorize(
     state.toast(
         ToastLevel::Success,
         if body.authorized {
-            "دستگاه تأیید شد"
+            "Device approved"
         } else {
-            "تأیید دستگاه لغو شد"
+            "Device approval revoked"
         },
     );
     Json(serde_json::json!({ "ok": true })).into_response()
@@ -295,7 +295,7 @@ async fn device_block(
     Json(body): Json<AuthorizeBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if let Err(err) = state.store.set_blocked(&id, body.authorized) {
         return conflict(&err.to_string());
@@ -305,22 +305,22 @@ async fn device_block(
         state.forget_runtime(&device);
     }
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::DeviceBlocked,
         Some(&id),
         if body.authorized {
-            "مسدود کردن دستگاه"
+            "blocked the device"
         } else {
-            "رفع مسدودی دستگاه"
+            "unblocked the device"
         },
     );
     state.broadcast_snapshot();
     state.toast(
         ToastLevel::Warning,
         if body.authorized {
-            "دستگاه مسدود شد"
+            "Device blocked"
         } else {
-            "مسدودی دستگاه برداشته شد"
+            "Device unblocked"
         },
     );
     Json(serde_json::json!({ "ok": true })).into_response()
@@ -338,11 +338,11 @@ async fn device_rename(
     Json(body): Json<RenameBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     let record = match state.store.device(&id) {
         Ok(Some(record)) => record,
-        _ => return not_found("دستگاه یافت نشد"),
+        _ => return not_found("Device not found"),
     };
     let name = body
         .name
@@ -352,7 +352,7 @@ async fn device_rename(
         .unwrap_or(&record.display_name)
         .to_string();
     if name.chars().count() > 64 {
-        return bad_request("نام دستگاه بیش از حد بلند است");
+        return bad_request("The device name is too long");
     }
     let student = body
         .student
@@ -363,10 +363,10 @@ async fn device_rename(
         return conflict(&err.to_string());
     }
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::SettingChanged,
         Some(&id),
-        &format!("تغییر نام دستگاه به «{name}»"),
+        &format!("renamed the device to \"{name}\""),
     );
     state.broadcast_device(device);
     Json(serde_json::json!({ "ok": true })).into_response()
@@ -383,7 +383,7 @@ async fn device_classroom(
     Json(body): Json<ClassroomBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if let Err(err) = state.store.assign_classroom(&id, body.classroom_id) {
         return conflict(&err.to_string());
@@ -408,10 +408,10 @@ async fn device_watch(
     Json(body): Json<WatchBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if !state.is_authorized(&device) {
-        return forbidden("این دستگاه تأیید نشده است");
+        return forbidden("This device is not approved");
     }
     if body.stop {
         state.stop_watch(&device).await;
@@ -434,7 +434,7 @@ async fn device_thumbnail(
     Path(id): Path<String>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     match state.thumbnail(&device) {
         Some(data) => (
@@ -474,10 +474,10 @@ async fn send_shared_file(
     Json(body): Json<ShareBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if !state.is_authorized(&device) {
-        return forbidden("این دستگاه تأیید نشده است");
+        return forbidden("This device is not approved");
     }
     let name = body.name.trim();
     if state.sender(&device).is_none() {
@@ -488,7 +488,7 @@ async fn send_shared_file(
                 Err(err) => conflict(&err),
             };
         }
-        return conflict("دستگاه در حال حاضر متصل نیست");
+        return conflict("The device is not connected");
     }
     match state.start_file_transfer(device, name) {
         Ok(transfer_id) => {
@@ -576,14 +576,14 @@ async fn interactive_start(
         "understood" => InteractiveKind::Understood,
         "poll" => InteractiveKind::Poll,
         "quiz" => InteractiveKind::Quiz,
-        other => return bad_request(&format!("نوع تعامل ناشناخته: {other}")),
+        other => return bad_request(&format!("Unknown interaction kind: {other}")),
     };
     let prompt = if body.prompt.trim().is_empty() {
         match kind {
-            InteractiveKind::Hand => "دست خود را بلند کنید".to_string(),
-            InteractiveKind::Understood => "آیا مطلب را فهمیدید؟".to_string(),
-            InteractiveKind::Poll => "نظر شما چیست؟".to_string(),
-            InteractiveKind::Quiz => "پاسخ درست کدام است؟".to_string(),
+            InteractiveKind::Hand => "Raise your hand".to_string(),
+            InteractiveKind::Understood => "Did you follow that?".to_string(),
+            InteractiveKind::Poll => "What do you think?".to_string(),
+            InteractiveKind::Quiz => "Which answer is correct?".to_string(),
         }
     } else {
         body.prompt
@@ -600,7 +600,7 @@ async fn interactive_start(
 async fn interactive_close(State(state): State<AppState>) -> Response {
     match state.close_interaction().await {
         Ok(Some(id)) => Json(serde_json::json!({ "ok": true, "id": id })).into_response(),
-        Ok(None) => conflict("تعامل بازی وجود ندارد"),
+        Ok(None) => conflict("That interaction is no longer running"),
         Err(err) => conflict(&err),
     }
 }
@@ -636,7 +636,7 @@ async fn device_control_state(
     Path(id): Path<String>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     Json(state.control_view(&device)).into_response()
 }
@@ -647,13 +647,13 @@ async fn device_control(
     Json(body): Json<ControlBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if !state.is_authorized(&device) {
-        return forbidden("این دستگاه تأیید نشده است");
+        return forbidden("This device is not approved");
     }
     if !body.active {
-        return match state.stop_control(&device, "درخواست استاد").await {
+        return match state.stop_control(&device, "teacher request").await {
             Ok(view) => Json(view).into_response(),
             Err(err) => conflict(&err),
         };
@@ -662,7 +662,7 @@ async fn device_control(
         "view" => ControlMode::View,
         "shared" => ControlMode::Shared,
         "full" => ControlMode::Full,
-        other => return bad_request(&format!("حالت کنترل ناشناخته: {other}")),
+        other => return bad_request(&format!("Unknown control mode: {other}")),
     };
     match state.start_control(device, mode, body.dry_run).await {
         Ok(view) => Json(view).into_response(),
@@ -684,14 +684,14 @@ async fn device_input(
     Json(body): Json<InputBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if body.events.is_empty() {
         return Json(serde_json::json!({ "ok": true })).into_response();
     }
     // Bound the work an accidental (or hostile) page can cause per request.
     if body.events.len() > 128 {
-        return bad_request("دسته ورودی بیش از حد بزرگ است");
+        return bad_request("That input batch is too large");
     }
     let batch = InputBatch {
         seq: body.seq,
@@ -732,7 +732,7 @@ async fn set_broadcast(
     .clamped();
     state.set_broadcast(body.active, Some(settings));
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         if body.active {
             AuditAction::BroadcastStarted
         } else {
@@ -740,7 +740,7 @@ async fn set_broadcast(
         },
         None,
         &format!(
-            "{}×{} پیکسل، {} فریم بر ثانیه، کیفیت {}",
+            "{}×{} px, {} fps, quality {}",
             settings.width, settings.width, settings.fps, settings.quality
         ),
     );
@@ -754,7 +754,7 @@ struct SessionModeBody {
 
 async fn session_mode(State(state): State<AppState>, Json(body): Json<SessionModeBody>) -> Response {
     let Some(mode) = SessionMode::parse(&body.mode) else {
-        return bad_request("حالت جلسه نامعتبر است (free/practice/exam/presentation)");
+        return bad_request("Invalid session mode (free/practice/exam/presentation)");
     };
     Json(state.set_session_mode(mode)).into_response()
 }
@@ -787,13 +787,13 @@ async fn device_command(
     Json(payload): Json<CommandBody>,
 ) -> Response {
     let Some(device) = parse_device(&id) else {
-        return bad_request("شناسه دستگاه نامعتبر است");
+        return bad_request("Invalid device id");
     };
     if !state.is_authorized(&device) {
-        return forbidden("این دستگاه تأیید نشده است");
+        return forbidden("This device is not approved");
     }
     let Some(sender) = state.sender(&device) else {
-        return conflict("دستگاه در حال حاضر متصل نیست");
+        return conflict("The device is not connected");
     };
 
     let command = match payload.command.as_str() {
@@ -808,17 +808,17 @@ async fn device_command(
         command: command.clone(),
     };
     if sender.send(Message::Command(request)).await.is_err() {
-        return conflict("ارسال فرمان ناموفق بود؛ اتصال دستگاه قطع شده است");
+        return conflict("Could not send the command; the device disconnected");
     }
 
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::CommandIssued,
         Some(&id),
         &format!("{command:?}"),
     );
     state.with_runtime(&device, |rt| {
-        rt.last_command = Some("در حال اجرا…".into());
+        rt.last_command = Some("Running…".into());
     });
     state.broadcast_device(device);
     Json(serde_json::json!({ "ok": true })).into_response()
@@ -841,18 +841,18 @@ async fn create_classroom(
 ) -> Response {
     let name = body.name.trim();
     if name.is_empty() {
-        return bad_request("نام کلاس الزامی است");
+        return bad_request("A class name is required");
     }
     if name.chars().count() > 60 {
-        return bad_request("نام کلاس بیش از حد بلند است");
+        return bad_request("The class name is too long");
     }
     match state.store.create_classroom(name, body.description.trim()) {
         Ok(id) => {
             let _ = state.audit.append(
-                "استاد",
+                "Teacher",
                 AuditAction::ClassroomCreated,
                 None,
-                &format!("کلاس «{name}» با شناسه {id}"),
+                &format!("class \"{name}\" with code {id}"),
             );
             state.broadcast_snapshot();
             Json(serde_json::json!({ "ok": true, "id": id })).into_response()
@@ -868,10 +868,10 @@ async fn delete_classroom(
     match state.store.delete_classroom(id) {
         Ok(()) => {
             let _ = state.audit.append(
-                "استاد",
+                "Teacher",
                 AuditAction::ClassroomDeleted,
                 None,
-                &format!("حذف کلاس {id}"),
+                &format!("deleted class {id}"),
             );
             state.broadcast_snapshot();
             Json(serde_json::json!({ "ok": true })).into_response()
@@ -883,10 +883,10 @@ async fn delete_classroom(
 async fn rotate_code(State(state): State<AppState>) -> impl IntoResponse {
     let code = state.trust.rotate_code();
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::SettingChanged,
         None,
-        "صدور کد ثبت جدید",
+        "issued a new class code",
     );
     state.broadcast_snapshot();
     Json(serde_json::json!({ "ok": true, "code": code }))
@@ -905,7 +905,7 @@ fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, Stri
             title: payload
                 .title
                 .clone()
-                .unwrap_or_else(|| "پیام استاد".into()),
+                .unwrap_or_else(|| "Teacher message".into()),
             body: payload.body.clone().unwrap_or_default(),
             timeout_secs: payload.timeout_secs.unwrap_or(0),
         },
@@ -913,9 +913,9 @@ fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, Stri
             title: payload
                 .title
                 .clone()
-                .unwrap_or_else(|| "کلاس در حالت قفل است".into()),
+                .unwrap_or_else(|| "The class is locked".into()),
             body: payload.body.clone().unwrap_or_else(|| {
-                "لطفاً به صفحه استاد توجه کنید. این پوشش تا پایان کلاس روی صفحه می‌ماند.".into()
+                "Please watch the teacher screen. This overlay stays until the class ends.".into()
             }),
         },
         "overlay_off" => AgentCommand::DismissOverlay,
@@ -931,7 +931,7 @@ fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, Stri
         },
         "inventory" => AgentCommand::RequestInventory,
         "ping" => AgentCommand::Ping,
-        other => return Err(format!("فرمان ناشناخته: {other}")),
+        other => return Err(format!("Unknown command: {other}")),
     };
     Ok(command)
 }
@@ -953,7 +953,7 @@ struct GroupBody {
 /// stops the rest of the class.
 async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupBody>) -> Response {
     if payload.ids.len() > 256 {
-        return bad_request("تعداد دستگاه‌ها بیش از حد مجاز است");
+        return bad_request("Too many devices in one request");
     }
     let command = match build_command(
         &payload.command,
@@ -984,7 +984,7 @@ async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupB
             .collect()
     };
     if targets.is_empty() {
-        return conflict("هیچ دستگاه متصلی برای اجرای این فرمان وجود ندارد");
+        return conflict("No connected device can run that command");
     }
 
     let mut sent = 0usize;
@@ -1005,7 +1005,7 @@ async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupB
         if sender.send(Message::Command(request)).await.is_ok() {
             sent += 1;
             state.with_runtime(device, |rt| {
-                rt.last_command = Some("در حال اجرا…".into());
+                rt.last_command = Some("Running…".into());
             });
             state.broadcast_device(*device);
         } else {
@@ -1014,11 +1014,11 @@ async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupB
     }
 
     let _ = state.audit.append(
-        "استاد",
+        "Teacher",
         AuditAction::CommandIssued,
         None,
         &format!(
-            "فرمان گروهی {command:?} برای {sent} دستگاه (ناموفق: {failed})"
+            "bulk {:?} to {sent} devices ({failed} failed)", command
         ),
     );
     Json(serde_json::json!({ "ok": true, "sent": sent, "failed": failed })).into_response()
@@ -1030,7 +1030,7 @@ async fn attendance_csv(State(state): State<AppState>) -> Response {
     let now = netsupp_core::jalali::unix_seconds_now();
     let date = netsupp_core::jalali::from_unix_seconds(now);
     let mut csv = String::from(
-        "ردیف,نام دستگاه,دانش‌آموز,وضعیت,متصل,نشانی شبکه,سیستم‌عامل,در حال پایش,آخرین فعالیت,نسخه عامل\n",
+        "Row,Device,Student,State,Connected,Network address,OS,Monitored,Last seen,Agent version\n",
     );
     for (index, device) in state.device_views().into_iter().enumerate() {
         let row = [
@@ -1038,10 +1038,10 @@ async fn attendance_csv(State(state): State<AppState>) -> Response {
             device.name,
             device.student,
             device.presence_fa,
-            if device.connected { "بله" } else { "خیر" }.to_string(),
+            if device.connected { "yes" } else { "no" }.to_string(),
             device.ip,
             device.os,
-            if device.watching { "بله" } else { "خیر" }.to_string(),
+            if device.watching { "yes" } else { "no" }.to_string(),
             device.last_seen_fa,
             device.agent_version,
         ];
@@ -1087,7 +1087,7 @@ pub async fn guard_origin(
             let allowed = origin.starts_with("http://127.0.0.1:")
                 || origin.starts_with("http://localhost:");
             if !allowed {
-                return forbidden("مبدأ درخواست مجاز نیست");
+                return forbidden("That request origin is not allowed");
             }
         }
     }

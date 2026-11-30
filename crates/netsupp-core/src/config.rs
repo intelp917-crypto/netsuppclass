@@ -446,20 +446,20 @@ pub fn parse_endpoint(text: &str, default_port: u16) -> Option<(String, u16)> {
 pub fn validate_subnet_cidr(text: &str) -> Result<()> {
     let (addr, prefix) = text
         .split_once('/')
-        .ok_or_else(|| CoreError::Config(format!("زیرشبکه باید به شکل CIDR باشد: {text}")))?;
+        .ok_or_else(|| CoreError::Config(format!("The subnet must be written as CIDR: {text}")))?;
     let ip: IpAddr = addr
         .parse()
-        .map_err(|_| CoreError::Config(format!("آدرس شبکه نامعتبر است: {text}")))?;
+        .map_err(|_| CoreError::Config(format!("Invalid network address: {text}")))?;
     let prefix: u8 = prefix
         .parse()
-        .map_err(|_| CoreError::Config(format!("طول پیشوند نامعتبر است: {text}")))?;
+        .map_err(|_| CoreError::Config(format!("Invalid prefix length: {text}")))?;
     let max = if ip.is_ipv4() { 32 } else { 128 };
     if prefix > max {
-        return Err(CoreError::Config(format!("پیشوند نامعتبر است: {text}")));
+        return Err(CoreError::Config(format!("Invalid prefix: {text}")));
     }
     if ip.is_ipv4() && prefix < 16 {
         return Err(CoreError::Config(
-            "پویش زیرشبکه‌های بزرگ‌تر از /16 مجاز نیست".to_string(),
+            "Scanning subnets larger than /16 is not allowed".to_string(),
         ));
     }
     Ok(())

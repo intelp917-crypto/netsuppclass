@@ -51,7 +51,7 @@ fn window_handle() -> Option<HWND> {
 pub fn show(title: &str, body: &str) {
     *NOTICE.lock().expect("notice lock") = Some(Notice {
         title: if title.trim().is_empty() {
-            "کلاس در حالت قفل است".to_string()
+            "The class is locked".to_string()
         } else {
             title.to_string()
         },
@@ -104,7 +104,7 @@ fn spawn_window() {
                 let hwnd = match CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     class_name,
-                    w!("نت‌ساپ کلاس — حالت قفل"),
+                    w!("NetSupp Classroom — Locked"),
                     WS_POPUP | WS_VISIBLE,
                     0,
                     0,
@@ -218,7 +218,7 @@ unsafe fn paint(hwnd: HWND) {
         unsafe {
             SetTextColor(hdc, COLORREF(0x0060_6d78));
             let previous = windows::Win32::Graphics::Gdi::SelectObject(hdc, HGDIOBJ(footer_font.0));
-            draw(hdc, "نت‌ساپ کلاس — دانشگاه ملی مهارت", &mut footer_rect);
+            draw(hdc, "NetSupp Classroom — National University of Skills", &mut footer_rect);
             windows::Win32::Graphics::Gdi::SelectObject(hdc, previous);
             let _ = DeleteObject(HGDIOBJ(footer_font.0));
             let _ = DeleteObject(HGDIOBJ(title_font.0));

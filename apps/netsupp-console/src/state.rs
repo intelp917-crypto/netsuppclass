@@ -117,11 +117,11 @@ impl TransferState {
 
     pub fn label_fa(self) -> &'static str {
         match self {
-            TransferState::Offered => "در انتظار پذیرش",
-            TransferState::Sending => "در حال ارسال",
-            TransferState::Verifying => "در حال تأیید",
-            TransferState::Completed => "تحویل شد",
-            TransferState::Failed => "ناموفق",
+            TransferState::Offered => "Waiting",
+            TransferState::Sending => "Sending",
+            TransferState::Verifying => "Verifying",
+            TransferState::Completed => "Delivered",
+            TransferState::Failed => "Failed",
         }
     }
 }
@@ -308,7 +308,7 @@ pub struct InteractionView {
     pub invited: usize,
     pub sent: usize,
     pub responded: usize,
-    /// One counter per option (two for "فهمیدم/نگرفتم").
+    /// One counter per option (two for "got it / not yet").
     pub counts: Vec<usize>,
     pub answers: Vec<AnswerView>,
     pub latency_avg_ms: Option<u32>,
@@ -356,10 +356,10 @@ impl SessionMode {
 
     pub fn label_fa(self) -> &'static str {
         match self {
-            SessionMode::Free => "آزاد",
-            SessionMode::Practice => "تمرین",
-            SessionMode::Exam => "امتحان",
-            SessionMode::Presentation => "ارائه",
+            SessionMode::Free => "Free",
+            SessionMode::Practice => "Practice",
+            SessionMode::Exam => "Exam",
+            SessionMode::Presentation => "Presentation",
         }
     }
 
@@ -739,7 +739,7 @@ impl Inner {
                     agent_version: &info.agent_version,
                 };
                 if let Err(err) = self.store.upsert_discovered(&record) {
-                    warn!(%err, "ذخیره دستگاه ناموفق بود");
+                    warn!(%err, "could not save the device");
                 }
 
                 let device = info.device_id;
@@ -797,7 +797,7 @@ impl Inner {
         let mut attempt: u32 = 0;
         loop {
             if !self.is_connectable(&device) {
-                debug!(device = %device.short_hex(), "اتصال‌گیرنده متوقف شد");
+                debug!(device = %device.short_hex(), "listener stopped");
                 return;
             }
             if self.shutdown.load(Ordering::Relaxed) {
@@ -830,21 +830,21 @@ impl Inner {
                     if !self.config.require_approval && !self.is_authorized(&device) {
                         if self.store.set_authorized(&device.to_hex(), true).is_ok() {
                             let _ = self.audit.append(
-                                "استاد",
+                                "Teacher",
                                 AuditAction::DeviceAutoAuthorized,
                                 Some(&device.to_hex()),
-                                "پذیرش خودکار پس از اثبات کد ثبت",
+                                "auto-accepted after proving the class code",
                             );
-                            info!(device = %device.short_hex(), "دستگاه به‌طور خودکار پذیرفته شد");
+                            info!(device = %device.short_hex(), "device auto-accepted");
                             self.toast(
                                 ToastLevel::Success,
-                                "دستگاه جدید بدون نیاز به تأیید به کلاس اضافه شد",
+                                "New device joined the class without manual approval",
                             );
                         }
                     }
                     let console = established.peer.display_name.clone();
                     let enrolled_now = established.enrolled_now;
-                    info!(device = %device.short_hex(), %addr, "اتصال برقرار شد");
+                    info!(device = %device.short_hex(), %addr, "connected");
                     let mut session = Session::start(stream, established);
                     let sender = session.sender.clone();
                     self.with_runtime(&device, |rt| {
@@ -864,12 +864,12 @@ impl Inner {
                             &console,
                             AuditAction::AgentEnrolled,
                             Some(&device.to_hex()),
-                            &format!("ثبت خودکار از {addr}"),
+                            &format!("auto-enrolled from {addr}"),
                         );
                         self.toast(
                             ToastLevel::Success,
                             &format!(
-                                "دستگاه {} ثبت شد و در انتظار تأیید است",
+                                "Device {} enrolled; waiting for approval",
                                 device.short_hex()
                             ),
                         );
@@ -902,11 +902,11 @@ impl Inner {
                         .flatten()
                     {
                         let _ = self.audit.append(
-                            "کنسول",
+                            "Console",
                             AuditAction::ControlStopped,
                             Some(&device.to_hex()),
                             &format!(
-                                "{} — قطع اتصال پس از {} ثانیه",
+                                "{} — disconnected after {} s",
                                 control.mode.label_fa(),
                                 control.started.elapsed().as_secs()
                             ),
@@ -925,7 +925,7 @@ impl Inner {
                         if !queued
                             && !matches!(state, TransferState::Completed | TransferState::Failed)
                         {
-                            self.pause_transfer(device, id, "قطع اتصال دستگاه هنگام انتقال");
+                            self.pause_transfer(device, id, "device disconnected during the transfer");
                         }
                     }
                     self.with_runtime(&device, |rt| {
@@ -950,7 +950,7 @@ impl Inner {
                     });
                     if is_permanent {
                         let _ = self.audit.append(
-                            "کنسول",
+                            "Console",
                             AuditAction::AuthFailure,
                             Some(&device.to_hex()),
                             &message,
@@ -959,7 +959,7 @@ impl Inner {
                         self.toast(ToastLevel::Error, &message);
                         return;
                     }
-                    debug!(device = %device.short_hex(), %message, "تلاش اتصال ناموفق بود");
+                    debug!(device = %device.short_hex(), %message, "connection attempt failed");
                     self.broadcast_device(device);
                 }
             }
@@ -1023,7 +1023,7 @@ impl Inner {
                         rt.last_command = Some(detail.clone());
                     });
                     let _ = self.audit.append(
-                        "کنسول",
+                        "Console",
                         if ok {
                             AuditAction::CommandSucceeded
                         } else {
@@ -1101,10 +1101,10 @@ impl Inner {
                 };
                 let _ = sender.send(Message::Command(request)).await;
                 let _ = self.audit.append(
-                    "کنسول",
+                    "Console",
                     AuditAction::ScreenWatchStarted,
                     Some(&device.to_hex()),
-                    &format!("عرض {}، {} fps", settings.width, settings.fps),
+                    &format!("width {}, {} fps", settings.width, settings.fps),
                 );
             }
         }
@@ -1164,7 +1164,7 @@ impl Inner {
                     response.device_id.clone()
                 },
                 name: if record.anonymous {
-                    "ناشناس".to_string()
+                    "Unknown".to_string()
                 } else {
                     devices
                         .get(&response.device_id)
@@ -1240,7 +1240,7 @@ impl Inner {
     ) -> Result<i64, String> {
         let prompt = prompt.trim().to_string();
         if prompt.chars().count() > 300 {
-            return Err("متن درخواست بیش از ۳۰۰ نویسه است".into());
+            return Err("The question is longer than 300 characters".into());
         }
         let options: Vec<String> = options
             .into_iter()
@@ -1248,14 +1248,14 @@ impl Inner {
             .filter(|option| !option.is_empty())
             .collect();
         if matches!(kind, InteractiveKind::Poll | InteractiveKind::Quiz) && options.len() < 2 {
-            return Err("دست‌کم دو گزینه لازم است".into());
+            return Err("At least two options are required".into());
         }
         if options.len() > 4 {
-            return Err("حداکثر چهار گزینه مجاز است".into());
+            return Err("At most four options are allowed".into());
         }
         if let Some(index) = correct {
             if usize::from(index) >= options.len() {
-                return Err("گزینه درست نامعتبر است".into());
+                return Err("The correct option is not valid".into());
             }
         }
         let targets: Vec<String> = self
@@ -1267,7 +1267,7 @@ impl Inner {
             .map(|device| device.device_id)
             .collect();
         if targets.is_empty() {
-            return Err("هیچ دستگاه مجازی برای این درخواست وجود ندارد".into());
+            return Err("No devices are available for this request".into());
         }
         let revision = self.interaction_revision.fetch_add(1, Ordering::Relaxed) + 1;
         let sent_ms = now_ms();
@@ -1310,7 +1310,7 @@ impl Inner {
             }
         }
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::InteractiveRequested,
             None,
             &format!("{} — {prompt}", kind.label_fa()),
@@ -1337,10 +1337,10 @@ impl Inner {
                     let _ = sender.send(Message::Interactive(request.clone())).await;
                 }
                 let _ = self.audit.append(
-                    "استاد",
+                    "Teacher",
                     AuditAction::InteractiveRequested,
                     None,
-                    "پایان تعامل کلاسی",
+                    "ended the class interaction",
                 );
             }
             self.broadcast_snapshot();
@@ -1379,12 +1379,12 @@ impl Inner {
                 });
             }
             let _ = self.audit.append(
-                "کنسول",
+                "Console",
                 AuditAction::InteractiveReplied,
                 Some(&hex),
-                "دست بلند شد",
+                "hand raised",
             );
-            self.toast(ToastLevel::Info, &format!("{name} دست بلند کرد"));
+            self.toast(ToastLevel::Info, &format!("{name} raised a hand"));
             self.broadcast_snapshot();
             return;
         }
@@ -1407,15 +1407,15 @@ impl Inner {
             latency_ms,
             netsupp_core::jalali::unix_seconds_now(),
         ) {
-            warn!(%err, "ثبت پاسخ تعامل ناموفق بود");
+            warn!(%err, "could not record the interaction answer");
             return;
         }
         let _ = self.audit.append(
-            "کنسول",
+            "Console",
             AuditAction::InteractiveReplied,
             Some(&hex),
             &format!(
-                "{} — {} ({} میلی‌ثانیه)",
+                "{} — {} ({} ms)",
                 interaction_kind(&record.kind).label_fa(),
                 choice
                     .map(|index| index.to_string())
@@ -1487,10 +1487,10 @@ impl Inner {
         if previous.locks_devices() && !mode.locks_devices() {
             let sent = self.send_all(AgentCommand::DismissOverlay);
             let _ = self.audit.append(
-                "استاد",
+                "Teacher",
                 AuditAction::CommandIssued,
                 None,
-                &format!("پایان حالت امتحان؛ رفع قفل {sent} دستگاه"),
+                &format!("exam mode ended; unlocked {sent} devices"),
             );
         }
         if previous == SessionMode::Presentation && mode != SessionMode::Presentation {
@@ -1499,12 +1499,12 @@ impl Inner {
         match mode {
             SessionMode::Exam => {
                 let sent = self.send_all(AgentCommand::ShowOverlay {
-                    title: "امتحان".to_string(),
-                    body: "کلاس در حالت امتحان است؛ صفحهٔ دستگاه در اختیار استاد است.".to_string(),
+                    title: "Exam".to_string(),
+                    body: "The class is in exam mode; the teacher controls each device screen.".to_string(),
                 });
                 self.toast(
                     ToastLevel::Warning,
-                    &format!("حالت امتحان فعال شد؛ {sent} دستگاه قفل شد"),
+                    &format!("exam mode on; {sent} devices locked"),
                 );
             }
             SessionMode::Presentation => {
@@ -1512,14 +1512,14 @@ impl Inner {
                     self.set_broadcast(true, None);
                 }
             }
-            SessionMode::Practice => self.toast(ToastLevel::Info, "حالت تمرین فعال شد"),
-            SessionMode::Free => self.toast(ToastLevel::Info, "حالت آزاد فعال شد"),
+            SessionMode::Practice => self.toast(ToastLevel::Info, "practice mode on"),
+            SessionMode::Free => self.toast(ToastLevel::Info, "free mode on"),
         }
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::CommandIssued,
             None,
-            &format!("تغییر حالت جلسه به «{}»", mode.label_fa()),
+            &format!("session mode set to \"{}\"", mode.label_fa()),
         );
         self.broadcast_snapshot();
         self.session_view()
@@ -1543,21 +1543,21 @@ impl Inner {
             &ends_unix.map(|value| value.to_string()).unwrap_or_default(),
         );
         if duration_secs == 0 {
-            self.toast(ToastLevel::Info, "تایمر جلسه متوقف شد");
+            self.toast(ToastLevel::Info, "session timer stopped");
         } else {
             self.toast(
                 ToastLevel::Info,
                 &format!(
-                    "تایمر جلسه برای {} فعال شد",
-                    persian::format_duration_fa(u64::from(duration_secs))
+                    "session timer set for {}",
+                    netsupp_core::persian::format_duration_en(u64::from(duration_secs))
                 ),
             );
         }
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::CommandIssued,
             None,
-            &format!("تایمر جلسه: {duration_secs} ثانیه"),
+            &format!("session timer: {duration_secs} s"),
         );
         self.broadcast_snapshot();
         self.session_view()
@@ -1582,12 +1582,12 @@ impl Inner {
         if mode.locks_devices() {
             self.send_all(AgentCommand::DismissOverlay);
         }
-        self.toast(ToastLevel::Info, "زمان جلسه تمام شد");
+        self.toast(ToastLevel::Info, "session time is up");
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::CommandIssued,
             None,
-            "پایان تایمر جلسه",
+            "session timer ended",
         );
         self.broadcast_snapshot();
     }
@@ -1612,11 +1612,11 @@ impl Inner {
             let _ = sender.send(message.clone()).await;
         }
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::TickerUpdated,
             None,
             if text.is_empty() {
-                "پاک کردن تیکر کلاس"
+                "cleared the class ticker"
             } else {
                 &text
             },
@@ -1698,17 +1698,17 @@ impl Inner {
     fn resolve_shared(&self, name: &str) -> Result<(std::path::PathBuf, String, u64), String> {
         let safe = sanitize_file_name(name)?;
         if safe != name {
-            return Err("نام فایل نامعتبر است".into());
+            return Err("Invalid file name".into());
         }
         let path = self.share_dir.join(&safe);
         let metadata = std::fs::metadata(&path)
-            .map_err(|_| "فایل در پوشه اشتراک کنسول یافت نشد".to_string())?;
+            .map_err(|_| "File not found in the console share folder".to_string())?;
         if !metadata.is_file() || metadata.len() == 0 {
-            return Err("فایل معتبر نیست".into());
+            return Err("That file is not valid".into());
         }
         let size = metadata.len();
         if size > 1024 * 1024 * 1024 {
-            return Err("سقف انتقال کنسول ۱ گیگابایت است".into());
+            return Err("The console transfer limit is 1 GB".into());
         }
         Ok((path, safe, size))
     }
@@ -1725,7 +1725,7 @@ impl Inner {
     /// device connects again, in the order it was queued.
     pub fn queue_delivery(&self, device: DeviceId, name: &str) -> Result<u64, String> {
         if !self.is_authorized(&device) {
-            return Err("این دستگاه تأیید نشده است".into());
+            return Err("This device is not approved".into());
         }
         let (_path, safe, size) = self.resolve_shared(name)?;
         let id = self.file_seq.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1739,19 +1739,19 @@ impl Inner {
                 sent: 0,
                 total: size,
                 state: TransferState::Offered,
-                detail: "در صف تحویل پس از اتصال".into(),
+                detail: "queued until the device connects".into(),
                 queued: true,
             });
         });
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::FileTransferStarted,
             Some(&device.to_hex()),
-            &format!("{safe} — در صف تحویل (دستگاه آفلاین) — {size} بایت"),
+            &format!("{safe} — queued (device offline) — {size} B"),
         );
         self.toast(
             ToastLevel::Info,
-            "دستگاه متصل نیست؛ فایل در صف تحویل قرار گرفت",
+            "Device is offline; the file is queued",
         );
         self.broadcast_device(device);
         Ok(id)
@@ -1801,7 +1801,7 @@ impl Inner {
             if let Err(reason) = state.start_transfer_inner(device, &next.name, Some(id)) {
                 let _ = state.store.finish_transfer(&next.id, "failed", None);
                 let _ = state.audit.append(
-                    "استاد",
+                    "Teacher",
                     AuditAction::FileTransferFailed,
                     Some(&device.to_hex()),
                     &format!("{} — {reason}", next.name),
@@ -1820,10 +1820,10 @@ impl Inner {
         queued_id: Option<u64>,
     ) -> Result<u64, String> {
         if !self.is_authorized(&device) {
-            return Err("این دستگاه تأیید نشده است".into());
+            return Err("This device is not approved".into());
         }
         if self.sender(&device).is_none() {
-            return Err("دستگاه در حال حاضر متصل نیست".into());
+            return Err("The device is not connected".into());
         }
         let (path, safe, size) = self.resolve_shared(name)?;
         if queued_id.is_none()
@@ -1841,7 +1841,7 @@ impl Inner {
                 })
                 .unwrap_or(false)
         {
-            return Err("یک انتقال دیگر روی این دستگاه در جریان است".into());
+            return Err("Another transfer is already running on this device".into());
         }
 
         let id = queued_id.unwrap_or_else(|| self.file_seq.fetch_add(1, Ordering::Relaxed) + 1);
@@ -1852,15 +1852,15 @@ impl Inner {
                 sent: 0,
                 total: size,
                 state: TransferState::Offered,
-                detail: "در انتظار پذیرش دستگاه".into(),
+                detail: "waiting for the device".into(),
                 queued: false,
             });
         });
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::FileTransferStarted,
             Some(&device.to_hex()),
-            &format!("{safe} — {size} بایت"),
+            &format!("{safe} — {size} B"),
         );
         let _ = self.store.begin_transfer(
             &id.to_string(),
@@ -1897,7 +1897,7 @@ impl Inner {
         size: u64,
     ) -> Result<(), TransferError> {
         let Some(sender) = self.sender(&device) else {
-            return Err(TransferError::Interrupted("اتصال دستگاه قطع شد".into()));
+            return Err(TransferError::Interrupted("The device disconnected".into()));
         };
         let sha_path = path.clone();
         let sha = tokio::task::spawn_blocking(move || hash_file(&sha_path))
@@ -1906,7 +1906,7 @@ impl Inner {
             .map_err(TransferError::Fatal)?;
         if sha.len() != 32 {
             return Err(TransferError::Fatal(
-                "محاسبه چکیده فایل ناموفق بود".into(),
+                "Could not hash the file".into(),
             ));
         }
 
@@ -1923,13 +1923,13 @@ impl Inner {
                 sha256: sha.clone(),
             }))
             .await
-            .map_err(|_| TransferError::Interrupted("ارسال پیشنهاد فایل ناموفق بود".into()))?;
+            .map_err(|_| TransferError::Interrupted("Could not send the file offer".into()))?;
 
         let reply = match tokio::time::timeout(Duration::from_secs(15), rx).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => {
                 return Err(TransferError::Interrupted(
-                    "پاسخ دستگاه دریافت نشد".into(),
+                    "No answer from the device".into(),
                 ))
             }
             Err(_) => {
@@ -1938,7 +1938,7 @@ impl Inner {
                     .expect("file waiter lock")
                     .remove(&id);
                 return Err(TransferError::Interrupted(
-                    "دستگاه به پیشنهاد فایل پاسخ نداد".into(),
+                    "The device did not answer the file offer".into(),
                 ));
             }
         };
@@ -1946,7 +1946,7 @@ impl Inner {
             FileReply::Accept(accept) => {
                 if !accept.accepted {
                     return Err(TransferError::Fatal(if accept.reason.is_empty() {
-                        "دستگاه فایل را نپذیرفت".into()
+                        "The device refused the file".into()
                     } else {
                         accept.reason
                     }));
@@ -1959,11 +1959,11 @@ impl Inner {
                     let _ = sender
                         .send(Message::FileAbort(FileAbort {
                             id,
-                            reason: "نقطه ازسرگیری نامعتبر است".into(),
+                            reason: "Invalid resume offset".into(),
                         }))
                         .await;
                     return Err(TransferError::Fatal(
-                        "دستگاه نقطه ازسرگیری نامعتبر اعلام کرد".into(),
+                        "The device reported an invalid resume offset".into(),
                     ));
                 }
                 resume.received
@@ -1972,16 +1972,16 @@ impl Inner {
 
         let mut file = tokio::fs::File::open(&path)
             .await
-            .map_err(|err| TransferError::Fatal(format!("باز کردن فایل ناموفق بود: {err}")))?;
+            .map_err(|err| TransferError::Fatal(format!("Could not open the file: {err}")))?;
         if start > 0 {
             file.seek(SeekFrom::Start(start))
                 .await
-                .map_err(|err| TransferError::Fatal(format!("جابه‌جایی در فایل ناموفق بود: {err}")))?;
+                .map_err(|err| TransferError::Fatal(format!("Could not seek in the file: {err}")))?;
         }
         let detail = if start > 0 {
-            format!("ادامه از {}", persian::format_bytes_fa(start))
+            format!("Resuming from {}", netsupp_core::persian::format_bytes_en(start))
         } else {
-            "در حال ارسال".to_string()
+            "Sending".to_string()
         };
         self.with_runtime(&device, |rt| {
             if let Some(transfer) = rt.transfer.as_mut() {
@@ -2001,7 +2001,7 @@ impl Inner {
             let read = file
                 .read(&mut buffer)
                 .await
-                .map_err(|err| TransferError::Fatal(format!("خواندن فایل ناموفق بود: {err}")))?;
+                .map_err(|err| TransferError::Fatal(format!("Could not read the file: {err}")))?;
             if read == 0 {
                 break;
             }
@@ -2016,7 +2016,7 @@ impl Inner {
                 }))
                 .await
                 .map_err(|_| {
-                    TransferError::Interrupted("ارسال قطعه فایل ناموفق بود".into())
+                    TransferError::Interrupted("Could not send a file chunk".into())
                 })?;
             sent += read as u64;
             index += 1;
@@ -2033,20 +2033,20 @@ impl Inner {
         }
         if sent != size {
             return Err(TransferError::Fatal(
-                "حجم فایل هنگام ارسال تغییر کرد".into(),
+                "The file size changed during the transfer".into(),
             ));
         }
         sender
             .send(Message::FileComplete(FileComplete { id, sha256: sha }))
             .await
             .map_err(|_| {
-                TransferError::Interrupted("ارسال پیام پایان فایل ناموفق بود".into())
+                TransferError::Interrupted("Could not send the end-of-file message".into())
             })?;
         self.set_transfer_state(
             &device,
             id,
             TransferState::Verifying,
-            "در انتظار تأیید دستگاه",
+            "waiting for the device to verify",
         );
         Ok(())
     }
@@ -2084,14 +2084,14 @@ impl Inner {
             .flatten();
         let _ = self.store.finish_transfer(&id.to_string(), "failed", None);
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::FileTransferFailed,
             Some(&device.to_hex()),
             &format!("{} — {reason}", name.clone().unwrap_or_default()),
         );
         self.toast(
             ToastLevel::Error,
-            &format!("انتقال فایل ناموفق بود: {reason}"),
+            &format!("File transfer failed: {reason}"),
         );
         self.broadcast_device(device);
         self.request_delivery(device);
@@ -2122,7 +2122,7 @@ impl Inner {
                 }
                 transfer.state = TransferState::Offered;
                 transfer.queued = true;
-                transfer.detail = format!("{reason} — پس از اتصال مجدد ادامه می‌یابد");
+                transfer.detail = format!("{reason} — resumes after reconnecting");
                 Some((transfer.name.clone(), transfer.total))
             })
             .flatten();
@@ -2133,14 +2133,14 @@ impl Inner {
             .store
             .queue_transfer(&id.to_string(), &device.to_hex(), &name, total);
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::FileTransferPaused,
             Some(&device.to_hex()),
             &format!("{name} — {reason}"),
         );
         self.toast(
             ToastLevel::Info,
-            "انتقال فایل متوقف شد؛ پس از اتصال مجدد از همان نقطه ادامه می‌یابد",
+            "Transfer paused; it resumes from the same point after reconnecting",
         );
         self.broadcast_device(device);
     }
@@ -2154,7 +2154,7 @@ impl Inner {
                     }
                     transfer.state = TransferState::Completed;
                     transfer.sent = transfer.total;
-                    transfer.detail = "تحویل تأیید شد".into();
+                    transfer.detail = "Delivery confirmed".into();
                     Some(transfer.name.clone())
                 })
             })
@@ -2165,12 +2165,12 @@ impl Inner {
             Some(&hex(&complete.sha256)),
         );
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::FileTransferCompleted,
             Some(&device.to_hex()),
             &format!("{} — {}", name.unwrap_or_default(), hex(&complete.sha256)),
         );
-        self.toast(ToastLevel::Success, "فایل روی دستگاه تحویل شد");
+        self.toast(ToastLevel::Success, "File delivered to the device");
         self.broadcast_device(*device);
         self.request_delivery(*device);
     }
@@ -2219,10 +2219,10 @@ impl Inner {
         dry_run: bool,
     ) -> Result<ControlView, String> {
         if !self.is_authorized(&device) {
-            return Err("این دستگاه تأیید نشده است".into());
+            return Err("This device is not approved".into());
         }
         let Some(sender) = self.sender(&device) else {
-            return Err("دستگاه در حال حاضر متصل نیست".into());
+            return Err("The device is not connected".into());
         };
         let capabilities = self
             .with_runtime(&device, |rt| rt.capabilities.clone())
@@ -2231,7 +2231,7 @@ impl Inner {
             .iter()
             .any(|c| c == netsupp_core::Capability::InputInjection.as_str())
         {
-            return Err("دستگاه امکان تزریق ورودی را گزارش نکرده است".into());
+            return Err("The device did not report input injection support".into());
         }
 
         let generation = self.control_generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2241,7 +2241,7 @@ impl Inner {
             layout_hkl: netsupp_windows_compat::input::current_layout(),
         };
         if sender.send(Message::Control(session)).await.is_err() {
-            return Err("ارسال فرمان کنترل ناموفق بود".into());
+            return Err("Could not send the control command".into());
         }
         let now = Instant::now();
         self.with_runtime(&device, |rt| {
@@ -2258,7 +2258,7 @@ impl Inner {
             });
         });
         let _ = self.audit.append(
-            "استاد",
+            "Teacher",
             AuditAction::ControlStarted,
             Some(&device.to_hex()),
             &format!("{}", mode.label_fa()),
@@ -2284,7 +2284,7 @@ impl Inner {
                 if !alive {
                     // Idle for a full minute: close the session and say why.
                     let _ = state
-                        .stop_control(&device, "پایان خودکار پس از یک دقیقه بی‌فعالیتی")
+                        .stop_control(&device, "auto-ended after a minute of inactivity")
                         .await;
                     break;
                 }
@@ -2312,10 +2312,10 @@ impl Inner {
                     .await;
             }
             let _ = self.audit.append(
-                "استاد",
+                "Teacher",
                 AuditAction::ControlStopped,
                 Some(&device.to_hex()),
-                &format!("{} — {} ثانیه — {reason}", control.mode.label_fa(), control.started.elapsed().as_secs()),
+                &format!("{} — {} s — {reason}", control.mode.label_fa(), control.started.elapsed().as_secs()),
             );
             self.broadcast_device(*device);
         }
@@ -2326,10 +2326,10 @@ impl Inner {
     /// the session is not open or the link is saturated.
     pub async fn forward_input(&self, device: &DeviceId, batch: InputBatch) -> Result<(), String> {
         if !self.is_authorized(device) {
-            return Err("این دستگاه تأیید نشده است".into());
+            return Err("This device is not approved".into());
         }
         let Some(sender) = self.sender(device) else {
-            return Err("دستگاه متصل نیست".into());
+            return Err("The device is not connected".into());
         };
         // Replay protection: a stale tab must not inject events after a newer
         // session has started.
@@ -2351,7 +2351,7 @@ impl Inner {
             })
             .unwrap_or(false);
         if !accepted {
-            return Err("نشست کنترل فعال نیست".into());
+            return Err("No control session is active".into());
         }
 
         // Keys, buttons and wheel detents are never dropped; pure pointer motion is.
@@ -2362,7 +2362,7 @@ impl Inner {
             sender
                 .send(Message::Input(batch))
                 .await
-                .map_err(|_| "ارسال ورودی ناموفق بود".to_string())?;
+                .map_err(|_| "Could not send input".to_string())?;
         } else if !sender.send_input(Message::Input(batch)) {
             // A full input queue means the network cannot keep up with the
             // pointer; skipping this sample is the intended degradation.
@@ -2505,7 +2505,7 @@ impl Inner {
                 .unwrap_or(0),
             classroom_id: record.classroom_id,
             uptime_fa: health
-                .map(|h| persian::format_duration_fa(h.uptime_secs))
+                .map(|h| netsupp_core::persian::format_duration_en(h.uptime_secs))
                 .unwrap_or_default(),
             driver_loaded: health.map(|h| h.driver_loaded).unwrap_or(false),
             last_command: runtime.and_then(|rt| rt.last_command.clone()),
@@ -2516,7 +2516,7 @@ impl Inner {
             control_rtt_fa: control
                 .and_then(|c| c.rtt_ms)
                 .map(|ms| {
-                    format!("{} میلی‌ثانیه", persian::to_persian_digits(&ms.to_string()))
+                    format!("{ms} ms")
                 })
                 .unwrap_or_else(|| "—".into()),
             control_seconds: control.map(|c| c.started.elapsed().as_secs()).unwrap_or(0),
@@ -2669,13 +2669,13 @@ impl Inner {
 fn hash_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)
-        .map_err(|err| format!("باز کردن فایل ناموفق بود: {err}"))?;
+        .map_err(|err| format!("Could not open the file: {err}"))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
     loop {
         let read = file
             .read(&mut buffer)
-            .map_err(|err| format!("خواندن فایل ناموفق بود: {err}"))?;
+            .map_err(|err| format!("Could not read the file: {err}"))?;
         if read == 0 {
             break;
         }
@@ -2695,16 +2695,16 @@ fn hex(bytes: &[u8]) -> String {
 fn describe_connect_error(err: &NetworkError) -> String {
     match err {
         NetworkError::EnrollmentRequired => {
-            "دستگاه هنوز ثبت نشده است؛ کد ثبت را در کنسول فعال و در عامل وارد کنید".into()
+            "This device is not enrolled yet; enable the class code in the console and type it in the agent".into()
         }
-        NetworkError::BadEnrollmentCode => "کد ثبت نامعتبر است".into(),
+        NetworkError::BadEnrollmentCode => "Invalid class code".into(),
         NetworkError::TrustMismatch => {
-            "کلید دستگاه با کلید ثبت‌شده مطابقت ندارد؛ ممکن است تصویر دستگاه بازنویسی شده باشد".into()
+            "The device key does not match the enrolled key; the machine image may have been restored".into()
         }
         NetworkError::VersionMismatch { peer } => {
-            format!("نسخه پروتکل دستگاه ({peer}) با کنسول سازگار نیست")
+            format!("Device protocol version ({peer}) is not compatible with this console")
         }
-        NetworkError::Io(io) => format!("اتصال برقرار نشد: {io}"),
+        NetworkError::Io(io) => format!("Connection failed: {io}"),
         other => other.to_string(),
     }
 }

@@ -3,8 +3,8 @@
 //! Two small, topmost Win32 windows — no browser engine, no extra dependency:
 //!
 //! * **interaction panel** — shows the teacher's question with up to four
-//!   answer buttons (or «فهمیدم / نگرفتم» for a pulse, or «دست بلند می‌کنم» for
-//!   a hand request). It also carries an always-available «دست بلند کردن»
+//!   answer buttons (or "Got it / Not yet" for a pulse, or "Raise hand" for
+//!   a hand request). It also carries an always-available "Raise hand"
 //!   button so a student can raise a hand at any time, which is also exposed in
 //!   the tray menu.
 //! * **ticker** — a one-line bar pinned above the taskbar for class notices.
@@ -121,8 +121,8 @@ pub fn raise_hand() -> bool {
 
 fn option_labels(kind: InteractiveKind, options: &[String]) -> Vec<String> {
     match kind {
-        InteractiveKind::Hand => vec!["دست بلند می‌کنم".to_string()],
-        InteractiveKind::Understood => vec!["فهمیدم".to_string(), "نگرفتم".to_string()],
+        InteractiveKind::Hand => vec!["Raise hand".to_string()],
+        InteractiveKind::Understood => vec!["Got it".to_string(), "Not yet".to_string()],
         InteractiveKind::Poll | InteractiveKind::Quiz => options.iter().take(4).cloned().collect(),
     }
 }
@@ -258,13 +258,13 @@ fn refresh(hwnd: HWND) {
         hwnd,
         ID_FOOTER,
         if panel.answered {
-            "پاسخ شما ثبت شد ✓"
+            "Your answer is saved ✓"
         } else {
-            "پاسخ خود را انتخاب کنید"
+            "Choose your answer"
         },
     );
-    set_text(hwnd, ID_HAND, "دست بلند کردن");
-    set_text(hwnd, ID_HIDE, "بستن");
+    set_text(hwnd, ID_HAND, "Raise hand");
+    set_text(hwnd, ID_HIDE, "Close");
     // SAFETY: our own window; keep it above the class-lock overlay.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -379,7 +379,7 @@ fn spawn_panel() {
                 let hwnd = match CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     class_name,
-                    w!("نت‌ساپ کلاس — تعامل"),
+                    w!("NetSupp Classroom — Interaction"),
                     WS_POPUP,
                     0,
                     0,
@@ -434,7 +434,7 @@ fn spawn_panel() {
                     hwnd,
                     instance,
                     w!("BUTTON"),
-                    "دست بلند کردن",
+                    "Raise hand",
                     WS_CHILD.0 | WS_VISIBLE.0,
                     288,
                     224,
@@ -447,7 +447,7 @@ fn spawn_panel() {
                     hwnd,
                     instance,
                     w!("BUTTON"),
-                    "بستن",
+                    "Close",
                     WS_CHILD.0 | WS_VISIBLE.0,
                     20,
                     224,
@@ -506,7 +506,7 @@ fn spawn_ticker() {
                 let hwnd = match CreateWindowExW(
                     WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     class_name,
-                    w!("تیکر کلاس"),
+                    w!("Class ticker"),
                     WS_POPUP,
                     0,
                     0,
@@ -579,9 +579,9 @@ unsafe extern "system" fn panel_proc(
                 }
             } else if id == ID_HAND {
                 if raise_hand() {
-                    set_text(hwnd, ID_FOOTER, "دست شما بلند شد ✓");
+                    set_text(hwnd, ID_FOOTER, "Your hand is raised ✓");
                 } else {
-                    set_text(hwnd, ID_FOOTER, "اتصال به کلاس برقرار نیست");
+                    set_text(hwnd, ID_FOOTER, "Not connected to the class");
                 }
             } else if id == ID_HIDE {
                 // SAFETY: our own window.
