@@ -117,8 +117,9 @@ pub fn now_fa() -> String {
     )
 }
 
-/// `۰۹:۰۵` — 24-hour clock in Persian digits (the web view still shows the Persian build;
-/// caller; the Rust side only formats, it never guesses a timezone).
+/// `۰۹:۰۵` — a 24-hour clock written with Persian digits. Kept for the Jalali clock
+/// tests and any Persian-formatted output; the English UI shows the clock with Latin
+/// digits and the Rust side only formats, it never guesses a timezone.
 pub fn clock_fa(hour: u32, minute: u32) -> String {
     netsupp_core::persian::to_persian_digits(&format!("{hour:02}:{minute:02}"))
 }

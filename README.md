@@ -1,206 +1,209 @@
-# نت‌ساپ کلاس — NetSupp Classroom
+# NetSupp Classroom
 
-سامانه مدیریت، پایش و اداره از راه دور کلاس درس برای آزمایشگاه‌های دانشگاهی و مراکز آموزشی ویندوزی.
-A lightweight, Rust-based Windows classroom management platform with a fully Persian (RTL) interface.
+A classroom management, monitoring and remote-control platform for Windows teaching labs.
 
-> **وضعیت:** نسخه `1.1.0` — پنجرهٔ کنسول **بومی GPUI** است (بدون WebView2) و متن فارسی
-> آن با لایهٔ دوسویه/اتصال حروف (`netsupp_localization::rtl`) درست چیده می‌شود؛
-> دیگر هیچ پنجرهٔ cmd پشت برنامه باز نمی‌شود (زیرسیستم GUI + پیوست به ترمینال والد)،
-> آیکون برنامه در خودِ فایل‌های اجرایی جای گرفته، و ویزارد نصب با چیدمان تازهٔ
-> «نصب‌کنندهٔ استاندارد» بازنویسی شده است. فاز ۶A (تعامل کلاسی) پیش‌تر با پروتکل v4
-> تعامل کلاسی (دست، فهمیدم/نگرفتم، نظرسنجی، تیکر) با پروتکل v4 ساخته و در
-> `tools/e2e.ps1` آزمون شده است. مسیر سرتاسری «کشف خودکار → ثبت با کد → پذیرش خودکار →
-> گزارش سلامت → تصویر زنده → کنترل از راه دور → انتقال فایل → پخش صفحه استاد →
-> قفل کلاس و اقدام گروهی» روی همین ماشین آزمون شده است (تزریق واقعی ورودی با
-> `input_test_mode` شبیه‌سازی شده، نه روی دسکتاپ میزبان). عامل دانش‌آموز برنامه‌ای **فقط در سینی سیستم** است، هیچ پنجره و هیچ
-> دکمه خروجی ندارد و برای اقدام‌های استاد هیچ پیام یا تأییدی نشان نمی‌دهد؛ یک نگهبان
-> سامانه‌ای آن را دوباره اجرا می‌کند. مرزهای واقعی این محافظت (و آنچه فقط با درایور
-> امضاشده ممکن است) در [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) آمده است.
+A lightweight, Rust-based Windows classroom management platform with a single English (left-to-right) interface.
+
+> **Status:** release `1.5.0` — the console window is **native GPUI** (no WebView2), the
+> whole product — installer, console, agent, tray menu, audit log, HTTP API and reports —
+> draws English text only, and both windows share one design scale (indigo accent, Segoe UI,
+> nothing below 12.5 px). No cmd window opens behind the program (GUI subsystem + attach to
+> the parent console), the application icon is embedded in the executables, and the installer
+> uses a standard-wizard layout. Phase 6A (class interaction) was already built on protocol v4
+> (hand, got it / not yet, poll, ticker) and is exercised by `tools/e2e.ps1`. The end-to-end path
+> "automatic discovery → enrollment with a code → automatic approval → health report → live
+> thumbnail → remote control → file transfer → teacher screen broadcast → class lock and bulk
+> action" has been tested on this machine (real input injection is simulated with
+> `input_test_mode`, not against the host desktop). The student agent is a **tray-only** program:
+> no window, no exit button, no prompt for teacher actions; a system watchdog restarts it.
+> The real boundaries of that protection (and what needs a signed driver) are in
+> [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
 
 ---
 
-## ۱. این نرم‌افزار چه می‌کند
+## 1. What this software does
 
-| قابلیت | وضعیت | توضیح |
+| Capability | State | Note |
 |---|---|---|
-| کشف خودکار دستگاه‌ها در شبکه محلی (بدون اینترنت) | ✅ آزمون‌شده | UDP broadcast + multicast + loopback، بدون نیاز به وارد کردن IP |
-| هویت پایدار و رمزنگاری‌شده برای هر دستگاه | ✅ آزمون‌شده | Ed25519 + X25519 + ChaCha20-Poly1305 |
-| ثبت یک‌باره با کد ۶ رقمی و «سنجاق» کلید | ✅ آزمون‌شده | اتصال مجدد بدون کد، حتی پس از راه‌اندازی مجدد کنسول |
-| پذیرش خودکار دستگاه دانش‌آموز (کد = مجوز) | ✅ آزمون‌شده | بدون هیچ کلیک تأیید؛ پذیرش در گزارش حسابرسی ثبت می‌شود |
-| فهرست زنده دستگاه‌ها، وضعیت اتصال، سلامت (CPU/حافظه/کاربر/رزولوشن) | ✅ آزمون‌شده | به‌روزرسانی رویدادمحور با SSE |
-| تصویر بندانگشتی زنده صفحه (۱ فریم/ثانیه، ۴۰۰ پیکسل) | ✅ آزمون‌شده | GDI + JPEG، ~۱۱ کیلوبایت در هر فریم در آزمون |
-| نمایش زنده با کیفیت بالاتر برای یک دستگاه (۶ فریم/ثانیه، ۱۲۸۰ پیکسل) | ✅ پیاده‌شده | از طریق «پایش دقیق» در پنل جزئیات |
-| کنترل از راه دور ماوس/صفحه‌کلید (scan code، سه حالت، قطع فوری، تایم‌اوت ۶۰s) | 🟡 آزمون E2E با حالت آزمون | پروتکل v2؛ تزریق واقعی روی LAN/دسکتاپ هنوز آزمون نشده؛ محدودیت UIPI مستند |
-| انتقال فایل با قطعه ۲۵۶KiB، CRC هر قطعه و SHA-256 کل، سیاست پسوند/حجم | ✅ آزمون‌شده | پوشه اشتراک کنسول؛ ۷۰۰KiB در ۳ قطعه با هش برابر؛ رد `.exe` |
-| ارسال گروهی و صف آفلاین پایدار با تحویل خودکار پس از اتصال مجدد | ✅ آزمون‌شده | `POST /api/group/share`؛ صف در SQLite؛ آزمون بستن/اجرای مجدد عامل |
-| ازسرگیری انتقال پس از قطع اتصال (پروتکل v3) | ✅ آزمون‌شده | checkpoint هر ۸ قطعه در `.parts`؛ E2E قطع ۱۲MiB وسط کار و ادامه از همان نقطه |
-| فرمان‌های مدیریتی: پیام، قفل، خروج، خاموشی، راه‌اندازی، فهرست سیستم | ✅ آزمون‌شده (قفل/پیام/فهرست) | بدون هیچ تأیید یا پیامی روی دستگاه دانش‌آموز |
-| اکشن گروهی: قفل کلاس، رفع قفل، بی‌صدا، پایش همه، خاموشی/راه‌اندازی همه | ✅ آزمون‌شده (قفل کلاس) | انتخاب چند دستگاه یا «همه دستگاه‌های متصل» |
-| پخش صفحه استاد روی همه دستگاه‌ها (fan-out) | ✅ آزمون‌شده | ضبط و JPEG یک‌بار، ارسال droppable؛ ۸ فریم برای ۱ دستگاه در E2E |
-| پنجره تمام‌صفحه دریافت پخش روی عامل (بدون WebView2) | ✅ پیاده‌شده | Win32 + `StretchDIBits` |
-| گزارش حضور با برون‌بری CSV (سازگار با اکسل فارسی) | ✅ آزمون‌شده | `/api/attendance.csv` |
-| نصب‌کننده بومی با انتخاب نقش و نشان دانشگاه | ✅ ساخته‌شده | `netsupp-setup.exe`؛ بدون PowerShell/cmd، UAC مستقیم؛ نصب واقعی روی این ماشین آزمون نشده |
-| عامل فقط در سینی سیستم + نگهبان سامانه‌ای | ✅ پیاده‌شده | بدون پنجره؛ بسته‌شدن با Task Manager → اجرای مجدد در چند ثانیه |
-| کلاس‌سازی، گروه‌بندی و انتساب دستگاه | ✅ پیاده‌شده | ذخیره در SQLite |
-| گزارش رخدادها با زنجیره هش (ضد دستکاری) | ✅ آزمون‌شده | JSONL + SHA-256 chained |
-| تعامل کلاسی: دست بلند، فهمیدم/نگرفتم، نظرسنجی، تست، تیکر (پروتکل v4) | ✅ آزمون‌شده | E2E: رأی ثبت شد، p95 = ۶ms، تیکر با revision، حسابرسی دو طرف ([`docs/INTERACTION.md`](docs/INTERACTION.md)) |
-| پنجرهٔ کنسول بومی GPUI (بدون WebView2) | ✅ اجرا آزمون شد | D3D11.1 + Segoe UI؛ `--web` برای داشبورد مرورگری ([`docs/GPUI_CONSOLE.md`](docs/GPUI_CONSOLE.md)) |
-| نصب‌کننده بدون پرش + بازگشت خودکار به نصب کاربری بدون UAC | ✅ ساخته‌شده | [`docs/INSTALLER.md`](docs/INSTALLER.md) |
-| آیکون برنامه (پروژکتور و کلاس) داخل exe/میان‌بر/سینی | ✅ آزمون‌شده | منبع `resources/netsupp.ico` با ۷ اندازه (۱۶–۲۵۶) |
-| بدون پنجرهٔ cmd هنگام اجرا از میان‌بر یا پس از نصب | ✅ آزمون‌شده | زیرسیستم windows + `attach_parent_console` |
-| چیدمان درست متن فارسی در پنجرهٔ GPUI | ✅ آزمون واحد + بازبینی تصویری | شکل‌های اتصالی و ترتیب دوسویه در `crates/netsupp-localization/src/rtl.rs` |
-| حالت جلسه: آزاد/تمرین/امتحان/ارائه + تایمر با پایان خودکار | ✅ آزمون‌شده (E2E) | حالت امتحان دستگاه‌ها را قفل و در پایان باز می‌کند؛ ارائه پخش صفحه را خودکار آغاز می‌کند |
-| رسانه (وب‌کم/صدا/MP4)، سیاست برنامه/اینترنت/USB | ⬜ فازهای ۶C–۸ | طراحی در `docs/ROADMAP.md` |
-| قفل کامل ورودی صفحه‌کلید/ماوس و پنهان‌سازی از Task Manager برای کاربر مدیر | ⬜ | نیازمند درایور امضاشده؛ امروز فقط پوشش تمام‌صفحه انجام می‌شود |
-| درایور هسته | ⬜ فاز ۸ | فقط اسکلت مستندشده؛ روی این ماشین (بدون WDK) کامپایل نشده |
+| Automatic device discovery on the local network (no internet) | ✅ tested | UDP broadcast + multicast + loopback, no IP entry |
+| Stable, encrypted identity per device | ✅ tested | Ed25519 + X25519 + ChaCha20-Poly1305 |
+| One-time enrollment with a six-character code, key pinned | ✅ tested | Reconnects without a code, even after a console restart |
+| Automatic approval of student devices (code = permission) | ✅ tested | No approval click; the approval is written to the audit log |
+| Live device list, connection state, health (CPU/memory/user/resolution) | ✅ tested | Event-driven updates over SSE |
+| Live screen thumbnail (1 fps, 400 px) | ✅ tested | GDI + JPEG, ~11 KB per frame in the test |
+| Higher-quality live view of one device (6 fps, 1280 px) | ✅ built | Through "Live view" in the device panel |
+| Remote mouse/keyboard control (scan codes, three modes, instant stop, 60 s timeout) | 🟡 E2E with test mode | Protocol v2; real injection on a LAN/desktop is untested; UIPI limits documented |
+| File transfer with 256 KiB chunks, per-chunk CRC and whole-file SHA-256, extension/size policy | ✅ tested | Console share folder; 700 KiB in 3 chunks with matching hashes; `.exe` refused |
+| Bulk send and durable offline queue with automatic delivery after reconnect | ✅ tested | `POST /api/group/share`; queue in SQLite; agent restart tested |
+| Transfer resume after a disconnect (protocol v3) | ✅ tested | Checkpoint every 8 chunks in `.parts`; E2E cut a 12 MiB transfer mid-flight and resumed |
+| Management commands: message, lock, sign out, shut down, restart, system inventory | ✅ tested (lock/message/inventory) | No prompt or message on the student device |
+| Bulk actions: class lock, unlock, mute, view all, shut down/restart all | ✅ tested (class lock) | Multi-select or "every connected device" |
+| Teacher screen broadcast to every device (fan-out) | ✅ tested | Capture and JPEG once, droppable delivery; 8 frames to 1 device in E2E |
+| Full-screen broadcast viewer on the agent (no WebView2) | ✅ built | Win32 + `StretchDIBits` |
+| Attendance report with CSV export | ✅ tested | `/api/attendance.csv` |
+| Native installer with role choice and institute mark | ✅ built | `netsupp-setup.exe`; no PowerShell/cmd, direct UAC; a real install on this machine is untested |
+| Tray-only agent + system watchdog | ✅ built | No window; closing it in Task Manager restarts it within seconds |
+| Classes, grouping and device assignment | ✅ built | Stored in SQLite |
+| Audit log with a hash chain (tamper-evident) | ✅ tested | JSONL + SHA-256 chain |
+| Class interaction: hand, got it / not yet, poll, quick test, ticker (protocol v4) | ✅ tested | E2E: vote recorded, p95 = 6 ms, ticker with revision, audit on both sides ([`docs/INTERACTION.md`](docs/INTERACTION.md)) |
+| Native GPUI console window (no WebView2) | ✅ launch tested | D3D11.1 + Segoe UI; `--web` for the browser dashboard ([`docs/GPUI_CONSOLE.md`](docs/GPUI_CONSOLE.md)) |
+| Installer without flicker + automatic per-user fallback without UAC | ✅ built | [`docs/INSTALLER.md`](docs/INSTALLER.md) |
+| Application icon (projector and class) in exe, shortcut and tray | ✅ tested | `resources/netsupp.ico`, 7 sizes (16–256) |
+| No cmd window when started from a shortcut or after install | ✅ tested | Windows subsystem + `attach_parent_console` |
+| English interface on one design scale, both windows | ✅ unit guard + visual review | [`docs/DESIGN.md`](docs/DESIGN.md) |
+| Session mode: free/practice/exam/presentation + timer with automatic end | ✅ tested (E2E) | Exam mode locks the devices and unlocks them at the end; presentation starts the broadcast |
+| Media (webcam/audio/MP4), program/internet/USB policy | ⬜ phases 6C–8 | Design in `docs/ROADMAP.md` |
+| Full keyboard/mouse input lock and hiding from Task Manager for an admin user | ⬜ | Needs a signed driver; today only the full-screen overlay exists |
+| Kernel driver | ⬜ phase 8 | Documented skeleton only; not compiled here (no WDK) |
 
 ---
 
-## ۲. اجرای سریع (توسعه)
+## 2. Quick start (development)
 
 ```powershell
-# ساخت
+# build
 cargo build -p netsupp-console -p netsupp-agent
 
-# ۰) کنسول استاد با پنجرهٔ بومی GPUI
+# 0) teacher console with the native GPUI window
 .\target\debug\netsupp-console.exe
 
-# ۱) کنسول استاد (بدون پنجره، برای آزمون)
+# 1) teacher console (headless, for tests)
 .\target\debug\netsupp-console.exe --headless --config .\.tmp\console
 
-# ۲) خواندن کد ثبت از رابط برنامه‌ریزی‌شده یا از کنسول
+# 2) read the class code from the console
 #    http://127.0.0.1:47830/api/state  →  snapshot.enrollment_code
 
-# ۳) ثبت عامل دانش‌آموز (یک بار)
+# 3) enroll the student agent (once)
 .\target\debug\netsupp-agent.exe --config .\.tmp\agent enroll --code 66CSW0
 
-# ۴) اجرای عامل
+# 4) run the agent
 .\target\debug\netsupp-agent.exe --config .\.tmp\agent run
 ```
 
-سپس در کنسول، دستگاه **بدون هیچ تأییدی** به کلاس اضافه می‌شود (کد ثبت همان
-مجوز است؛ با `require_approval: true` در `console.json` به حالت تأیید دستی
-برمی‌گردید) و تصویر بندانگشتی زنده نمایش داده می‌شود. در آزمون خودکار، عامل را با
-`--no-tray` اجرا کنید تا آیکون سینی ایجاد نشود.
+The device then joins the class **with no approval step** (the class code is the
+permission; set `require_approval: true` in `console.json` to go back to manual
+approval) and its live thumbnail appears. In automated tests, start the agent with
+`--no-tray` so no tray icon is created.
 
-نصب واقعی روی رایانه کلاس (نقش استاد یا دانش‌آموز):
+A real install on a classroom computer (teacher or student role):
 
 ```powershell
-.\installers\build-setup.ps1 -Exe     # ساخت dist\NetSuppClassroom-Setup.exe
-# سپس روی رایانه هدف، فایل نصب را اجرا و نقش را انتخاب کنید
+.\installers\build-setup.ps1 -Exe     # builds dist\NetSuppClassroom-Setup.exe
+# then run the installer on the target computer and pick a role
 ```
 
-نصب‌کننده بومی است: فایل `netsupp-setup.exe` با زیرسیستم GUI، بدون باز کردن
-PowerShell یا cmd، خودش UAC را می‌خواهد و جادوگر فارسی را با GDI+ می‌کشد. میان‌برها
-با `IShellLinkW` و مسیر UTF-16 ساخته می‌شوند، بنابراین نام «نت‌ساپ کلاس» درست
-می‌ماند. نصب بی‌صدا: `netsupp-setup.exe --role student --code ABC123 --silent`.
+The installer is native: `netsupp-setup.exe` uses the GUI subsystem, opens no PowerShell
+or cmd window, asks for UAC itself and draws the wizard with GDI+. Shortcuts are created
+with `IShellLinkW` and UTF-16 paths, so the product name survives intact. Silent install:
+`netsupp-setup.exe --role student --code ABC123 --silent`.
 
-اجرای کنسول با پنجره بومی (WebView2):
+Run the console with its native window:
 
 ```powershell
 .\target\release\netsupp-console.exe
 ```
 
-جزئیات کامل در [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md) و
+Full details in [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md) and
 [`docs/INSTALLATION_GUIDE.md`](docs/INSTALLATION_GUIDE.md).
 
 ---
 
-## ۳. ساختار مخزن
+## 3. Repository layout
 
 ```text
 netsupp/
-├── Cargo.toml                 # workspace + پروفایل release (LTO fat, panic=abort, strip)
+├── Cargo.toml                 # workspace + release profile (LTO fat, panic=abort, strip)
 ├── crates/
-│   ├── netsupp-core           # انواع مشترک، شناسه‌ها، پیکربندی، تقویم جلالی، ارقام فارسی
-│   ├── netsupp-protocol       # قالب باینری، هدر ۱۲ بایتی، پیام‌ها، کانال‌ها
-│   ├── netsupp-security       # هویت Ed25519، دست‌دادن، AEAD، DPAPI، محدودساز نرخ
-│   ├── netsupp-discovery      # بسته‌های UDP، اعلام‌کننده، جمع‌آور، جدول همتا، رابط‌ها
-│   ├── netsupp-network        # دست‌دادن TCP، نشست با صف اولویت‌دار، ضربان، بازاتصال
-│   ├── netsupp-storage        # SQLite (rusqlite bundled، WAL)
-│   ├── netsupp-audit          # گزارش زنجیره‌ای ضد دستکاری
-│   ├── netsupp-windows-compat # تشخیص نسخه/قابلیت، ضبط صفحه GDI، متریک‌ها، SCM، WTS
-│   └── netsupp-localization   # متن‌های فارسی، ارقام، جهت‌دهی LTR برای مقادیر فنی
+│   ├── netsupp-core           # shared types, ids, configuration, Jalali calendar, number formatting
+│   ├── netsupp-protocol       # binary format, 12-byte header, messages, channels
+│   ├── netsupp-security       # Ed25519 identity, handshake, AEAD, DPAPI, rate limiter
+│   ├── netsupp-discovery      # UDP packets, announcer, collector, peer table, interfaces
+│   ├── netsupp-network        # TCP handshake, prioritised session, heartbeat, reconnect
+│   ├── netsupp-storage        # SQLite (rusqlite bundled, WAL)
+│   ├── netsupp-audit          # tamper-evident hash chain
+│   ├── netsupp-windows-compat # OS/capability detection, GDI capture, metrics, SCM, WTS
+│   └── netsupp-localization   # UI catalogue, Persian formatting helpers kept for reports
 ├── apps/
-│   ├── netsupp-console        # کنسول استاد (axum روی 127.0.0.1 + پنجره wry/WebView2)
-│   │   └── src/broadcast.rs   # ضبط یک‌بار + پخش صفحه استاد به همه نشست‌ها
-│   └── netsupp-agent          # عامل دانش‌آموز: سینی سیستم، دریافت پخش، پوشش قفل کلاس
-│       ├── src/tray.rs        # آیکون سینی بدون دکمه خروج
-│       ├── src/watchdog.rs    # نگهبان SYSTEM؛ اجرای مجدد در نشست کاربر
-│       ├── src/broadcast.rs   # نمایشگر تمام‌صفحه صفحه استاد
-│       └── src/overlay.rs     # پوشش تمام‌صفحه قفل کلاس/آزمون
-├── drivers/netsupp-driver     # اسکلت درایور KMDF (خارج از workspace؛ نیازمند WDK)
-├── assets/  (داخل apps/netsupp-console/assets)  # رابط فارسی، فونت وزیرمتن
-├── docs/                      # مستندات مهندسی
-├── installers/                # build-setup.ps1 (بسته و EXE)؛ جادوگر در apps/netsupp-setup
-└── tools/                     # آزمون سرتاسری و سنجش کارایی
+│   ├── netsupp-console        # teacher console (axum on 127.0.0.1 + native GPUI window)
+│   │   └── src/broadcast.rs   # capture once, broadcast to every session
+│   └── netsupp-agent          # student agent: tray, broadcast viewer, class lock overlay
+│       ├── src/tray.rs        # tray icon without an exit item
+│       ├── src/watchdog.rs    # SYSTEM watchdog; relaunch in the user session
+│       ├── src/broadcast.rs   # full-screen teacher screen viewer
+│       └── src/overlay.rs     # full-screen class/exam lock overlay
+├── drivers/netsupp-driver     # KMDF driver skeleton (outside the workspace; needs WDK)
+├── apps/netsupp-console/assets # web dashboard served by the console
+├── docs/                      # engineering documentation
+├── installers/                # build-setup.ps1 (folder and EXE); the wizard lives in apps/netsupp-setup
+└── tools/                     # end-to-end test and benchmark
 ```
 
-نقشه وابستگی کامل در [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+The full dependency map is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
-## ۴. اصول مهندسی
+## 4. Engineering principles
 
-1. **کارایی:** صفر polling در حالت بی‌کار؛ همه‌چیز رویدادمحور. صف‌های کران‌دار با
-   backpressure؛ فریم صفحهٔ قابل‌حذف (droppable) تا کنترل هرگز پشت ویدیو نماند.
-2. **سازگاری:** هر API مدرن پشت تشخیص زمان اجرا با مسیر جایگزین ایمن است
-   (مثلاً DXGI → GDI). شکست یک زیرسیستم اختیاری هرگز برنامه را از کار نمی‌اندازد.
-3. **ماژولار بودن:** هر زیرسیستم crate مستقل با قرارداد نسخه‌دار؛ پروتکل باینری
-   نسخه‌دار با حداقل نسخه پشتیبانی‌شده.
-4. **امنیت:** بدون TLS/PKI؛ هویت‌های Ed25519 سنجاق‌شده + دست‌دادن کلید گذرا
-   X25519 + AEAD با شمارنده جهت‌دار (ضد بازپخش). جزئیات در
+1. **Performance:** zero polling while idle; everything is event-driven. Bounded queues with
+   backpressure; screen frames are droppable so control never queues behind video.
+2. **Compatibility:** every modern API sits behind runtime detection with a safe fallback
+   (DXGI → GDI, for example). An optional subsystem failing never takes the program down.
+3. **Modularity:** each subsystem is its own crate with a versioned contract; the binary
+   protocol is versioned with a minimum supported version.
+4. **Security:** no TLS/PKI; pinned Ed25519 identities + X25519 ephemeral handshake + AEAD
+   with directional counters (anti-replay). Details in
    [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
-5. **صداقت:** هر قابلیت ناتمام در مستندات با برچسب ⬜ و دلیل فنی آمده است.
+5. **Honesty:** every unfinished capability is marked ⬜ with the technical reason.
 
 ---
 
-## ۵. سنجه‌های اندازه‌گیری‌شده (این ماشین)
+## 5. Measured numbers (this machine)
 
-Windows 11 build 26300، ۱۲ هسته، ساخت **debug**، عامل در حال ارسال تصویر ۱ فریم/ثانیه:
+Windows 11 build 26300, 12 cores, **debug** build, agent streaming 1 fps:
 
-| فرایند | Working set | Private bytes | رشته‌ها | دسته‌ها | CPU (۱۰ ثانیه) |
+| Process | Working set | Private bytes | Threads | Handles | CPU (10 s) |
 |---|---|---|---|---|---|
-| `netsupp-agent` | ۲۳٫۲ مگابایت | ۳٫۷ مگابایت | ۹ | ۲۰۷ | ۰٫۳۴٪ یک هسته |
-| `netsupp-console` | ۱۸٫۷ مگابایت | ۳٫۴ مگابایت | ۶ | ۲۲۶ | ۰٫۰۷٪ یک هسته |
+| `netsupp-agent` | 23.2 MB | 3.7 MB | 9 | 207 | 0.34% of one core |
+| `netsupp-console` | 18.7 MB | 3.4 MB | 6 | 226 | 0.07% of one core |
 
-روش سنجش و اهداف در [`docs/PERFORMANCE_BENCHMARKS.md`](docs/PERFORMANCE_BENCHMARKS.md).
+Method and targets in [`docs/PERFORMANCE_BENCHMARKS.md`](docs/PERFORMANCE_BENCHMARKS.md).
 
-اندازه باینری‌های **release** (ساخت همین مخزن): عامل `۲٫۱۱ مگابایت`، کنسول
-`۴٫۸۳ مگابایت`، بسته نصب تک‌فایلی `۳٫۲ مگابایت`. هیچ Electron یا موتور مرورگری
-در عامل بارگذاری نمی‌شود.
+**Release** binary sizes (built from this repository): agent `2.11 MB`, console
+`4.83 MB`, single-file installer `6.76 MB`. No Electron or browser engine is loaded by the
+agent.
 
 ---
 
-## ۶. مستندات
+## 6. Documentation
 
-| سند | موضوع |
+| Document | Subject |
 |---|---|
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | لایه‌ها، نقشه وابستگی، مدل اجرا، تصمیم‌های معماری |
-| [ROADMAP](docs/ROADMAP.md) | فازها، وضعیت واقعی هر قابلیت |
-| [WINDOWS_COMPATIBILITY](docs/WINDOWS_COMPATIBILITY.md) | ماتریس سازگاری، تشخیص، پروفایل‌ها |
-| [NETWORK_PROTOCOL](docs/NETWORK_PROTOCOL.md) | قالب باینری، دست‌دادن، کانال‌ها، اولویت |
-| [DISCOVERY_ENGINE](docs/DISCOVERY_ENGINE.md) | بسته‌های UDP، زمان‌بندی، چندرابطی، رله |
-| [SECURITY_MODEL](docs/SECURITY_MODEL.md) | هویت، ثبت، نشست، تهدیدها، گزارش حسابرسی |
-| [DRIVER_DESIGN](docs/DRIVER_DESIGN.md) | چرا درایور، سطح تماس، امضا، وضعیت |
-| [PERFORMANCE_BENCHMARKS](docs/PERFORMANCE_BENCHMARKS.md) | روش سنجش و نتایج |
-| [BUILD_INSTRUCTIONS](docs/BUILD_INSTRUCTIONS.md) | زنجیره ابزار، ساخت، عیب‌یابی |
-| [INSTALLATION_GUIDE](docs/INSTALLATION_GUIDE.md) | نصب کنسول/عامل، سرویس، فایروال |
-| [TESTING_GUIDE](docs/TESTING_GUIDE.md) | آزمون‌های واحد، یکپارچگی، سرتاسری |
-| [DEVELOPMENT_GUIDE](docs/DEVELOPMENT_GUIDE.md) | قواعد کد، افزودن پیام/فرمان، سبک |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | layers, dependency map, execution model, decisions |
+| [ROADMAP](docs/ROADMAP.md) | phases and the real state of each capability |
+| [DESIGN](docs/DESIGN.md) | tokens, type scale, colour rules, review path |
+| [WINDOWS_COMPATIBILITY](docs/WINDOWS_COMPATIBILITY.md) | support matrix, detection, profiles |
+| [NETWORK_PROTOCOL](docs/NETWORK_PROTOCOL.md) | binary format, handshake, channels, priority |
+| [DISCOVERY_ENGINE](docs/DISCOVERY_ENGINE.md) | UDP packets, timing, multi-interface, relay |
+| [SECURITY_MODEL](docs/SECURITY_MODEL.md) | identity, enrollment, sessions, threats, audit |
+| [DRIVER_DESIGN](docs/DRIVER_DESIGN.md) | why a driver, surface area, signing, state |
+| [PERFORMANCE_BENCHMARKS](docs/PERFORMANCE_BENCHMARKS.md) | method and results |
+| [BUILD_INSTRUCTIONS](docs/BUILD_INSTRUCTIONS.md) | toolchain, build, troubleshooting |
+| [INSTALLATION_GUIDE](docs/INSTALLATION_GUIDE.md) | console/agent install, service, firewall |
+| [TESTING_GUIDE](docs/TESTING_GUIDE.md) | unit, integration and end-to-end tests |
+| [DEVELOPMENT_GUIDE](docs/DEVELOPMENT_GUIDE.md) | code rules, adding a message or command, style |
 
 ---
 
-## ۷. شناسنامه
+## 7. Credits
 
-- **توسعه‌دهنده نرم‌افزار:** سیامک رویتوند غیاثوند
-- **استاد راهنما:** استاد باروتکار
-- **مؤسسه آموزشی:** دانشگاه ملی مهارت کرج (شهید بهشتی)
+- **Developer:** Siamak Royatvand Ghiasvand
+- **Supervisor:** Prof. Baroutkar
+- **Institute:** National University of Skills, Karaj (Shahid Beheshti)
 
-نشان دانشگاه ملی مهارت در جادوگر نصب، نوار کنار و صفحه «درباره» کنسول نمایش داده
-می‌شود (`National_University_of_Skills.png`).
+The institute mark appears in the installer, the console sidebar and the About view
+(`National_University_of_Skills.png`).
 
-این اطلاعات در صفحه «درباره» برنامه نیز نمایش داده می‌شود و از
-`netsupp_core::about::AboutInfo` قابل پیکربندی برای نسخه‌های آینده است.
+The same details are shown in the About view and can be configured for future releases
+through `netsupp_core::about::AboutInfo`.
 
-© ۱۴۰۵ — پروانه استفاده سازمانی، مخصوص دانشگاه ملی مهارت کرج (شهید بهشتی).
+© 2026 — institutional license, National University of Skills, Karaj (Shahid Beheshti).

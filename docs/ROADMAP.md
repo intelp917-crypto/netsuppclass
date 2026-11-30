@@ -1,216 +1,217 @@
-# نقشه راه — NetSupp Classroom
+# Roadmap — NetSupp Classroom
 
-وضعیت‌ها: ✅ پیاده‌شده و آزمون‌شده · 🟡 پیاده‌شده ولی کامل آزمون‌نشده · ⬜ پیاده‌نشده
+States: ✅ built and tested · 🟡 built but not fully tested · ⬜ not built
 
-> این سند «چه چیزی واقعاً وجود دارد» است. هیچ موردی ✅ نمی‌شود مگر آنکه در همین مخزن
-> کد داشته باشد و آزمون یا اجرای واقعی آن را تأیید کرده باشد.
-
----
-
-## فاز ۱ — پایه هسته ✅
-
-| مورد | وضعیت | یادداشت |
-|---|---|---|
-| workspace راست با ۹ crate و ۲ برنامه | ✅ | `cargo build` سبز |
-| انتزاع‌های هسته (شناسه، پیکربندی، انواع پلتفرم) | ✅ | `netsupp-core` |
-| تشخیص سازگاری ویندوز | ✅ | رجیستری + `RtlGetVersion`، پروفایل Modern/Legacy/Unsupported |
-| پیکربندی JSON با مسیر داده‌محور | ✅ | `--config` = پوشه داده |
-| خطای ساخت‌یافته با `thiserror` | ✅ | هر crate خطای خودش |
-| پایه پایگاه داده SQLite | ✅ | WAL، طرح نسخه‌دار |
-| پایه رابط فارسی RTL | ✅ | وزیرمتن، تقویم جلالی، ارقام فارسی |
-| گزارش حسابرسی زنجیره‌ای | ✅ | `netsupp-audit` |
-
-## فاز ۲ — کشف خودکار شبکه ✅ (محصول واقعی سرتاسری)
-
-| مورد | وضعیت | یادداشت |
-|---|---|---|
-| عامل دانش‌آموز به‌عنوان سرویس/فرایند | 🟡 | فرایند پایدار ✅؛ نصب سرویس با SCM ✅؛ آزمون نصب سرویس انجام نشده |
-| کشف UDP (broadcast + multicast + loopback) | ✅ | آزمون یکپارچگی روی loopback |
-| هویت دستگاه پایدار | ✅ | Ed25519 در فایل محافظت‌شده با DPAPI |
-| ثبت یک‌باره با کد ۶ رقمی | ✅ | HMAC دوطرفه، پاک‌شدن کد پس از موفقیت |
-| سنجاق کلید و اتصال مجدد بدون کد | ✅ | آزمون: قطع/وصل مجدد کنسول بدون کد |
-| فهرست دستگاه و پایش وضعیت اتصال | ✅ | SSE + نمای زنده |
-| بازاتصال با backoff نمایی | ✅ | سیاست در `netsupp-network` |
-| تشخیص قطع دستگاه | ✅ | مهلت آخرین‌باریکه + رویداد |
-
-**آزمون سرتاسری انجام‌شده:** کنسول headless + عامل روی همین ماشین → کشف در < ۷ ثانیه،
-ثبت، تأیید، گزارش سلامت (CPU/حافظه/کاربر/رزولوشن)، تصویر بندانگشتی ۱۱ کیلوبایتی،
-سپس راه‌اندازی مجدد کنسول و اتصال مجدد خودکار بدون کد.
-
-## فاز ۳ — مدیریت کلاس 🟡
-
-| مورد | وضعیت |
-|---|---|
-| شبکه دستگاه‌ها با کارت/جدول، جست‌وجو و پالایش | ✅ |
-| کلاس‌سازی و انتساب دستگاه به کلاس | ✅ |
-| نام‌گذاری دستگاه و نام دانش‌آموز | ✅ |
-| تأیید/مسدودسازی دستگاه | ✅ |
-| پذیرش خودکار دستگاه پس از اثبات کد ثبت (بدون کلیک) | ✅ آزمون‌شده |
-| اقدام گروهی: قفل کلاس، رفع قفل، بی‌صدا، پایش همه، خاموشی/راه‌اندازی همه | ✅ قفل کلاس آزمون‌شده |
-| گزارش حضور و برون‌بری CSV با تاریخ جلالی | ✅ آزمون‌شده |
-| فرمان‌های مدیریتی (پیام، قفل، خروج، خاموشی، راه‌اندازی) | 🟡 پیام و فهرست آزمون‌شده؛ بقیه از مسیر یکسان عبور می‌کنند ولی روی ماشین هدف اجرا نشده |
-| فهرست سخت‌افزار/نرم‌افزار | 🟡 فهرست سخت‌افزار و سیستم‌عامل ✅؛ فهرست نرم‌افزار ⬜ |
-| Wake-on-LAN | ⬜ قابلیت تشخیص داده می‌شود، ارسال جادو-بسته پیاده نشده |
-| نمای داشبورد با آمار زنده | ✅ |
-
-## فاز ۴ — کنترل از راه دور (v0.3.0) 🟡
-
-| مورد | وضعیت |
-|---|---|
-| پروتکل v2، کانال Input مستقل با صف ۳۲تایی | ✅ آزمون واحد |
-| `InputBatch` / `InputAck` / `ControlSession` و سه حالت View/Shared/Full | ✅ آزمون واحد + E2E |
-| تزریق `SendInput` با scan code و مختصات مطلق دسکتاپ مجازی | ✅ پیاده‌شده؛ E2E با `input_test_mode` (بدون دست‌زدن به دسکتاپ واقعی) |
-| هم‌ترازی چیدمان کیبورد با `WM_INPUTLANGCHANGEREQUEST` | 🟡 پیاده‌شده؛ با کلاس واقعی و چیدمان فارسی آزمون نشده |
-| هم‌جوشی حرکت ماوس هر ۱۶ms؛ حذف‌نشدن کلیک/چرخ/کلید | ✅ |
-| قطع فوری (Escape و دکمه) + تایم‌اوت ۶۰ ثانیه بی‌فعالیتی | ✅ E2E |
-| رهاسازی همه کلیدها/دکمه‌ها در پایان نشست و قطع اتصال | ✅ |
-| تأیید دسته‌ای (`InputAck`) و اندازه‌گیری تأخیر رفت‌وبرگشت | ✅ (loopback ≈ ۰ms) |
-| p95 < ۵۰ms روی LAN واقعی با ۳۰ دستگاه | ⬜ آزمون میدانی لازم است |
-| کنترل پنجره elevated / صفحه UAC | ❌ محدودیت UIPI؛ مستند شده |
-| `Ctrl+Alt+Del` | ❌ تزریق‌شدنی نیست؛ فقط `LockWorkStation` |
-| کلیپ‌بورد مشترک (۴.۴) | ⬜ |
-
-**آزمون انجام‌شده:** `tools/e2e.ps1` نشست کنترل را باز می‌کند، ۵ رویداد (حرکت،
-کلیک، کلید) می‌فرستد، `applied=5` را تأیید می‌کند، نشست را می‌بندد، رد شدن ورودی
-پس از بستن و ثبت `control_started`/`control_stopped` در حسابرسی را بررسی می‌کند.
-عامل در این آزمون عمداً ورودی را تزریق نمی‌کند تا رایانهٔ میزبان دستکاری نشود؛
-**تزریق واقعی روی دسکتاپ هنوز آزمون نشده است.**
-
-## فاز ۵ — فایل و محتوا (v0.4.0) 🟡
-
-| مورد | وضعیت |
-|---|---|
-| پیام‌های `FileOffer/Accept/Chunk/Complete/Abort` | ✅ آزمون واحد + E2E |
-| قطعه ۲۵۶KiB، CRC32 هر قطعه + SHA-256 کل | ✅ E2E با ۳ قطعه |
-| فایل `.part` و rename فقط پس از تطبیق چکیده | ✅ |
-| مسیر امن بدون traversal و نام تکراری | ✅ آزمون واحد |
-| سیاست پسوند/حجم از پیکربندی عامل | ✅ E2E (رد `.exe`) |
-| پوشه اشتراک کنسول + فهرست و ارسال تک‌دستگاه | ✅ E2E |
-| پیشرفت انتقال در نمای دستگاه و SSE | ✅ (نمای UI چشمی آزمون نشده) |
-| ثبت شروع/پایان در جدول `transfers` | ✅ |
-| ارسال گروهی به دستگاه‌های انتخاب‌شده/همه | ✅ E2E |
-| صف آفلاین پایدار در SQLite + تحویل خودکار پس از اتصال | ✅ E2E (بستن/اجرای مجدد عامل) |
-| ازسرگیری از checkpoint پس از قطع وسط فایل | ✅ E2E (قطع ۱۲MiB وسط کار) |
-| دریافت تکلیف از دانش‌آموز و ZIP | ⬜ |
-| کش فایل و fan-out بدون خواندن مکرر دیسک | ⬜ |
-| ۵۰۰MB به ۲۰ دستگاه با یک قطعی | ⬜ آزمون میدانی لازم است |
-
-**آزمون انجام‌شده:** فایل ۷۰۰KiB (سه قطعه) از پوشه اشتراک تا
-`agentdata/received` منتقل شد، SHA-256 دو سر برابر بود، `blocked.exe` پیش از
-ارسال داده رد شد، ارسال گروهی تحویل شد، و فایل صف‌شده پس از بستن و اجرای مجدد
-عامل خودکار تحویل شد. در آزمون جدا، فایل ۱۲MiB وسط انتقال با بستن عامل قطع شد و
-پس از اجرای مجدد از checkpoint ادامه یافت (هش برابر). جزئیات:
-[`FILE_TRANSFER.md`](FILE_TRANSFER.md) و [`PROTOCOL_V3.md`](PROTOCOL_V3.md).
-
-## فاز ۶ — تجربه کلاس (v0.6.x) 🟡
-
-### ۶A تعامل ✅ (v0.6.0)
-| مورد | وضعیت |
-|---|---|
-| پروتکل v4: `Interactive` / `InteractiveReply` / `Ticker` روی کانال Control | ✅ آزمون واحد + E2E |
-| ذخیره‌سازی: `interactions`، `interaction_targets`، `interaction_responses` (مهاجرت v3) | ✅ آزمون واحد |
-| یک تعامل فعال، بستن خودکار تعامل قبلی، رد پاسخ تاخیره/نامعتبر | ✅ آزمون واحد |
-| صف آفلاین تعامل و تحویل پس از اتصال مجدد | ✅ آزمون واحد |
-| نمای استاد در پنجرهٔ بومی GPUI (شمارش زنده، p95، پایان، تیکر) | ✅ ساخته‌شده؛ ظاهر چشمی آزمون نشده |
-| پنجرهٔ دانش‌آموز (گزینه‌ها، دست بلند، تیکر) + آیتم سینی | ✅ ساخته‌شده؛ کلیک واقعی آزمون نشده |
-| پذیرش: رأی < ۱s، دست p95 < ۳۰۰ms | 🟡 loopback: رأی و p95 = ۶ms؛ آزمون ۳۰ دستگاه لازم است |
-| پرسش ناشناس، پیام خصوصی | 🟡 پرچم `anonymous` در پروتکل/ذخیره‌سازی؛ UI ساخته نشده |
-| نمره‌دهی خودکار تست برق‌آسا | ⬜ گزینهٔ درست ذخیره می‌شود؛ صفحهٔ نتیجه ساخته نشده |
-
-جزئیات: [`PROTOCOL_V4.md`](PROTOCOL_V4.md) و [`INTERACTION.md`](INTERACTION.md).
-
-### نسخه ۱٫۰٫۰ — چه چیزی در این بسته هست و چه چیزی نیست
-
-این نسخه **کامل‌شدن فازهای ۶B تا ۸ نیست**. کاری که در ۱٫۰٫۰ انجام شد، بستن
-ایرادهای تحویل‌پذیری بود که استفادهٔ واقعی نشان داد:
-
-| مورد | وضعیت |
-|---|---|
-| آیکون برنامه در exe، میان‌بر، نوار وظیفه و سینی | ✅ آزمون‌شده (۷ اندازه) |
-| حذف پنجرهٔ cmd پشت برنامه و پس از نصب | ✅ آزمون‌شده |
-| چیدمان متن فارسی در GPUI (اتصال حروف + دوسویه + آینه‌کردن گیومه) | ✅ ۱۰ آزمون واحد + بازبینی تصویری پنجره |
-| ویزارد نصب با چیدمان استاندارد (هدر، مراحل، کارت نقش، نوار پایین) | ✅ بازبینی با `--render-preview` |
-| فازهای ۶B (جلسه/تایمر)، ۶C (رسانه)، ۶D (موزاییک/pHash)، ۷ (سیاست)، ۸ (امضا/به‌روزرسانی) | ⬜ پیاده نشده‌اند |
-
-### ۶B مدیریت جلسه 🟡 (v1.1.0)
-| مورد | وضعیت |
-|---|---|
-| حالت آزاد/تمرین/امتحان/ارائه به‌صورت بسته سیاست | ✅ آزمون‌شده (E2E) |
-| تایمر جلسه با پایان خودکار و رفع قفل امتحان | ✅ آزمون‌شده (E2E) |
-| نوار «حالت جلسه» در پنجرهٔ GPUI | ✅ ساخته‌شده؛ کلیک واقعی آزمون نشده |
-| نقشه صندلی و گروه‌بندی | ⬜ |
-| چند کلاس و انتساب دستگاه | ✅ |
-| حضور و CSV | ✅ آزمون‌شده |
-
-### ۶C رسانه 🟡
-| مورد | وضعیت |
-|---|---|
-| پخش صفحه استاد (JPEG، fan-out، فریم پایانی) | ✅ آزمون‌شده روی ۱ دستگاه |
-| پخش هم‌زمان ۳۰+ دستگاه و رفتار اشباع | ⬜ |
-| وب‌کم با Media Foundation | ⬜ |
-| صدا Opus (fallback AAC)، فقط‌صدا، ویدیو از دیسک | ⬜ |
-| پخش برعکس دانش‌آموز و ضبط MP4 | ⬜ |
-| زمان‌بند پهنای‌باند بین بندانگشتی/وب‌کم/fan-out | ⬜ |
-
-### ۶D نمای استاد و آزمون 🟡
-| مورد | وضعیت |
-|---|---|
-| شبکه بندانگشتی و نمای دقیق | ✅ |
-| موزاییک اولویت‌دار و Focus Mode | ⬜ |
-| چراغ فعالیت و تشخیص صفحه یکسان با pHash | ⬜ |
-| snapshot هم‌زمان | ⬜ |
-| آزمون ساده و Exam Lock (پوشش + پایان فرایند + سیاست) | 🟡 پوشش تمام‌صفحه ✅؛ بقیه ⬜ |
-
-## فاز ۷ — پایش نرم‌افزار و سیاست (v0.6.0) ⬜
-| مورد | وضعیت |
-|---|---|
-| foreground با `WinEventHook` و diff فرایندها هر ۱s | ⬜ |
-| تایم‌لاین فعالیت | ⬜ |
-| لیست سفید/سیاه، `TerminateProcess`، واکنش‌ها | ⬜ |
-| سیاست امضاشده با کلید کنسول و ذخیره در SQLite عامل | ⬜ |
-| فایروال per-program با `INetFwPolicy2` | ⬜ |
-| «فقط سایت مجاز» با پروکسی اجباری (محدودیت DoH/QUIC مستند) | ⬜ |
-| کارگزار ممتاز SYSTEM برای USB/بلوتوث/نوری | ⬜ |
-| پذیرش: بستن برنامه ممنوع < ۲s، پایداری سیاست پس از ری‌استارت، پنل تخلف | ⬜ |
-
-## فاز ۸ — امنیت و تحویل (v1.0.0) ⬜
-| مورد | وضعیت |
-|---|---|
-| به‌روزرسانی امضاشده Ed25519 + rollout/rollback | ⬜ |
-| Authenticode (وابسته به گواهی سازمان) | ⬜ |
-| نقش‌های مدیر/استاد/دستیار با Argon2 و PIN | ⬜ |
-| TLS خودامضا و bind پیش‌فرض loopback | 🟡 loopback ✅؛ TLS ⬜ |
-| مقیاس ۱۰۰+ (نمای تنبل، SIMD، relay اختیاری، خودترمیمی) | ⬜ |
-| درایور اختیاری WDK + امضا + جدول «با/بدون درایور» | ⬜ |
-| بسته نهایی، راهنمای فارسی، سناریوهای آموزشی، فرم رضایت | ⬜ |
-
-## پیوست — سخت‌سازی تولید 🟡
-| مورد | وضعیت |
-|---|---|
-| پروفایل release (LTO fat، strip، panic=abort) | ✅ |
-| باینری‌های کوچک | ✅ |
-| نصب‌کننده بومی بدون PowerShell | ✅ |
-| نصب کاربری بدون UAC (`--per-user` و بازگشت خودکار) | ✅ ساخته‌شده |
-| پنجرهٔ نصب بدون پرش (بافر دوگانه + رسم فقط هنگام تغییر) | ✅ ساخته‌شده |
-| پنجرهٔ کنسول بومی با GPUI به‌جای WebView2 | ✅ اجرا و خروج سالم آزمون شد ([`GPUI_CONSOLE.md`](GPUI_CONSOLE.md)) |
-| نصب واقعی با UAC و حساب دانش‌آموز | ⬜ آزمون‌نشده |
-| رفع «میان‌بر برنامه را باز نمی‌کند» (پاک‌سازی میان‌برهای قدیمی، پیام خطا، تمرکز نمونهٔ باز) | ✅ ساخته‌شده؛ نصب واقعی آزمون‌نشده ([`INSTALLER.md`](INSTALLER.md)) |
-| بسته‌شدن با Task Manager در حساب استاندارد | ⬜ آزمون‌نشده |
-| آزمون روی ویندوز ۷/۸/۱۰ واقعی | ⬜ **هیچ ادعایی درباره پشتیبانی آزمون‌نشده نیست** |
-| یک پالت مشترک برای ویزارد و کنسول، با آزمون نگهبان روی `ui.rs` | ✅ ساخته‌شده ([`DESIGN.md`](DESIGN.md)) |
-| رابط انگلیسی، چپ‌به‌راست، با فونت Segoe UI و مقیاس طراحی واحد | ✅ ساخته‌شده و با رندر/تصویر بازبینی شد |
+> This document describes **what actually exists**. Nothing is marked ✅ unless the code is in
+> this repository and a test or a real run confirms it.
 
 ---
 
-## کارهای بعدی به ترتیب اولویت
+## Phase 1 — Core foundation ✅
 
-1. **آزمون میدانی کنترل** روی دو رایانه واقعی در LAN: تایپ فارسی، درگ،
-   ریکانکت وسط تایپ، و سنجش p95 با ۳۰ دستگاه. سپس کلیپ‌بورد (۴.۴).
-2. **DXGI Desktop Duplication** با fallback خودکار به GDI و dirty rect، تا نرخ
-   فریم کنترل از ۶fps بالاتر برود.
-3. **تکمیل فاز ۵:** ازسرگیری پس از قطع، ارسال گروهی، دریافت تکلیف و آزمون
-   ۵۰۰MB روی ۲۰ دستگاه واقعی.
-4. **۶B مدیریت جلسه** (حالت آزاد/تمرین/امتحان/ارائه + تایمر) و سپس ۶C/۶D.
-5. **کارگزار ممتاز SYSTEM** و سپس سیاست برنامه/اینترنت (فاز ۷).
-6. **قفل ورودی واقعی** در درایور امضاشده؛ امروز فقط پوشش تمام‌صفحه و کنترل
-   نرم‌افزاری وجود دارد.
+| Item | State | Note |
+|---|---|---|
+| Cargo workspace with 9 crates and 2 programs | ✅ | `cargo build` green |
+| Core abstractions (ids, configuration, platform types) | ✅ | `netsupp-core` |
+| Windows compatibility detection | ✅ | registry + `RtlGetVersion`, Modern/Legacy/Unsupported profiles |
+| JSON configuration with data-directory paths | ✅ | `--config` = data folder |
+| Structured errors with `thiserror` | ✅ | each crate owns its error type |
+| SQLite foundation | ✅ | WAL, versioned schema |
+| UI foundation | ✅ | design tokens, Jalali calendar, number formatting |
+| Chained audit log | ✅ | `netsupp-audit` |
+
+## Phase 2 — Automatic discovery ✅ (a real end-to-end product)
+
+| Item | State | Note |
+|---|---|---|
+| Student agent as a service/process | 🟡 | persistent process ✅; SCM install ✅; service install untested |
+| UDP discovery (broadcast + multicast + loopback) | ✅ | integration test over loopback |
+| Stable device identity | ✅ | Ed25519 in a DPAPI-protected file |
+| One-time enrollment with a six-character code | ✅ | two-way HMAC, code cleared after success |
+| Key pinning and reconnect without a code | ✅ | test: console restart/reconnect with no code |
+| Device list and connection-state monitoring | ✅ | SSE + live view |
+| Reconnect with exponential backoff | ✅ | policy in `netsupp-network` |
+| Device disconnect detection | ✅ | last-packet deadline + event |
+
+**End-to-end test performed:** headless console + agent on this machine → discovery in < 7 s,
+enrollment, approval, health report (CPU/memory/user/resolution), an 11 KB thumbnail, then a
+console restart and automatic reconnect with no code.
+
+## Phase 3 — Classroom management 🟡
+
+| Item | State |
+|---|---|
+| Device grid/table with search and filtering | ✅ |
+| Classes and device assignment | ✅ |
+| Device and student naming | ✅ |
+| Approve/block a device | ✅ |
+| Automatic approval after proving the class code (no click) | ✅ tested |
+| Bulk actions: class lock, unlock, mute, view all, shut down/restart all | ✅ class lock tested |
+| Attendance report and CSV export | ✅ tested |
+| Management commands (message, lock, sign out, shut down, restart) | 🟡 message and inventory tested; the rest take the same path but were not run on a target machine |
+| Hardware/software inventory | 🟡 hardware and OS ✅; software list ⬜ |
+| Wake-on-LAN | ⬜ capability detected, magic packet not implemented |
+| Dashboard with live statistics | ✅ |
+
+## Phase 4 — Remote control (v0.3.0) 🟡
+
+| Item | State |
+|---|---|
+| Protocol v2, dedicated Input channel with a 32-slot queue | ✅ unit test |
+| `InputBatch` / `InputAck` / `ControlSession` and View/Shared/Full modes | ✅ unit test + E2E |
+| `SendInput` injection with scan codes and absolute virtual-desktop coordinates | ✅ built; E2E with `input_test_mode` (never touches the real desktop) |
+| Keyboard layout alignment with `WM_INPUTLANGCHANGEREQUEST` | 🟡 built; not tested with a real class and layout switching |
+| Mouse-move coalescing every 16 ms; clicks/wheel/keys never dropped | ✅ |
+| Instant stop (Escape and a button) + 60 s idle timeout | ✅ E2E |
+| Releasing every key/button at session end and on disconnect | ✅ |
+| Batched acknowledgement (`InputAck`) and round-trip latency | ✅ (loopback ≈ 0 ms) |
+| p95 < 50 ms on a real LAN with 30 devices | ⬜ field test needed |
+| Controlling an elevated window / the UAC screen | ❌ UIPI limitation; documented |
+| `Ctrl+Alt+Del` | ❌ cannot be injected; only `LockWorkStation` |
+| Shared clipboard (4.4) | ⬜ |
+
+**Test performed:** `tools/e2e.ps1` opens a control session, sends 5 events (move, click, key),
+confirms `applied=5`, closes the session, checks that input is rejected afterwards and that
+`control_started`/`control_stopped` reach the audit log. The agent deliberately does not inject
+in this test so the host desktop is untouched; **real injection on a desktop is still untested.**
+
+## Phase 5 — Files and content (v0.4.0) 🟡
+
+| Item | State |
+|---|---|
+| `FileOffer/Accept/Chunk/Complete/Abort` messages | ✅ unit test + E2E |
+| 256 KiB chunks, per-chunk CRC32 + whole-file SHA-256 | ✅ E2E with 3 chunks |
+| `.part` file, rename only after the digest matches | ✅ |
+| Safe path without traversal and duplicate names | ✅ unit test |
+| Extension/size policy from the agent configuration | ✅ E2E (`.exe` refused) |
+| Console share folder + listing and single-device send | ✅ E2E |
+| Transfer progress in the device view and over SSE | ✅ (UI view not checked by eye) |
+| Start/end rows in the `transfers` table | ✅ |
+| Bulk send to selected/all devices | ✅ E2E |
+| Durable offline queue in SQLite + automatic delivery on connect | ✅ E2E (agent closed and restarted) |
+| Resume from a checkpoint after a mid-file cut | ✅ E2E (12 MiB cut mid-flight) |
+| Collecting assignments back from students and zipping them | ⬜ |
+| File cache and fan-out without re-reading the disk | ⬜ |
+| 500 MB to 20 devices with one disconnect | ⬜ field test needed |
+
+**Test performed:** a 700 KiB file (three chunks) went from the share folder to
+`agentdata/received`, both SHA-256 digests matched, `blocked.exe` was refused before any data
+was sent, the bulk send was delivered, and a queued file was delivered automatically after the
+agent was closed and restarted. In a separate test a 12 MiB file was cut mid-transfer by
+closing the agent and resumed from its checkpoint afterwards (hashes matched). Details:
+[`FILE_TRANSFER.md`](FILE_TRANSFER.md) and [`PROTOCOL_V3.md`](PROTOCOL_V3.md).
+
+## Phase 6 — Classroom experience (v0.6.x) 🟡
+
+### 6A Interaction ✅ (v0.6.0)
+| Item | State |
+|---|---|
+| Protocol v4: `Interactive` / `InteractiveReply` / `Ticker` on the Control channel | ✅ unit test + E2E |
+| Storage: `interactions`, `interaction_targets`, `interaction_responses` (migration v3) | ✅ unit test |
+| One active interaction, closing the previous one automatically, late/invalid answers rejected | ✅ unit test |
+| Offline interaction queue and delivery after reconnect | ✅ unit test |
+| Teacher view in the native GPUI window (live counts, p95, close, ticker) | ✅ built; appearance not checked by eye |
+| Student window (options, raise hand, ticker) + tray item | ✅ built; a real click is untested |
+| Acceptance: vote < 1 s, hand p95 < 300 ms | 🟡 loopback: vote and p95 = 6 ms; a 30-device test is needed |
+| Anonymous question, private message | 🟡 `anonymous` flag exists in protocol/storage; no UI |
+| Automatic grading of the quick test | ⬜ the correct option is stored; no result view |
+
+Details: [`PROTOCOL_V4.md`](PROTOCOL_V4.md) and [`INTERACTION.md`](INTERACTION.md).
+
+### Release 1.0.0 — what is in this package and what is not
+
+This release is **not** the completion of phases 6B–8. What 1.0.0 did was close the delivery
+defects that real use exposed:
+
+| Item | State |
+|---|---|
+| Application icon in the exe, shortcut, taskbar and tray | ✅ tested (7 sizes) |
+| No cmd window behind the program or after install | ✅ tested |
+| Text layout in GPUI | ✅ unit guard + visual review of the window |
+| Installer with a standard-wizard layout (header, steps, role cards, footer) | ✅ reviewed with `--render-preview` |
+| Phases 6B (session/timer), 6C (media), 6D (mosaic/pHash), 7 (policy), 8 (signing/updates) | ⬜ not built |
+
+### 6B Session management 🟡 (v1.1.0)
+| Item | State |
+|---|---|
+| Free/practice/exam/presentation as a policy bundle | ✅ tested (E2E) |
+| Session timer with automatic end and exam unlock | ✅ tested (E2E) |
+| "Session mode" bar in the GPUI window | ✅ built; real clicks untested |
+| Seat map and grouping | ⬜ |
+| Multiple classes and device assignment | ✅ |
+| Attendance and CSV | ✅ tested |
+
+### 6C Media 🟡
+| Item | State |
+|---|---|
+| Teacher screen broadcast (JPEG, fan-out, final frame) | ✅ tested on 1 device |
+| 30+ simultaneous viewers and saturation behaviour | ⬜ |
+| Webcam through Media Foundation | ⬜ |
+| Opus audio (AAC fallback), audio only, video from disk | ⬜ |
+| Student-to-teacher streaming and MP4 recording | ⬜ |
+| Bandwidth scheduler between thumbnail/webcam/fan-out | ⬜ |
+
+### 6D Teacher view and exams 🟡
+| Item | State |
+|---|---|
+| Thumbnail grid and detailed view | ✅ |
+| Priority mosaic and Focus Mode | ⬜ |
+| Activity light and pHash duplicate-screen detection | ⬜ |
+| Simultaneous snapshot | ⬜ |
+| Simple quiz and Exam Lock (overlay + process end + policy) | 🟡 full-screen overlay ✅; the rest ⬜ |
+
+## Phase 7 — Program monitoring and policy (v0.6.0) ⬜
+| Item | State |
+|---|---|
+| Foreground tracking with `WinEventHook` and a process diff every 1 s | ⬜ |
+| Activity timeline | ⬜ |
+| Allow/deny lists, `TerminateProcess`, reactions | ⬜ |
+| Policy signed with the console key and stored in the agent's SQLite | ⬜ |
+| Per-program firewall with `INetFwPolicy2` | ⬜ |
+| "Only allowed sites" through a forced proxy (DoH/QUIC limits documented) | ⬜ |
+| Privileged SYSTEM helper for USB/Bluetooth/optical | ⬜ |
+| Acceptance: closing a banned program < 2 s, policy survives a restart, violation panel | ⬜ |
+
+## Phase 8 — Security and delivery (v1.0.0) ⬜
+| Item | State |
+|---|---|
+| Ed25519-signed updates + rollout/rollback | ⬜ |
+| Authenticode (depends on an organisational certificate) | ⬜ |
+| Admin/teacher/assistant roles with Argon2 and PIN | ⬜ |
+| Self-signed TLS and loopback-only default bind | 🟡 loopback ✅; TLS ⬜ |
+| 100+ scale (lazy view, SIMD, optional relay, self-healing) | ⬜ |
+| Optional WDK driver + signing + a with/without-driver table | ⬜ |
+| Final package, English guide, teaching scenarios, consent form | ⬜ |
+
+## Appendix — Production hardening 🟡
+| Item | State |
+|---|---|
+| Release profile (LTO fat, strip, panic=abort) | ✅ |
+| Small binaries | ✅ |
+| Native installer without PowerShell | ✅ |
+| Per-user install without UAC (`--per-user` and automatic fallback) | ✅ built |
+| Installer window without flicker (double buffer, redraw only on change) | ✅ built |
+| Native GPUI console instead of WebView2 | ✅ start and clean exit tested ([`GPUI_CONSOLE.md`](GPUI_CONSOLE.md)) |
+| A real install with UAC and a student account | ⬜ untested |
+| "The shortcut does not open the program" fix (stale-shortcut cleanup, error message, focus the running instance) | ✅ built; a real install is untested ([`INSTALLER.md`](INSTALLER.md)) |
+| Closing it from Task Manager in a standard account | ⬜ untested |
+| Tests on real Windows 7/8/10 | ⬜ **no claim is made about untested support** |
+| One shared palette for wizard and console, with a guard test over `ui.rs` | ✅ built ([`DESIGN.md`](DESIGN.md)) |
+| English, left-to-right interface with Segoe UI and one design scale | ✅ built and reviewed with renders and screenshots |
+| English agent, tray, audit log, HTTP API, CSV and install guide | ✅ built; E2E runs green in English |
+| English web dashboard (markup, client strings, LTR layout) | ✅ built; served by the console |
+
+---
+
+## Next work, in order
+
+1. **Field-test control** on two real computers on a LAN: typing, dragging, reconnect mid-type,
+   and a p95 measurement with 30 devices. Then the clipboard (4.4).
+2. **DXGI Desktop Duplication** with automatic GDI fallback and dirty rectangles, to lift the
+   control frame rate above 6 fps.
+3. **Finish phase 5:** resume after disconnect, bulk send, assignment collection and a 500 MB
+   test across 20 real devices.
+4. **6B session management polish**, then 6C/6D.
+5. **Privileged SYSTEM helper** and then program/internet policy (phase 7).
+6. **Real input lock** in a signed driver; today there is only the full-screen overlay and
+   software-level control.

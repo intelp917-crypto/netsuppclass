@@ -1,96 +1,94 @@
-# پروتکل نسخهٔ ۴ — تعامل کلاسی
+# Protocol version 4 — class interaction
 
-نسخهٔ ۴ روی پروتکل ۳ می‌نشیند و فقط سه پیام و یک مفهوم اضافه می‌کند: «تعامل فعال
-کلاس» و «تیکر». بایت‌های روی سیم تغییر ساختاری نکرده‌اند: همان قالب طول‌دار +
-ChaCha20-Poly1305 + امضای Ed25519.
+Version 4 sits on top of protocol 3 and adds three messages and one concept: "the class's active
+interaction" and "the ticker". Nothing structural changed on the wire: same length-prefixed framing,
+same ChaCha20-Poly1305, same Ed25519 signatures.
 
-| مقدار | نسخه |
+| Value | Version |
 |---|---|
 | `PROTOCOL_VERSION` | `4` |
 | `MIN_SUPPORTED_VERSION` | `4` |
 
-> عامل و کنسول هر دو باید نسخهٔ ۴ باشند؛ نسخهٔ ۳ عمداً پشتیبانی نمی‌شود تا
-> رفتار «پاسخ گم‌شده» در کلاس‌های قدیمی رخ ندهد. ارتقا با نصب بستهٔ جدید انجام
-> می‌شود (نصب مجدد، داده‌ها را نگه می‌دارد).
+> Agent and console must both be version 4; version 3 is deliberately not supported so the
+> "missing answer" behaviour of older classes cannot happen. Upgrading is done by installing the new
+> package (reinstalling keeps the data).
 
-## ۱. کانال
+## 1. Channel
 
-هر سه پیام جدید روی **کانال Control** می‌روند: همان کانالی که فرمان‌های مدیریتی
-روی آن است، پس هرگز پشت یک جریان تصویر یا فایل گیر نمی‌کنند.
+All three new messages travel on the **Control** channel — the same channel as management commands —
+so they are never stuck behind a screen or file stream.
 
-## ۲. پیام‌ها
+## 2. Messages
 
-### `InteractiveRequest` (کنسول ← عامل)
+### `InteractiveRequest` (console → agent)
 
-| میدان | نوع | معنی |
+| Field | Type | Meaning |
 |---|---|---|
-| `id` | `u64` | شناسهٔ یکتای تعامل |
-| `kind` | `Hand` \| `Understood` \| `Poll` \| `Quiz` | نوع |
-| `prompt` | متن | پرسش نمایش‌داده‌شده |
-| `options` | فهرست متن | تا ۴ گزینه؛ برای `Hand`/`Understood` خالی |
-| `anonymous` | `bool` | پاسخ بدون نام در نمای استاد |
-| `sent_ms` | `u64` | ساعت کنسول هنگام ارسال (برای اندازه‌گیری تأخیر) |
-| `revision` | `u64` | نسخهٔ یکنوای وضعیت کلاس |
-| `closed` | `bool` | اگر درست باشد، عامل پنجرهٔ همان `id` را می‌بندد |
+| `id` | `u64` | unique interaction id |
+| `kind` | `Hand` \| `Understood` \| `Poll` \| `Quiz` | kind |
+| `prompt` | text | the question shown |
+| `options` | list of text | up to 4 options; empty for `Hand`/`Understood` |
+| `anonymous` | `bool` | answer without a name in the teacher view |
+| `sent_ms` | `u64` | console clock at send (for latency) |
+| `revision` | `u64` | monotonic class-state revision |
+| `closed` | `bool` | when true, the agent closes the window for that `id` |
 
-### `InteractiveReply` (عامل ← کنسول)
+### `InteractiveReply` (agent → console)
 
-| میدان | نوع | معنی |
+| Field | Type | Meaning |
 |---|---|---|
-| `id` | `u64` | همان شناسه؛ `0` = دست بلندکردن بدون درخواست |
-| `kind` | نوع | تکرار نوع درخواست |
-| `choice` | `Option<u8>` | شمارهٔ گزینه (۰ پایه) |
-| `text` | متن | پاسخ آزاد (امروز خالی) |
-| `ts_ms` | `u64` | ساعت عامل هنگام پاسخ |
+| `id` | `u64` | same id; `0` = a raise-hand with no request |
+| `kind` | type | repeats the request kind |
+| `choice` | `Option<u8>` | option index (zero-based) |
+| `text` | text | free-text answer (empty today) |
+| `ts_ms` | `u64` | agent clock at reply |
 
-### `Ticker` (کنسول ← عامل)
+### `Ticker` (console → agent)
 
-| میدان | نوع | معنی |
+| Field | Type | Meaning |
 |---|---|---|
-| `text` | متن | یک خط پیام کلاسی؛ خالی = پنهان |
-| `revision` | `u64` | برای تشخیص تیکر قدیمی پس از اتصال مجدد |
+| `text` | text | one line of class text; empty = hide |
+| `revision` | `u64` | detects a stale ticker after reconnect |
 
-## ۳. قاعده‌های رفتاری
+## 3. Behavioural rules
 
-1. **یک تعامل فعال در هر زمان.** شروع تعامل جدید، تعامل قبلی را می‌بندد
-   (`closed = true` برای قبلی ارسال می‌شود).
-2. **پاسخ پس از بسته‌شدن پذیرفته نمی‌شود.** کنسول پاسخ‌ها را با `id` تطبیق
-   می‌دهد و پاسخ تعامل بسته را دور می‌ریزد؛ در حسابرسی هم ثبت نمی‌شود.
-3. **انتخاب نامعتبر دور ریخته می‌شود.** `choice` بزرگ‌تر از تعداد گزینه‌ها
-   ذخیره نمی‌شود (برای «فهمیدم/نگرفتم» دو گزینه در نظر گرفته می‌شود).
-4. **تأخیر** = `now_ms()` کنسول − `sent_ms` تعامل. برای دست بلندکردن آزاد
-   (`id = 0`) از `ts_ms` خود عامل استفاده می‌شود، چون درخواستی وجود ندارد.
-   فرض: ساعت همهٔ دستگاه‌ها در همان LAN چند ثانیه اختلاف دارند (مستند در
-   [`INTERACTION.md`](INTERACTION.md)).
-5. **دست بلندکردن همیشه ممکن است.** حتی وقتی تعاملی باز نیست، عامل می‌تواند
-   `InteractiveReply { id: 0, kind: Hand }` بفرستد.
+1. **One active interaction at a time.** Starting a new one closes the previous one (a `closed =
+   true` message is sent for it).
+2. **Answers after closing are refused.** The console matches replies by `id` and discards replies
+   for a closed interaction; they are not audited either.
+3. **An invalid choice is discarded.** A `choice` beyond the option count is not stored (the
+   got-it/not-yet kind treats two options).
+4. **Latency** = console `now_ms()` − the interaction's `sent_ms`. For a free raise-hand (`id = 0`)
+   the agent's own `ts_ms` is used, because there was no request. Assumption: every device on the
+   LAN is within a few seconds of the others (documented in [`INTERACTION.md`](INTERACTION.md)).
+5. **Raising a hand is always allowed.** Even with no open interaction the agent may send
+   `InteractiveReply { id: 0, kind: Hand }`.
 
-## ۴. ذخیره‌سازی
+## 4. Storage
 
-طرح پایگاه داده نسخهٔ ۳ (مهاجرت خودکار از ۲):
+Database schema version 3 (automatic migration from 2):
 
-* `interactions` — یک ردیف برای هر تعامل (`kind`, `prompt`, `options_json`,
-  `anonymous`, `correct`, `sent_ms`, `revision`, `opened_at`, `closed_at`).
-* `interaction_targets` — دستگاه‌هایی که درخواست برایشان فرستاده شده
-  (`delivered`, `sent_ms`)؛ همین جدول صف آفلاین است.
-* `interaction_responses` — یک ردیف برای هر پاسخ (`interaction_id`,
-  `device_id`, `choice`, `text`, `latency_ms`, `at`)، کلید یکتا برای
-  «یک پاسخ در هر دستگاه».
+* `interactions` — one row per interaction (`kind`, `prompt`, `options_json`, `anonymous`, `correct`,
+  `sent_ms`, `revision`, `opened_at`, `closed_at`).
+* `interaction_targets` — devices the request went to (`delivered`, `sent_ms`); this table is also
+  the offline queue.
+* `interaction_responses` — one row per answer (`interaction_id`, `device_id`, `choice`, `text`,
+  `latency_ms`, `at`), with a unique key enforcing one answer per device.
 
-دستگاه آفلاین در `interaction_targets` می‌ماند و پس از اتصال مجدد، درخواست باز
-دوباره برایش ارسال می‌شود (`deliver_pending_interactive`).
+An offline device stays in `interaction_targets` and the open request is re-sent when it reconnects
+(`deliver_pending_interactive`).
 
-## ۵. آزمون
+## 5. Tests
 
-`tools/e2e.ps1` (بخش «تعامل کلاسی») با `interactive_test_mode = true` روی عامل:
+`tools/e2e.ps1` ("class interaction" section) with `interactive_test_mode = true` on the agent:
 
-* نظرسنجی سه‌گزینه‌ای باز می‌شود، پاسخ خودکار ثبت می‌شود،
-  `counts[0] >= 1`، `latency_p95_ms` موجود است؛
-* بستن تعامل موفق است و بستن دوباره با ۴۰۹ رد می‌شود؛
-* درخواست «دست بلند کردن» پاسخ می‌گیرد؛
-* تیکر با `revision` ذخیره می‌شود؛
-* حسابرسی هر دو طرف (`interactive_requested` در کنسول، «پاسخ خودکار آزمون»
-  در عامل) بررسی می‌شود.
+* a three-option poll opens, an automatic answer is recorded, `counts[0] >= 1`, `latency_p95_ms` is
+  present;
+* closing the interaction succeeds and closing it again is rejected with 409;
+* the "raise hand" request gets an answer;
+* the ticker is stored with a `revision`;
+* the audit on both sides is checked (`interactive_requested` on the console and "Automatic quiz
+  answer" on the agent).
 
-`interactive_test_mode` فقط برای آزمون است و پنجرهٔ دانش‌آموز باز نمی‌کند تا
-میزبان آزمون دستکاری نشود.
+`interactive_test_mode` exists for tests only and opens no student window, so the test host is never
+disturbed.

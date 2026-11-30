@@ -1,20 +1,18 @@
-# پنجرهٔ بومی کنسول (GPUI)
+# Native console window (GPUI)
 
-کنسول استاد از این نسخه یک پنجرهٔ **بومی GPUI** است، نه صفحهٔ WebView2.
+Since this release the teacher console is a **native GPUI window**, not a WebView2 page.
 
-## ۱. چرا عوض شد
+## 1. Why it changed
 
-نسخهٔ قبل یک صفحهٔ HTML را در WebView2 نشان می‌داد. روی ماشین آزمایشگاه این
-دو مشکل واقعی داشت:
+The previous version showed an HTML page inside WebView2. On lab machines that had two real
+problems:
 
-1. **آیکون میزکار برنامه را باز نمی‌کرد.** اگر WebView2 نصب/سالم نبود (ویندوز
-   ۷/۸، Server، نسخه‌های N، یا Runtime خراب)، ساخت پنجره شکست می‌خورد و
-   فرایند بی‌صدا خارج می‌شد؛ از دید کاربر یعنی «هیچ اتفاقی نمی‌افتد».
-2. **وابستگی به یک موتور مرورگر** برای یک برنامهٔ نیتیو کلاسی، هم حجم و هم
-   سطح حمله اضافه می‌کرد.
+1. **The desktop icon did not open the program.** If WebView2 was missing or broken (Windows 7/8,
+   Server, N editions, or a damaged runtime), window creation failed and the process exited
+   silently — from the user's point of view, nothing happened.
+2. **A browser engine dependency** added size and attack surface to a native classroom program.
 
-پنجرهٔ فعلی با GPUI (رندر Direct3D 11 / Vulkan) کشیده می‌شود. روی همین ماشین
-لاگ راه‌اندازی این است:
+The window is now drawn with GPUI (Direct3D 11 renderer). On this machine the startup log reads:
 
 ```
 Using GPU: NVIDIA GeForce RTX 4050 Laptop GPU
@@ -22,10 +20,10 @@ Created device with Direct3D 11.1 feature level.
 Use Segoe UI as UI font.
 ```
 
-Direct3D 11.1 یعنی همان خانوادهٔ سخت‌افزاری ویندوز ۷ تا ۱۱؛ به Vulkan یا
-درایور جدید نیاز نیست.
+Direct3D 11.1 is the same hardware family as Windows 7 through 11; no Vulkan or new driver is
+required.
 
-## ۲. معماری
+## 2. Architecture
 
 ```
 ┌──────────────── main thread ────────────────┐
@@ -40,89 +38,86 @@ Direct3D 11.1 یعنی همان خانوادهٔ سخت‌افزاری ویند�
 └─────────────────────────────────────────────┘
 ```
 
-* **خواندن**: رشتهٔ ناشر هر ۲۵۰ms یک `Snapshot` کامل و بندانگشتی دستگاه‌های
-  متصل را در `LiveStore` می‌گذارد؛ UI هر ۲۰۰ms دوباره رسم می‌شود.
-* **نوشتن**: هر دکمه یک `POST` به همان API محلی است. بنابراین قواعد کلاس
-  (مجوز دستگاه، حسابرسی، صف آفلاین، اعتبارسنجی نام فایل) فقط در یک جا هستند و
-  نمای وب و نمای بومی هرگز از هم جدا نمی‌شوند.
-* **تصویر**: JPEG بندانگشتی با `ImageSource::Image` رسم می‌شود (بدون WebView).
+* **Reads:** a publisher thread writes a full `Snapshot` plus thumbnails for connected devices
+  into `LiveStore` every 250 ms; the UI repaints every 200 ms.
+* **Writes:** every button is a `POST` to the same local API. Class rules (device approval, audit,
+  offline queue, file-name validation) therefore live in one place and the web view and the native
+  view can never drift apart.
+* **Images:** thumbnails are JPEG drawn through `ImageSource::Image` (no WebView).
 
-## ۳. اجزای نمای بومی
+## 3. Parts of the native view
 
-| بخش | محتوا |
+| Area | Content |
 |---|---|
-| نوار بالا | نام، کد ثبت، تعداد متصل، وضعیت کشف، دکمهٔ پخش صفحه |
-| نوار اقدام گروهی | قفل کلاس، رفع قفل، پایش همه، پاک‌کردن دست‌ها، گزارش حضور CSV، پیام گروهی، خاموشی همه |
-| شبکهٔ دستگاه‌ها | کارت با تصویر زنده، نام، دانش‌آموز، وضعیت، IP، پیشرفت انتقال؛ پالایش همه/متصل/قطع/در انتظار |
-| پنل تعامل | دست، فهمیدم/نگرفتم، نظرسنجی، تست، پرسش دلخواه، شمارش زنده، p95، پایان تعامل |
-| تیکر | فیلد یک‌خطی با Enter |
-| پنل دستگاه | پایش/توقف، پیام، پوشش، رفع پوشش، بی‌صدا، قفل ویندوز، مشخصات، تأیید/مسدود، خاموش/راه‌اندازی/خروج کاربر، ارسال فایل از پوشهٔ اشتراک، تغییر نام و نام دانش‌آموز |
-| نوار پایین | زمان شروع، نسخه/ساخت، پیام‌های کوتاه (toast) |
+| Header | name, class code, online count, discovery state, broadcast button |
+| Bulk action bar | class lock, unlock, view all, clear hands, attendance CSV, group message, shut down all |
+| Device grid | card with live image, name, student, state, IP, transfer progress; filter all/online/offline/awaiting |
+| Interaction panel | hand, got it / not yet, poll, quick test, custom question, live counts, p95, end interaction |
+| Ticker | single-line field with Enter |
+| Device panel | view/stop, message, overlay, remove overlay, mute, lock Windows, inventory, approve/block, shut down/restart/sign out, send file from the share folder, rename device and student |
+| Footer | session start, version/build, short toast messages |
 
-## ۴. اجرا و حالت‌ها
+## 4. Running it and its modes
 
 ```powershell
-# پیش‌فرض: پنجرهٔ بومی GPUI
+# default: native GPUI window
 .\netsupp-console.exe
 
-# داشبورد وب در WebView2 (فقط اگر لازم شد)
+# web dashboard in WebView2 (only if you need it)
 .\netsupp-console.exe --web
 
-# بدون پنجره (توسعه/آزمون)
+# headless (development/testing)
 .\netsupp-console.exe --headless --config .\.tmp\console
 
-# آزمون دود پنجره: باز کردن، رسم، بستن پس از ۴ ثانیه
+# window smoke test: open, draw, close after 4 seconds
 .\netsupp-console.exe --smoke-ms 4000 run
+
+# render the wizard/dashboard scenes to PNG for review
+.\netsupp-console.exe --render-preview out.png --scene student --scale 2
 ```
 
-اگر GPUI نتواند دستگاه گرافیکی بسازد، کنسول خودکار به WebView2 و سپس (با پیام
-خطا) به مرورگر پیش‌فرض می‌رود؛ هیچ مسیری «بی‌صدا» تمام نمی‌شود.
+If GPUI cannot create a graphics device, the console falls back to WebView2 and then (with an
+error message) to the default browser; no path ends silently.
 
-## ۵. آزمون انجام‌شده و آنچه بررسی نشده
+## 5. Testing performed, and what was not checked
 
-**انجام‌شده**
+**Done**
 
-* `cargo build --workspace` و `cargo test --workspace` سبز.
-* `--smoke-ms 4000 run`: پنجرهٔ واقعی ساخته شد، دستگاه D3D11.1 انتخاب شد،
-  فونت Segoe UI بارگذاری شد، حلقهٔ رسم اجرا شد و فرایند با کد خروج ۰ بست.
-* کل مسیر دادهٔ کنسول (کشف، اتصال، تعامل، فایل، پخش) با همان API محلی در
-  `tools/e2e.ps1` سبز است.
+* `cargo build --workspace` and `cargo test --workspace` green.
+* `--smoke-ms 4000 run`: a real window was created, a D3D11.1 device chosen, Segoe UI loaded, the
+  render loop ran and the process exited with code 0.
+* The console's whole data path (discovery, connection, interaction, files, broadcast) is green in
+  `tools/e2e.ps1` through the same local API.
+* The window was captured with `tools/shot.ps1` after the layout and language change and inspected.
 
-**بررسی‌نشده**
+**Not checked**
 
-* ظاهر پیکسلی پنجره با چشم بررسی نشده (این محیط اجازهٔ تعامل با میزبان را
-  نمی‌دهد)؛ چیدمان RTL و شکل ظاهری باید یک بار روی ماشین استاد دیده شود.
-* تایپ فارسی با IME بررسی نشده: ورودی متن با `key_char` دریافت می‌شود که
-  کیبورد فارسی ویندوز آن را می‌فرستد، ولی IMEهای ترکیبی آزمون نشده‌اند.
-* کنترل از راه دور با ماوس/کیبورد در نمای بومی وجود ندارد (شروع/پایان نشست
-  هست، تزریق رویداد از روی تصویر نه)؛ برای کنترل کامل از `--web` استفاده
-  کنید تا آن مسیر در آینده به GPUI منتقل شود.
+* Pixel-level inspection of every panel at several DPI settings; one screenshot per revision was
+  reviewed, not a full click-through.
+* Real mouse/keyboard interaction inside the window (this environment must not drive the host's
+  mouse). Button wiring is exercised through the API by E2E, not by clicking.
+* Remote control by dragging on the preview image does not exist in the native view (starting and
+  stopping a session does); use `--web` for that path until it is ported.
 
-## ۶. متن فارسی در GPUI
+## 6. Text in GPUI: why the interface is English
 
-GPUI 0.2 متن را همیشه چپ‌به‌راست و در ترتیب منطقی می‌چیند؛ نتیجه این بود که حروف
-فارسی به هم می‌چسبیدند ولی **ترتیب کلمات و حروف برعکس** دیده می‌شد. برای همین یک
-لایهٔ کوچک و آزمون‌شده اضافه شد: `crates/netsupp-localization/src/rtl.rs`.
+GPUI 0.2 lays text out left to right in **logical** order and has no bidi pass. Rendering a
+Persian title at 44 px made this visible: the string came out mirrored or with its words in
+reverse, at every size, because the painter received glyphs in logical order and placed them
+left to right.
 
-کاری که `visual()` انجام می‌دهد:
+Two options followed: ship a shaping/bidi layer, or stop drawing Persian in the window. The first
+was tried (`netsupp-localization::rtl`, with unit tests), and it worked for simple lines while
+adding a conversion step that had to be applied exactly once to every string — one missed call was
+enough to produce a mirrored label, which is what kept happening.
 
-1. **اتصال حروف**: انتخاب شکل درست هر حرف (تنها/پایانی/آغازی/میانی) بر اساس
-   همسایه‌ها، با احترام به نیم‌فاصله (`ZWNJ`) و نشانه‌های ترکیبی؛ به‌علاوهٔ
-   ترکیب‌های لام-الف (`لا`، `لآ`، `لأ`، `لإ`).
-2. **ترتیب دوسویه**: پایه راست‌به‌چپ؛ رشته‌های راست‌به‌چپ معکوس می‌شوند و
-   رشته‌های چپ‌به‌راست (کد ثبت، نام فایل، عدد) ترتیب خودشان را نگه می‌دارند.
-3. **آینه‌کردن** پرانتز، کروشه و گیومهٔ فارسی.
+The release takes the second option: the window is English, left to right, and `fa()` — the single
+entry point every visible string passes through — is now a passthrough. The shaping code stays in
+the crate, unused by the window, for the Persian report formatters and any future Persian surface.
 
-رشته‌ای که حتی یک نویسهٔ راست‌به‌چپ ندارد دست‌نخورده می‌ماند، پس کدهای
-`ABC123` هرگز برعکس نمی‌شوند. همهٔ متن‌های پنجره از یک نقطه (`fa()` در
-`native.rs`) عبور می‌کنند تا هیچ رشته‌ای دو بار تبدیل نشود.
+### Visual review
 
-۱۰ آزمون واحد این رفتار را قفل می‌کنند (شامل ترتیب شکل‌ها در «سلام»، نگه‌داشتن
-ترتیب ارقام، و شکستن اتصال با نیم‌فاصله).
-
-### بازبینی تصویری
-
-پنجره با `PrintWindow` به PNG گرفته می‌شود و چشمی بررسی می‌شود:
+The window is captured to PNG with `PrintWindow` and inspected:
 
 ```powershell
 .\target\release\netsupp-console.exe --config .tmp\shot --smoke-ms 60000 run

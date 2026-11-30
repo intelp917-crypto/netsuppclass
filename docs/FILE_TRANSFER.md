@@ -1,132 +1,129 @@
-# انتقال فایل — فاز ۵
+# File transfer — phase 5
 
-ارسال فایل از کنسول استاد به دستگاه دانش‌آموز روی کانال `Files` پروتکل نسخه ۲.
-این سند قرارداد، محدودیت‌ها و آزمون‌های واقعی را توضیح می‌دهد.
+Sending files from the teacher console to a student device over the `Files` channel of protocol
+version 2 (and later). This document covers the contract, the limits and the tests that really
+ran.
 
-## ۱. جریان
+## 1. Flow
 
 ```text
-کنسول                                        عامل
-  ── FileOffer {id, name, size, sha256} ─────────▶  اعتبارسنجی نام/پسوند/حجم
-  ◀────────────── FileAccept {accepted} ─────────  ساخت <name>.part
-  ── FileChunk {index, crc32, data} × n ─────────▶  CRC هر قطعه + SHA تجمعی
-  ── FileComplete {sha256} ──────────────────────▶  تطبیق چکیده، rename نهایی
-  ◀────────────── FileComplete {sha256} ─────────  تأیید تحویل
+console                                        agent
+  ── FileOffer {id, name, size, sha256} ─────────▶  validate name/extension/size
+  ◀────────────── FileAccept {accepted} ─────────  create <name>.part
+  ── FileChunk {index, crc32, data} × n ─────────▶  per-chunk CRC + running SHA
+  ── FileComplete {sha256} ──────────────────────▶  digest match, final rename
+  ◀────────────── FileComplete {sha256} ─────────  delivery confirmed
 ```
 
-* قطعه ثابت **۲۵۶KiB** (`FILE_CHUNK_SIZE`)؛ قطعه آخر کوتاه‌تر است.
-* `index` باید دقیقاً پشت‌سرهم باشد و offset ضمنی (`index × 256KiB`) با بایت‌های
-  دریافت‌شده برابر باشد؛ هر جا نباشد انتقال فوراً لغو می‌شود.
-* CRC-32 هر قطعه پیش از نوشتن بررسی می‌شود؛ SHA-256 کل فایل پیش از `rename`
-  بررسی می‌شود. فایل نیمه‌کاره هرگز با نام نهایی ظاهر نمی‌شود.
-* فقط پس از `accepted: true` داده فرستاده می‌شود؛ رد شدن فایل اجرایی هیچ بایتی
-  منتقل نمی‌کند.
-* فایل تکراری نام موجود را بازنویسی نمی‌کند: `name (2).ext` ساخته می‌شود.
+* Fixed chunk size **256 KiB** (`FILE_CHUNK_SIZE`); the last chunk is shorter.
+* `index` must be strictly sequential and the implied offset (`index × 256 KiB`) must equal the
+  bytes received; anything else aborts the transfer immediately.
+* Per-chunk CRC-32 is checked before writing; the whole-file SHA-256 is checked before `rename`.
+  A half-written file never appears under its final name.
+* Data is sent only after `accepted: true`; a refused executable moves not a single byte.
+* A duplicate name never overwrites the existing file: `name (2).ext` is created.
 
-## ۲. پیام‌ها (کانال `Files`)
+## 2. Messages (`Files` channel)
 
-| پیام | جهت | فیلدها |
+| Message | Direction | Fields |
 |---|---|---|
-| `FileOffer` | کنسول → عامل | `id: u64`، `name`، `size`، `sha256: Vec<u8>` (۳۲ بایت) |
-| `FileAccept` | عامل → کنسول | `id`، `accepted`، `reason` (فارسی، قابل نمایش) |
-| `FileChunk` | کنسول → عامل | `id`، `index: u32`، `crc32`، `data` (≤ ۲۵۶KiB) |
-| `FileComplete` | هر دو | `id`، `sha256` |
-| `FileAbort` | هر دو | `id`، `reason` |
+| `FileOffer` | console → agent | `id: u64`, `name`, `size`, `sha256: Vec<u8>` (32 bytes) |
+| `FileAccept` | agent → console | `id`, `accepted`, `reason` (displayable text) |
+| `FileChunk` | console → agent | `id`, `index: u32`, `crc32`, `data` (≤ 256 KiB) |
+| `FileComplete` | both | `id`, `sha256` |
+| `FileAbort` | both | `id`, `reason` |
 
-`id` را کنسول انتخاب می‌کند و در طول نشست یکتاست. پس از قطع اتصال، انتقال
-نیمه‌کاره روی عامل پاک می‌شود و در کنسول «ناموفق» ثبت می‌گردد.
+`id` is chosen by the console and is unique for the session. After a disconnect the half-finished
+transfer is cleaned up on the agent and recorded as "failed" on the console.
 
-## ۳. پوشه اشتراک کنسول
+## 3. Console share folder
 
-مرورگر نمی‌تواند مسیر فایل محلی را در اختیار برنامه بگذارد، و فرستادن ۵۰۰MiB
-از طریق ورودی فایل مرورگر حافظه را اشغال می‌کند. بنابراین کنسول یک پوشه ثابت
-می‌سازد:
+A browser cannot hand the program a local file path, and pushing 500 MiB through a file input
+wastes memory. So the console owns a fixed folder:
 
 ```text
 <data_dir>/share
 ```
 
-استاد فایل را در این پوشه می‌گذارد؛ `GET /api/share` فهرست را می‌دهد و
-`POST /api/device/{id}/share {"name": "..."}` ارسال را آغاز می‌کند. نام از
-همین فهرست می‌آید و با `sanitize_file_name` دوباره اعتبارسنجی می‌شود، پس هیچ
-مسیر دلخواهی از مرورگر به دیسک نمی‌رسد.
+The teacher drops a file there; `GET /api/share` lists it and
+`POST /api/device/{id}/share {"name": "..."}` starts the transfer. The name comes from that listing
+and is validated again with `sanitize_file_name`, so no arbitrary path from the browser ever
+reaches disk.
 
-فایل‌های دریافتی عامل در `<data_dir>/received` ذخیره می‌شوند.
+Received files are stored in `<data_dir>/received`.
 
-## ۴. سیاست و محدودیت‌ها
+## 4. Policy and limits
 
-| مورد | مقدار پیش‌فرض | محل تغییر |
+| Item | Default | Where to change |
 |---|---|---|
-| سقف حجم سمت عامل | ۵۱۲MiB | `max_file_mb` در `agent.json` |
-| سقف حجم سمت کنسول | ۱GiB | ثابت UI/API |
-| پسوندهای ممنوع | `exe, msi, scr, dll, bat, cmd, ps1, vbs` | `blocked_file_extensions` |
-| حداکثر یک انتقال هم‌زمان per دستگاه | — | وضعیت `TransferProgress` |
+| Agent-side size limit | 512 MiB | `max_file_mb` in `agent.json` |
+| Console-side size limit | 1 GiB | UI/API constant |
+| Blocked extensions | `exe, msi, scr, dll, bat, cmd, ps1, vbs` | `blocked_file_extensions` |
+| One concurrent transfer per device | — | `TransferProgress` state |
 
-`blocked_file_extensions` خالی، فیلتر را غیرفعال می‌کند (برای توزیع نصب‌کننده
-توسط مدیر). فیلتر یک لایه دفاعی است، نه جایگزین آنتی‌ویروس.
+An empty `blocked_file_extensions` disables the filter (for an administrator distributing an
+installer). The filter is one layer of defence, not a replacement for antivirus.
 
-**هنوز پیاده نشده:** دریافت فایل از دانش‌آموز، بسته‌بندی ZIP، و کش مشترک فایل
-برای fan-out بدون خواندن مکرر دیسک. جدول `transfer_chunks` برای گزارش
-قطعه‌های تحویل‌شده استفاده می‌شود؛ ازسرگیری با checkpoint سمت عامل کار می‌کند.
+**Not built yet:** collecting files from students, ZIP packaging, and a shared file cache for
+fan-out without re-reading the disk. The `transfer_chunks` table records delivered chunks; resume
+works through an agent-side checkpoint.
 
-## ۴.۱ ارسال گروهی
+## 4.1 Bulk send
 
-`POST /api/group/share {"name": ..., "ids": [...]}` همان فایل را برای همهٔ
-دستگاه‌های انتخاب‌شده (یا با `ids` خالی، همهٔ دستگاه‌های مجاز) می‌فرستد و تعداد
-`sent` / `queued` / `failed` را برمی‌گرداند. هر دستگاه انتقال مستقل و پیشرفت
-مستقل دارد؛ فایل یک‌بار خوانده می‌شود و برای هر نشست جریانی می‌رود.
+`POST /api/group/share {"name": ..., "ids": [...]}` sends the same file to every selected device
+(or, with an empty `ids`, to every approved device) and returns `sent` / `queued` / `failed`
+counts. Each device has its own transfer and progress; the file is read once and streamed per
+session.
 
-## ۴.۲ صف آفلاین
+## 4.2 Offline queue
 
-اگر دستگاه متصل نباشد، ارسال به‌جای خطا در جدول `transfers` با وضعیت `queued`
-ثبت می‌شود و در نمای دستگاه با همان نام دیده می‌شود. به‌محض اتصال مجدد، کنسول
-قدیمی‌ترین تحویل صف‌شده را خودکار آغاز می‌کند و پس از پایان هر انتقال، سراغ
-بعدی می‌رود. صف در SQLite است، پس با بسته‌شدن کنسول از بین نمی‌رود. اگر فایل
-در این فاصله از پوشه اشتراک حذف شده باشد، آن تحویل «ناموفق» ثبت و بعدی ارسال
-می‌شود. صف تاریخ انقضا ندارد؛ مدیر باید تحویل‌های قدیمی را در `transfers`
-ببیند.
+If a device is not connected, the send is recorded in the `transfers` table as `queued` instead of
+failing, and shows up with that name in the device view. On reconnect the console automatically
+starts the oldest queued delivery and moves to the next one when it finishes. The queue lives in
+SQLite, so closing the console does not lose it. If the file has been removed from the share folder
+in the meantime, that delivery is recorded as failed and the next one proceeds. The queue has no
+expiry; an administrator should review old deliveries in `transfers`.
 
-## ۴.۳ ازسرگیری پس از قطع
+## 4.3 Resume after a disconnect
 
-اگر اتصال وسط انتقال قطع شود، کنسول تحویل را «ناموفق» نمی‌کند؛ همان ردیف را
-دوباره `queued` می‌کند و با پیام «پس از اتصال مجدد ادامه می‌یابد» نشان می‌دهد.
-در اتصال بعدی، پیشنهاد دوباره فرستاده می‌شود و عامل اگر پیشوند معتبر داشته
-باشد `FileResume { received }` می‌فرستد؛ کنسول فایل را با
-`seek(received)` ادامه می‌دهد و از قطعهٔ بعدی می‌فرستد. اگر عامل پیشوند را
-نداشته باشد (یا هش/اندازه عوض شده باشد) از صفر شروع می‌شود.
+If the connection drops mid-transfer the console does not mark the delivery failed: the same row
+goes back to `queued` and shows "resumes after reconnecting". On the next connection the offer is
+sent again and, if the agent has a valid prefix, it answers `FileResume { received }`; the console
+continues with `seek(received)` and sends from the next chunk. If the agent has no prefix (or the
+hash/size changed) it starts from zero.
 
-سمت عامل: داده در `.parts` با کلید «هش + اندازه» و checkpoint اتمی هر ۸ قطعه
-ذخیره می‌شود؛ در شروع مجدد پیشوند بازخوانی و دوباره هش می‌شود و بایت‌های بعد از
-آخرین checkpoint بریده می‌شوند. `FileAbort` و پایان موفق فایل موقت را پاک
-می‌کنند؛ قطع اتصال آن را برای ادامه نگه می‌دارد. فایل موقت قدیمی‌تر از ۲۴ ساعت
-در شروع عامل پاک می‌شود. قواعد کامل: [`PROTOCOL_V3.md`](PROTOCOL_V3.md).
+Agent side: data lives in `.parts`, keyed by "hash + size", with an atomic checkpoint every 8
+chunks; on restart the prefix is re-read and re-hashed and bytes past the last checkpoint are
+truncated. `FileAbort` and a successful finish delete the temporary file; a disconnect keeps it for
+the resume. Temporary files older than 24 hours are removed when the agent starts. Full rules:
+[`PROTOCOL_V3.md`](PROTOCOL_V3.md).
 
-## ۵. کارایی و امنیت
+## 5. Performance and safety
 
-* نوشتن و خواندن جریانی است؛ حافظه مصرفی مستقل از حجم فایل و در حد یک قطعه
-  (به‌علاوه بافر شبکه) است.
-* `Files` صف ۸تایی دارد؛ وقتی شبکه کند شود، `send().await` کنسول را عقب نگه
-  می‌دارد و فریم‌های صفحه با اولویت پایین‌تر منتقل می‌شوند (کنترل و ورودی اول).
-* مسیر مقصد همیشه داخل `<data_dir>/received` است؛ نام با
-  [`sanitize_file_name`] پاک می‌شود (حذف مسیر، نویسه‌های ممنوع، نام‌های رزرو
-  ویندوز، طول ≤ ۱۲۰).
-* هر انتقال در حسابرسی هر دو طرف ثبت می‌شود (شروع، پایان، شکست با دلیل).
+* Reads and writes are streaming; memory use is independent of the file size and stays around one
+  chunk (plus the network buffer).
+* `Files` has an 8-slot queue; when the network is slow `send().await` holds the console back and
+  screen frames travel at lower priority (control and input first).
+* The destination path is always inside `<data_dir>/received`; the name is cleaned with
+  `sanitize_file_name` (no path, no forbidden characters, no Windows reserved names, length ≤ 120).
+* Every transfer is recorded in the audit log on both sides (start, finish, failure with a reason).
 
-## ۶. آزمون‌ها
+## 6. Tests
 
-* `netsupp-core`: CRC-32 استاندارد، پاک‌سازی نام (traversal، نویسه ممنوع،
-  نام رزرو، طول، پسوند).
-* `netsupp-agent::files`: دریافت دو قطعه‌ای با تأیید SHA، رد CRC خراب، رد پسوند
-  ممنوع و حجم بیش از سقف، عدم بازنویسی فایل قبلی، و نامرئی بودن `.part`.
-* `netsupp-storage`: ثبت شروع/پایان در `transfers`.
-* `tools/e2e.ps1`: فایل ۷۰۰KiB (سه قطعه) از پوشه اشتراک تا
-  `agentdata/received` می‌رود و SHA-256 دو سر برابر است؛ `blocked.exe` با
-  دلیل «پسوند» رد می‌شود و در حسابرسی عامل ثبت می‌گردد.
-* همان آزمون: ارسال گروهی به همهٔ دستگاه‌های مجاز تحویل می‌شود؛ سپس عامل
-  بسته می‌شود، فایل در صف قرار می‌گیرد، عامل دوباره اجرا می‌شود و فایل بدون
-  دخالت استاد تحویل می‌شود (هش دو سر برابر).
-* همان آزمون: فایل ۱۲MiB با کندی آزمایشی گیرنده ارسال می‌شود، پس از ثبت
-  checkpoint عامل بسته می‌شود، دوباره اجرا می‌شود و انتقال از همان نقطه ادامه
-  می‌یابد؛ حسابرسی عامل «ازسرگیری» را دارد و SHA-256 دو سر برابر است.
-* `crates/netsupp-agent/src/files.rs`: آزمون‌های واحد برای ازسرگیری، پیشوند با
-  هش متفاوت، پیشوند کوتاه‌تر از checkpoint، CRC خراب و سیاست پسوند/حجم.
+* `netsupp-core`: standard CRC-32, name sanitising (traversal, forbidden characters, reserved
+  names, length, extension).
+* `netsupp-agent::files`: a two-chunk receive with SHA verification, a bad CRC refused, a blocked
+  extension and an oversized file refused, no overwrite of an existing file, and `.part` staying
+  invisible.
+* `netsupp-storage`: start/finish rows in `transfers`.
+* `tools/e2e.ps1`: a 700 KiB file (three chunks) travels from the share folder to
+  `agentdata/received` with matching SHA-256; `blocked.exe` is refused with a reason that reaches
+  the agent's audit log.
+* The same test: a bulk send reaches every approved device; then the agent is closed, the file is
+  queued, the agent is started again and the file is delivered with no teacher action (hashes
+  match).
+* The same test: a 12 MiB file is sent with the receiver artificially slowed, the agent is closed
+  after a checkpoint is written and started again, and the transfer continues from that point; the
+  agent audit contains the resume and both SHA-256 values match.
+* `crates/netsupp-agent/src/files.rs`: unit tests for resume, a prefix with a different hash, a
+  prefix shorter than the checkpoint, a bad CRC, and the extension/size policy.

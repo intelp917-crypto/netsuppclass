@@ -1,224 +1,219 @@
-# مدل امنیتی — NetSupp Classroom
+# Security model — NetSupp Classroom
 
-این سامانه اجازه پایش صفحه و فرمان‌های مدیریتی می‌دهد؛ بنابراین امنیت یک ویژگی
-«افزودنی» نیست، بخشی از معماری است. این سند صادقانه می‌گوید چه چیزی محافظت می‌شود،
-چگونه، و کجا هنوز حفاظت وجود ندارد.
+This system grants screen viewing and management commands, so security is not an add-on: it is part
+of the architecture. This document says plainly what is protected, how, and where protection is still
+missing.
 
 ---
 
-## ۱. دارایی‌ها
+## 1. Assets
 
-| دارایی | حساسیت |
+| Asset | Sensitivity |
 |---|---|
-| تصویر صفحه دانش‌آموز | بالا — ممکن است اطلاعات شخصی داشته باشد |
-| توان اجرای فرمان (خاموشی/خروج/قفل) | بالا |
-| کلید خصوصی هویت دستگاه | بالا |
-| کد ثبت ۶ رقمی | متوسط — یک‌بارمصرف و کوتاه‌عمر |
-| گزارش حسابرسی | متوسط — باید دست‌نخورده بماند |
-| فراداده دستگاه (نام، سیستم‌عامل، IP) | پایین |
+| student screen image | high — may contain personal data |
+| ability to run commands (shut down / sign out / lock) | high |
+| device identity private key | high |
+| six-character class code | medium — single-use, short-lived |
+| audit log | medium — must stay intact |
+| device metadata (name, OS, IP) | low |
 
 ---
 
-## ۲. هویت
+## 2. Identity
 
-* هر نصب (کنسول و عامل) یک جفت‌کلید **Ed25519** پایدار دارد. `device_id` از کلید عمومی
-  مشتق می‌شود (۱۶ بایت)، بنابراین هویت و کلید جدایی‌ناپذیرند.
-* کلید خصوصی در `identity.bin` داخل پوشه داده ذخیره می‌شود و با **DPAPI**
-  (`CryptProtectData`) در دامنه کاربر یا ماشین مُهر می‌شود.
-* ⚠️ **محدودیت صریح:** اگر DPAPI در دسترس نباشد (محیط غیرویندوزی یا خطای API)، کلید
-  به‌صورت محافظت‌نشده با نشانگر `SCOPE_PLAIN` ذخیره می‌شود تا برنامه از کار نیفتد.
-  این حالت در گزارش تشخیص نمایش داده می‌شود و برای استقرار تولیدی باید صفر باشد.
-* ⚠️ کلید DPAPI دامنه‌کاربر با حساب دیگری قابل خواندن نیست. اگر عامل به‌عنوان سرویس
-  `LocalSystem` اجرا شود و رابط کاربری در نشست کاربر، **دو هویت جدا** خواهند بود؛ این
-  مورد در فاز ۹ (یکپارچه‌سازی سرویس/رابط) باید حل شود و امروز به‌عنوان محدودیت
-  مستند است.
+* Every installation (console and agent) has a stable **Ed25519** key pair. `device_id` is derived
+  from the public key (16 bytes), so identity and key cannot be separated.
+* The private key lives in `identity.bin` inside the data folder and is sealed with **DPAPI**
+  (`CryptProtectData`) in the user or machine scope.
+* ⚠️ **Explicit limit:** if DPAPI is unavailable (a non-Windows environment or an API failure) the
+  key is stored unprotected with a `SCOPE_PLAIN` marker so the program still runs. That state is
+  shown in the diagnostics report and should be zero in a production deployment.
+* ⚠️ A user-scope DPAPI key cannot be read by another account. If the agent ever ran as a
+  `LocalSystem` service with a user-session UI, those would be **two identities**; that must be
+  resolved in phase 9 (service/UI unification) and is documented as a limit today.
 
 ---
 
-## ۳. ثبت (Enrollment)
+## 3. Enrollment
 
-هدف: استاد بتواند با یک کد کوتاه، دستگاه درست را یک‌بار به کلاس اضافه کند، بدون PKI.
+Goal: the teacher can add the right device to the class once with a short code, without a PKI.
 
 ```text
-کنسول: کد ۶ کاراکتری از الفبای 0123456789ABCDEFGHJKMNPQRSTVWXYZ (بدون I/O/L/U)
-        کد در پایگاه داده نگه‌داری و در رابط نمایش داده می‌شود
-عامل:   استاد کد را می‌خواند و در عامل وارد می‌کند
-دست‌دادن: Enroll{ HMAC-SHA256(code, T ‖ "console") }  → کنسول با مقایسه زمان‌ثابت
-          EnrollAck{granted} → سپس AuthOk شامل HMAC(code, T ‖ "agent")
+console: six characters from 0123456789ABCDEFGHJKMNPQRSTVWXYZ (no I/O/L/U)
+         the code is kept in the database and shown in the UI
+agent:   the teacher reads the code and types it into the agent
+handshake: Enroll{ HMAC-SHA256(code, T ‖ "console") } → console compares in constant time
+           EnrollAck{granted} → then AuthOk carrying HMAC(code, T ‖ "agent")
 ```
 
-* هر دو طرف دانش کد را اثبات می‌کنند (اثبات متقابل)؛ یک شنونده نمی‌تواند فقط با
-  دیدن یک پیام، خود را ثبت کند.
-* `T` رونوشت دست‌دادن شامل هر دو nonce است ⇒ بازپخش بی‌اثر.
-* مقایسه HMAC با **زمان ثابت** انجام می‌شود.
-* کد پس از ثبت موفق در سمت عامل پاک می‌شود، بنابراین اسکرین‌شات قدیمی کد بی‌ارزش است.
-* کنسول می‌تواند کد را بچرخاند (`POST /api/enrollment/rotate`).
+* Both sides prove knowledge of the code (mutual proof), so a listener cannot enroll by watching one
+  message.
+* `T` is the handshake transcript including both nonces ⇒ replay is useless.
+* HMAC comparison is **constant time**.
+* The code is cleared on the agent after a successful enrollment, so an old screenshot of it is
+  worthless.
+* The console can rotate the code (`POST /api/enrollment/rotate`).
 
-### سنجاق کلید (TOFU با تأیید انسانی)
+### Key pinning (TOFU with a human step)
 
-پس از ثبت، کنسول کلید عمومی عامل را در پایگاه داده سنجاق می‌کند و عامل کلید کنسول را
-در پیکربندی خود. از آن پس:
+After enrollment the console pins the agent's public key in its database and the agent pins the
+console's key in its configuration. From then on:
 
-* هیچ کدی لازم نیست؛ اتصال با امضای Ed25519 روی رونوشت تأیید می‌شود.
-* اگر کلید عامل تغییر کند (نصب مجدد یا جعل)، کنسول با `TrustMismatch` رد می‌کند و
-  ثبت دوباره با کد لازم است.
-* اگر آدرسی که کنسول به آن وصل می‌شود دستگاهی با `device_id` متفاوت پاسخ دهد
-  (`expected_device`)، اتصال رد می‌شود — محافظت در برابر DHCP کهنه و جعل.
-
----
-
-## ۴. نشست
-
-* تبادل کلید: X25519 گذرا در دو طرف ⇒ محرمانگی رو‌به‌جلو (افشای کلید بلندمدت،
-  نشست‌های گذشته را نمی‌گشاید).
-* مشتق‌سازی: HKDF-SHA256 با salt = رونوشت دست‌دادن، دو کلید جهت‌دار.
-* رمزنگاری: ChaCha20-Poly1305، nonce = شمارنده یکنواخت هر جهت.
-  ⇒ دستکاری، جابه‌جایی و بازپخش فریم‌ها شکست تأیید می‌دهد.
-* هر خطای احراز یا رمزگشایی ⇒ بستن نشست (fail closed) و ثبت در گزارش.
-* محدودساز نرخ: `FailureLimiter` با پنجره زمانی و سقف شکست به‌ازای هر IP؛ پس از
-  شکست‌های پی‌درپی، تلاش‌های بعدی تا پایان پنجره رد می‌شوند (مقابله با حمله کد).
+* no code is needed; the connection is proven by the Ed25519 signature over the transcript;
+* if the agent key changes (reinstall or impersonation) the console rejects with `TrustMismatch` and
+  re-enrollment with a code is required;
+* if the address the console connects to answers with a different `device_id` (`expected_device`),
+  the connection is refused — protection against stale DHCP and impersonation.
 
 ---
 
-## ۵. مجوزدهی
+## 4. Sessions
 
-* **حالت کلاس (پیش‌فرض): کد ثبت همان مجوز است.** دستگاه تازه‌کشف‌شده تا زمانی که
-  کد شش‌نویسی را با HMAC دوطرفه اثبات نکرده هیچ دسترسی‌ای ندارد (نه تصویر، نه
-  فرمان)؛ پس از اثبات، **بدون کلیک تأیید** به کلاس اضافه می‌شود و پذیرش با رکورد
-  `device_auto_authorized` در حسابرسی ثبت می‌شود. برای آزمایشگاه‌هایی که استاد
-  باید تک‌تک را بررسی کند، `require_approval: true` در `console.json` رفتار قبلی
-  (تأیید دستی) را برمی‌گرداند.
-* دستگاهی که هنوز تأیید نشده فقط نام/سیستم‌عامل/IP از بسته اعلام (که خودش
-  احرازنشده است) نمایش می‌دهد و هیچ نشستی با آن برقرار نمی‌شود.
-* دستگاه «مسدود» هیچ اتصالی برقرار نمی‌کند.
-* فرمان‌ها فقط روی نشست احرازشده و دستگاه مجاز پذیرفته می‌شوند؛ در سمت عامل نیز
-  مجوز (`allow_admin_commands`, `allow_screen_monitoring`) و تأیید پیام بررسی می‌شود.
-* ⚠️ **نقش‌ها هنوز پیاده نشده‌اند.** امروز یک استاد محلی وجود دارد و هویت او همان
-  کاربر ویندوزی است که کنسول را اجرا می‌کند؛ هیچ ورود نام‌کاربری/گذرواژه‌ای وجود ندارد
-  و هیچ تمایزی بین «ناظر» و «کنترل‌کننده» در سطح مجوز نیست. طراحی پیشنهادی در بخش ۸.
+* Key exchange: ephemeral X25519 on both sides ⇒ forward secrecy (leaking the long-term key does not
+  open past sessions).
+* Derivation: HKDF-SHA256 with the handshake transcript as salt, two directional keys.
+* Encryption: ChaCha20-Poly1305, nonce = a monotonic per-direction counter ⇒ tampering, reordering
+  and replay all fail authentication.
+* Any authentication or decryption error ⇒ close the session (fail closed) and log it.
+* Rate limiting: `FailureLimiter` with a time window and a failure cap per IP; after repeated
+  failures further attempts are refused until the window ends (defence against code guessing).
 
 ---
 
-## ۶. حریم خصوصی و شفافیت
+## 5. Authorisation
 
-* **بدون کی‌لاگر.** هیچ ثبت سراسری کلیدها وجود ندارد. ورودی صفحه‌کلید فقط برای کنترل
-  از راه دور و در نشست صریحاً تأییدشده (فاز ۴) منتقل می‌شود.
-* **بدون پنجره و بدون مزاحمت دانش‌آموز.** عامل فقط یک آیکون در سینی سیستم دارد و
-  آگاهانه **هیچ پیام، هشدار یا تأییدی** برای اقدام‌های استاد نشان نمی‌دهد
-  (`activity_notifications = false` پیش‌فرض حالت کلاس). شفافیت از راه گزارش
-  تغییرناپذیر روی همان دستگاه و وضعیت سینی تأمین می‌شود؛ اقدام‌ها در UI استاد هم
-  بلافاصله با نتیجه فرمان نمایش داده می‌شوند. مدیر می‌تواند با
-  `activity_notifications: true` اعلان‌های قدیمی را روشن کند.
-* **بدون جمع‌آوری اعتبارنامه.** هیچ فایلی از مرورگر، کوکی، گذرواژه یا تاریخچه خوانده
-  نمی‌شود.
-* فرمان «فهرست سیستم» فقط: نام رایانه، نسخه سیستم‌عامل، معماری، کاربر نشست، حافظه،
-  پردازنده، رزولوشن، نسخه عامل — نه محتوای فایل‌ها.
-
-### ۶.۰ دریافت فایل (فاز ۵)
-
-* عامل فقط از کنسول احراز‌شده فایل می‌پذیرد و فقط داخل `<data_dir>/received`
-  می‌نویسد. نام از شبکه با حذف مسیر، نویسه‌های ممنوع، نام‌های رزرو ویندوز و
-  طول محدود پاک‌سازی می‌شود؛ هیچ مسیری از مرورگر یا پیام به دیسک نمی‌رسد.
-* حجم و پسوند پیش از پذیرش بررسی می‌شود (پیش‌فرض ۵۱۲MiB و مسدودسازی
-  `exe/msi/scr/dll/bat/cmd/ps1/vbs`). این فیلتر جایگزین آنتی‌ویروس نیست.
-* هر قطعه CRC-32 دارد و کل فایل SHA-256؛ فایل تا تأیید چکیده با نام `.part`
-  می‌ماند و فقط پس از تطبیق نهایی rename می‌شود. فایل هم‌نام قبلی بازنویسی
-  نمی‌شود.
-* شروع، پایان و شکست انتقال در حسابرسی هر دو طرف ثبت می‌شود. تحویل‌های
-  صف‌شده (دستگاه آفلاین) در SQLite کنسول می‌مانند و به‌محض اتصال خودکار ارسال
-  می‌شوند؛ نام و اندازه در همان لحظهٔ صف‌شدن دوباره اعتبارسنجی می‌شوند.
-* پیشوند نیمه‌کارهٔ فایل در `.parts` فقط با کلید «SHA-256 + اندازه» نگه داشته
-  می‌شود و ادامهٔ انتقال تنها وقتی پذیرفته می‌شود که پیشوند از دیسک بازخوانی و
-  دوباره هش شود. بایت‌های بعد از آخرین checkpoint بریده می‌شوند، پس داده‌ای که
-  هش نشده وارد فایل نهایی نمی‌شود. فایل نیمه‌کارهٔ قدیمی‌تر از ۲۴ ساعت پاک
-  می‌شود و در فهرست دریافت‌ها دیده نمی‌شود.
-
-### ۶.۱ کنترل از راه دور (نسخه ۲)
-
-* کنترل فقط در یک **نشست صریح** باز می‌شود: استاد دکمه «شروع کنترل» را می‌زند،
-  حالت (کامل/اشتراکی) را انتخاب می‌کند و همان لحظه روی دستگاه دانش‌آموز و در
-  حسابرسی ثبت می‌شود. هیچ ورودی‌ای در حالت View پذیرفته نمی‌شود.
-* ورودی **فقط scan code و مختصات** است؛ هیچ نویسه، متن یا محتوای کلیپ‌بوردی
-  جابه‌جا نمی‌شود. هیچ کلیدی روی دیسک ثبت نمی‌شود.
-* پایان نشست با دکمه، Escape، بستن پنل، قطع اتصال یا **۶۰ ثانیه بی‌فعالیتی**
-  انجام می‌شود. در هر سه حالت عامل همه کلیدها و دکمه‌های فشرده را رها می‌کند تا
-  کلید گیرکرده باقی نماند.
-* ورودی پس از بستن نشست در کنسول رد می‌شود (آزمون E2E)؛ `seq` تکراری/قدیمی هم
-  پذیرفته نمی‌شود تا تب قدیمی نتواند پس از نشست جدید تزریق کند.
-* محدودیت‌های واقعی: پنجره elevated و صفحه UAC تحت UIPI قابل کنترل نیستند و
-  `Ctrl+Alt+Del` تزریق‌شدنی نیست. حالت «کامل» امروز یعنی «ورودی استاد بر ورودی
-  دانش‌آموز اولویت دارد»، نه قفل سخت‌افزاری ورودی؛ قفل واقعی نیازمند درایور
-  امضاشده است (فاز ۸).
-* `input_test_mode` فقط برای آزمون خودکار است: ورودی را اعتبارسنجی و تأیید می‌کند
-  ولی به دسکتاپ تزریق نمی‌کند. این کلید در نصب کلاسی پیش‌فرض خاموش است.
+* **Class mode (default): the class code is the permission.** A newly discovered device has no
+  access at all (no image, no command) until it proves the six-character code with a mutual HMAC;
+  after that it joins the class **with no approval click** and the acceptance is recorded as
+  `device_auto_authorized` in the audit log. For labs where the teacher wants to review each device,
+  `require_approval: true` in `console.json` restores manual approval.
+* A device that is not yet approved only shows the name/OS/IP from the announcement packet (which is
+  itself unauthenticated) and no session is ever opened with it.
+* A "blocked" device opens no connection at all.
+* Commands are accepted only on an authenticated session with an approved device; the agent also
+  checks its own permissions (`allow_admin_commands`, `allow_screen_monitoring`) and the message's
+  own validation.
+* ⚠️ **Roles are not implemented yet.** Today there is one local teacher whose identity is the
+  Windows user running the console; there is no username/password login and no separation between
+  "observer" and "controller" at the permission level. The proposed design is in section 9.
 
 ---
 
-## ۷. گزارش حسابرسی
+## 6. Privacy and transparency
 
-هر رکورد در `audit.jsonl`:
+* **No keylogger.** There is no global key capture. Keyboard input is forwarded only for remote
+  control inside an explicitly started session (phase 4).
+* **No window, no interruption of the student.** The agent is one tray icon and deliberately shows
+  **no message, warning or confirmation** for teacher actions (`activity_notifications = false` is the
+  class default). Transparency comes from the tamper-evident log on that device and from the tray
+  state; the teacher UI shows each action's result immediately. An administrator can turn the older
+  notifications back on with `activity_notifications: true`.
+* **No credential collection.** No browser files, cookies, passwords or history are read.
+* The "system inventory" command returns only: computer name, OS version, architecture, session
+  user, memory, CPU, resolution, agent version — never file contents.
+
+### 6.0 Receiving files (phase 5)
+
+* The agent only accepts files from an authenticated console and only writes inside
+  `<data_dir>/received`. Names arriving from the network are sanitised (no paths, forbidden
+  characters, Windows reserved names, length limit); no path from a browser or message ever reaches
+  disk.
+* Size and extension are checked before acceptance (default 512 MiB and blocking
+  `exe/msi/scr/dll/bat/cmd/ps1/vbs`). That filter is not a substitute for antivirus.
+* Each chunk carries a CRC-32 and the whole file a SHA-256; the file stays `.part` until the digest
+  matches and is renamed only at the end. An existing file with the same name is never overwritten.
+* Start, finish and failure are recorded in the audit log on both sides. Queued deliveries (offline
+  device) stay in the console's SQLite and go out automatically on connect; name and size are
+  validated again at queue time.
+* A partial file's prefix is kept in `.parts`, keyed by "SHA-256 + size", and a resume is accepted
+  only when the prefix is re-read from disk and re-hashed. Bytes past the last checkpoint are
+  truncated, so unhashed data never enters the final file. Prefixes older than 24 hours are removed
+  and never appear in the received list.
+
+### 6.1 Remote control (version 2)
+
+* Control opens only inside an **explicit session**: the teacher presses "Start control", picks the
+  mode (full/shared), and the start is recorded on the student device and in the audit log at that
+  moment. No input is accepted in View mode.
+* Input is **only scan codes and coordinates**; no characters, text or clipboard contents are
+  transferred, and no key is ever written to disk.
+* The session ends with the Stop button, Escape, closing the panel, a disconnect, or **60 seconds of
+  inactivity**. In all three cases the agent releases every held key and button so nothing stays
+  stuck.
+* Input after the session closes is rejected by the console (E2E test); a repeated or stale `seq` is
+  refused too, so an old tab cannot inject after a new session starts.
+* Real limits: elevated windows and the UAC screen cannot be controlled under UIPI, and
+  `Ctrl+Alt+Del` cannot be injected. "Full" mode today means "teacher input takes precedence over
+  student input", not a hardware input lock; a real lock needs a signed driver (phase 8).
+* `input_test_mode` exists for automated tests: it validates and acknowledges input without injecting
+  it into the desktop. It is off by default in a class install.
+
+---
+
+## 7. Audit log
+
+Every record in `audit.jsonl`:
 
 ```json
-{"seq":12,"ts":1764...,"actor":"teacher","action":"device.authorize",
+{"seq":12,"ts":1764...,"actor":"Teacher","action":"device.authorize",
  "device":"55421a18…","detail":"…","prev":"<hex>","hash":"<hex>"}
 ```
 
 `hash = SHA-256(seq ‖ ts ‖ actor ‖ action ‖ device ‖ detail ‖ prev_hash)`.
 
-* تغییر یا حذف یک رکورد، زنجیره را می‌شکند و `verify()` آن را گزارش می‌کند.
-* رخدادهای ثبت‌شده امروز: ثبت دستگاه، تأیید، مسدودسازی، تغییر نام، انتساب کلاس،
-  درخواست پایش، فرمان‌ها، چرخش کد ثبت، خطاهای احراز، و آغاز/پایان/رد کنترل از
-  راه دور (هم در کنسول و هم در عامل).
-* ⚠️ «ضد دستکاری» نه «ضد حذف»: مدیر با دسترسی کامل می‌تواند کل فایل را بردارد. برای
-  پوشش آن، ارسال دوره‌ای هش زنجیره به یک مقصد بیرونی لازم است (⬜ فاز ۹).
+* Editing or removing one record breaks the chain and `verify()` reports it.
+* Events recorded today: device enrollment, approval, blocking, rename, class assignment, view
+  request, commands, class-code rotation, authentication failures, and control start/stop/reject (on
+  both console and agent).
+* ⚠️ Tamper-*evident*, not tamper-*proof*: an administrator with full access can take the whole file.
+  Covering that needs periodic export of the chain hash to an external destination (⬜ phase 9).
 
 ---
 
-## ۸. مدل تهدید (خلاصه)
+## 8. Threat model (summary)
 
-| تهدید | مقابله امروز | وضعیت |
+| Threat | Current mitigation | State |
 |---|---|---|
-| شنونده غیرمجاز در شبکه | AEAD با کلید گذرا؛ محتوا رمز است | ✅ |
-| بازپخش دست‌دادن/فریم | nonce + شمارنده جهت‌دار در nonce | ✅ |
-| جعل اعلام کشف | اعلام فقط «اشاره»؛ هویت در TCP تأیید می‌شود | ✅ |
-| حدس کد ثبت | ۶ کاراکتر از الفبای ۳۲تایی (≈ ۱ میلیارد) + محدودساز نرخ | ✅ (بدون قفل حساب، ولی نرخ محدود) |
-| دستگاه جعلی با آدرس دستگاه واقعی | `expected_device` + امضای Ed25519 | ✅ |
-| نصب مجدد/تعویض کلید دستگاه | سنجاق کلید ⇒ رد تا ثبت دوباره | ✅ |
-| دانش‌آموز استاندارد که عامل را از Task Manager می‌بندد | نگهبان SYSTEM هر ۲ ثانیه آن را با توکن همان کاربر دوباره اجرا می‌کند؛ توقف نگهبان نیازمند مدیر است | ✅ (اجرای مجدد خودکار) |
-| دانش‌آموز با حساب **Administrator** | می‌تواند عامل، نگهبان یا وظیفه را متوقف کند | ⚠️ فقط با درایور امضاشده / GPO |
-| استاد مخرب | ⚠️ هیچ تفکیک نقش/تأیید دومی وجود ندارد | ⬜ فاز ۹ |
-| دستکاری گزارش حسابرسی | زنجیره هش | 🟡 بدون ارسال بیرونی |
-| سرقت فایل هویت | DPAPI | ✅ (به‌جز حالت fallback) |
-| ارتقای دسترسی از طریق پروتکل | اعتبارسنجی طول/نوع/نسخه؛ فرمان از لیست بسته؛ بدون deserialize مستقیم به عملیات | ✅ |
+| Unauthorised listener on the network | AEAD with an ephemeral key; content is encrypted | ✅ |
+| Replaying a handshake or frame | nonces + per-direction counter in the nonce | ✅ |
+| Forging a discovery announcement | announcements are only hints; identity is proven over TCP | ✅ |
+| Guessing the class code | 6 characters from a 32-symbol alphabet (~1 billion) + rate limiter | ✅ (no account lockout, but rate limited) |
+| A fake device at a real device's address | `expected_device` + Ed25519 signature | ✅ |
+| Reinstalling / swapping the device key | key pinning ⇒ refused until re-enrollment | ✅ |
+| A standard student closing the agent in Task Manager | the SYSTEM watchdog restarts it in the same session within 2 s; stopping the watchdog needs an administrator | ✅ (automatic restart) |
+| A student with an **Administrator** account | can stop the agent, the watchdog or the task | ⚠️ only a signed driver / GPO helps |
+| A malicious teacher | ⚠️ no role separation or second confirmation | ⬜ phase 9 |
+| Tampering with the audit log | hash chain | 🟡 no external export |
+| Theft of the identity file | DPAPI | ✅ (except the fallback mode) |
+| Privilege escalation through the protocol | length/type/version validation; commands from a closed list; no direct deserialise into an operation | ✅ |
 
 ---
 
-## ۹. طراحی نقش‌ها (پیشنهادی، ⬜)
+## 9. Proposed roles (⬜)
 
 ```text
-Admin      : نصب، ثبت، سیاست، حذف دستگاه
-Teacher    : پایش، فرمان، پخش، آزمون — در محدوده کلاس‌های خودش
-Assistant  : همان استاد ولی بدون فرمان‌های مخرب (خاموشی/خروج)
-Supervisor : فقط مشاهده، بدون کنترل
-Student    : فقط ویژگی‌های سمت عامل
+Admin      : install, enroll, policy, remove devices
+Teacher    : view, command, broadcast, exams — within their own classes
+Assistant  : a teacher without destructive commands (shut down / sign out)
+Supervisor : view only, no control
+Student    : agent-side features only
 ```
 
-اصل: «دیدن» و «کنترل» مجوزهای جدا هستند. اجرای آن نیازمند ورود کاربر، جدول نقش، و
-ثبت actor واقعی در حسابرسی است (امروز `actor` مقدار ثابت `teacher` دارد).
+Principle: "seeing" and "controlling" are separate permissions. Implementing it needs a login, a
+role table and the real actor in the audit log (today `actor` is the constant `Teacher`).
 
 ---
 
-## ۱۰. سخت‌سازی استقرار
+## 10. Deployment hardening
 
-1. کنسول فقط روی `127.0.0.1` گوش می‌دهد؛ از راه دور قابل دسترسی نیست.
-2. `guard_origin` هر `POST`/`DELETE` با `Origin` غیرهم‌مبدأ را رد می‌کند (ضد CSRF؛
-   مرورگر مهاجم نمی‌تواند از صفحه دیگر فرمان بفرستد).
-3. فایروال: فقط UDP 47823 (اعلام) و TCP 47824 (نشست) روی پروفایل دامنه/خصوصی.
-   **پورت کنسول 47830 هرگز نباید باز شود.**
-4. عامل در نشست کاربر (نه نشست ۰) اجرا می‌شود تا ضبط صفحه و آیکون سینی کار کند؛
-   نگهبان با `SYSTEM` و `SeTcbPrivilege` اجرای مجدد می‌کند. پوشه داده
-   `%ProgramData%\NetSupp` برای کاربران قابل نوشتن است (هویت/گزارش/سنجاق)، بنابراین
-   مدیر محلی و دانش‌آموز می‌توانند فایل هویت را جایگزین کنند و دستگاه را از کلاس
-   خارج کنند؛ این یک «امتناع» است، نه ارتقای دسترسی، و در گزارش حسابرسی دیده می‌شود.
-5. کلیدها و کد ثبت هرگز در لاگ نوشته نمی‌شوند (تست: خروجی لاگ در آزمون سرتاسری
-   بررسی شد).
+1. The console listens on `127.0.0.1` only; it is not reachable remotely.
+2. `guard_origin` rejects any `POST`/`DELETE` whose `Origin` is not same-origin (anti-CSRF, so a
+   malicious page cannot send commands).
+3. Firewall: only UDP 47823 (announce) and TCP 47824 (session) on the domain/private profile.
+   **Console port 47830 must never be opened.**
+4. The agent runs in the user session (not session 0) so screen capture and the tray icon work; the
+   watchdog runs as `SYSTEM` with `SeTcbPrivilege` to relaunch it. `%ProgramData%\NetSupp` is
+   writable by users (identity/logs/pin), so a local administrator or student can replace the
+   identity file and knock the device out of the class; that is a denial, not an escalation, and it
+   is visible in the audit log.
+5. Keys and the class code are never written to logs (the end-to-end test checks the log output).

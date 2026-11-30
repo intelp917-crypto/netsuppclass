@@ -1,6 +1,6 @@
 'use strict';
 
-/* نت‌ساپ کلاس — dashboard client.
+/* NetSupp Classroom — dashboard client.
    All device-supplied strings are inserted as text nodes (never as HTML), so a
    compromised or renamed agent cannot inject markup into the teacher console. */
 
@@ -26,7 +26,9 @@ const state = {
 };
 
 const $ = (selector) => document.querySelector(selector);
-const fa = (value) => String(value ?? '').replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+// Latin digits everywhere: the mixed numeral system was a large part of why
+// the old screens read as inconsistent.
+const fa = (value) => String(value ?? '');
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -59,7 +61,7 @@ async function api(path, body, method = 'POST') {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    toast('error', data.error || 'خطای نامشخص رخ داد');
+    toast('error', data.error || 'Something went wrong');
     throw new Error(data.error || 'request failed');
   }
   return data;
@@ -90,15 +92,15 @@ function deviceCard(device) {
     dataset: { id: device.id },
     tabindex: '0',
     role: 'button',
-    'aria-label': `دستگاه ${device.name}`,
+    'aria-label': `Device ${device.name}`,
   });
 
   const thumb = el('div', { class: 'thumb' });
   const pick = el('input', {
     type: 'checkbox',
     class: 'pick',
-    'aria-label': `انتخاب ${device.name}`,
-    title: 'انتخاب برای اقدام گروهی',
+    'aria-label': `Select ${device.name}`,
+    title: 'Select for a bulk action',
   });
   pick.checked = state.checked.has(device.id);
   pick.addEventListener('click', (event) => event.stopPropagation());
@@ -112,16 +114,16 @@ function deviceCard(device) {
     thumb.append(
       el('img', {
         src: `/api/device/${device.id}/thumbnail?v=${device.thumbnail_version}`,
-        alt: `پیش‌نمایش ${device.name}`,
+        alt: `Preview of ${device.name}`,
         loading: 'lazy',
       }),
-      el('span', { class: 'live', text: 'زنده' }),
+      el('span', { class: 'live', text: 'Live' }),
     );
   } else {
     thumb.append(
       el('div', {
         class: 'placeholder',
-        text: device.authorized ? 'در انتظار تصویر…' : 'برای پایش، دستگاه را تأیید کنید',
+        text: device.authorized ? 'Waiting for the first frame…' : 'Approve the device to view it',
       }),
     );
   }
@@ -148,8 +150,8 @@ function deviceCard(device) {
     el(
       'div',
       { class: 'gauges' },
-      el('div', { class: 'gauge' }, el('span', { text: 'پردازنده' }), el('div', { class: barClass(cpu) }, el('i', { style: `width:${Math.min(cpu, 100)}%` })), el('span', { text: device.cpu_fa })),
-      el('div', { class: 'gauge' }, el('span', { text: 'حافظه' }), el('div', { class: barClass(mem) }, el('i', { style: `width:${Math.min(mem, 100)}%` })), el('span', { text: device.memory_percent_fa })),
+      el('div', { class: 'gauge' }, el('span', { text: 'CPU' }), el('div', { class: barClass(cpu) }, el('i', { style: `width:${Math.min(cpu, 100)}%` })), el('span', { text: device.cpu_fa })),
+      el('div', { class: 'gauge' }, el('span', { text: 'Memory' }), el('div', { class: barClass(mem) }, el('i', { style: `width:${Math.min(mem, 100)}%` })), el('span', { text: device.memory_percent_fa })),
     ),
   );
 
@@ -161,8 +163,8 @@ function deviceCard(device) {
       'div',
       { class: 'card-actions' },
       device.authorized
-        ? el('button', { class: 'btn btn-sm', text: 'پایش', onclick: (event) => { event.stopPropagation(); openDetail(device.id); } })
-        : el('button', { class: 'btn btn-sm btn-primary', text: 'تأیید', onclick: (event) => { event.stopPropagation(); setAuthorized(device.id, true); } }),
+        ? el('button', { class: 'btn btn-sm', text: 'View', onclick: (event) => { event.stopPropagation(); openDetail(device.id); } })
+        : el('button', { class: 'btn btn-sm btn-primary', text: 'Approve', onclick: (event) => { event.stopPropagation(); setAuthorized(device.id, true); } }),
     ),
   );
 
@@ -206,12 +208,12 @@ function renderGrid() {
 
 function renderStats(snapshot) {
   const items = [
-    { label: 'کل دستگاه‌ها', value: snapshot.stats.total, cls: '' },
-    { label: 'متصل', value: snapshot.stats.online, cls: 'accent' },
-    { label: 'قطع', value: snapshot.stats.offline, cls: '' },
-    { label: 'در انتظار تأیید', value: snapshot.stats.pending, cls: 'warn' },
-    { label: 'نشست‌های فعال', value: snapshot.stats.connected, cls: '' },
-    { label: 'در حال پایش', value: snapshot.stats.watching, cls: 'accent' },
+    { label: 'Devices', value: snapshot.stats.total, cls: '' },
+    { label: 'Online', value: snapshot.stats.online, cls: 'accent' },
+    { label: 'Offline', value: snapshot.stats.offline, cls: '' },
+    { label: 'Awaiting approval', value: snapshot.stats.pending, cls: 'warn' },
+    { label: 'Active sessions', value: snapshot.stats.connected, cls: '' },
+    { label: 'Being viewed', value: snapshot.stats.watching, cls: 'accent' },
   ];
   $('#stats').replaceChildren(
     ...items.map((item) =>
@@ -230,7 +232,7 @@ function renderTable() {
         'td',
         { class: 'check' },
         (() => {
-          const box = el('input', { type: 'checkbox', 'aria-label': `انتخاب ${device.name}` });
+          const box = el('input', { type: 'checkbox', 'aria-label': `Select ${device.name}` });
           box.checked = state.checked.has(device.id);
           box.addEventListener('change', () => {
             if (box.checked) state.checked.add(device.id);
@@ -248,7 +250,7 @@ function renderTable() {
       el('td', { text: device.cpu_fa }),
       el('td', { text: device.memory_percent_fa }),
       el('td', { text: device.last_seen_fa }),
-      el('td', {}, el('button', { class: 'btn btn-sm', text: 'جزئیات', onclick: () => openDetail(device.id) })),
+      el('td', {}, el('button', { class: 'btn btn-sm', text: 'Details', onclick: () => openDetail(device.id) })),
     ),
   );
   tbody.replaceChildren(...rows);
@@ -261,49 +263,49 @@ function renderTable() {
 function renderAbout(snapshot) {
   const about = snapshot.about;
   const rows = [
-    ['نام نرم‌افزار', about.app_name_fa],
-    ['نسخه', fa(about.version)],
-    ['شماره ساخت', about.build_number],
-    ['معماری', about.architecture],
-    ['توسعه‌دهنده نرم‌افزار', about.developer_fa],
-    ['استاد راهنما', about.supervisor_fa],
-    ['مؤسسه آموزشی', about.institute_fa],
-    ['پروانه استفاده', about.license_fa],
-    ['حق نشر', about.copyright_fa],
+    ['Product', about.app_name_fa],
+    ['Version', fa(about.version)],
+    ['Build', about.build_number],
+    ['Architecture', about.architecture],
+    ['Developer', about.developer_fa],
+    ['Supervisor', about.supervisor_fa],
+    ['Institute', about.institute_fa],
+    ['License', about.license_fa],
+    ['Copyright', about.copyright_fa],
   ];
   $('#about-list').replaceChildren(...rows.flatMap(([term, value]) => [el('dt', { text: term }), el('dd', { text: value })]));
 
   const system = [
-    ['سیستم‌عامل کنسول', snapshot.os_fa],
-    ['سطح سازگاری', snapshot.profile_fa],
-    ['درایور هسته', snapshot.driver_fa],
-    ['سرویس عامل', snapshot.service_fa],
-    ['کشف خودکار', snapshot.network.discovery_enabled ? 'فعال' : 'غیرفعال'],
-    ['پورت کشف', fa(snapshot.network.discovery_port)],
-    ['پورت نشست عامل', fa(snapshot.network.session_port)],
-    ['پورت کنسول', fa(snapshot.network.http_port)],
-    ['نشانی‌های محلی', snapshot.network.interfaces.join('، ') || '—'],
-    ['مدت اجرا', snapshot.started_fa],
+    ['Console OS', snapshot.os_fa],
+    ['Support level', snapshot.profile_fa],
+    ['Kernel driver', snapshot.driver_fa],
+    ['Agent service', snapshot.service_fa],
+    ['Discovery', snapshot.network.discovery_enabled ? 'on' : 'off'],
+    ['Discovery port', fa(snapshot.network.discovery_port)],
+    ['Agent session port', fa(snapshot.network.session_port)],
+    ['Console port', fa(snapshot.network.http_port)],
+    ['Local addresses', snapshot.network.interfaces.join(', ') || '—'],
+    ['Uptime', snapshot.started_fa],
   ];
   $('#system-list').replaceChildren(...system.flatMap(([term, value]) => [el('dt', { text: term }), el('dd', { text: value })]));
   $('#compat-note').textContent = about.compatibility_note_fa;
-  $('#app-version').textContent = `نسخه ${fa(about.version)}`;
-  $('#build-number').textContent = `ساخت ${about.build_number}`;
+  $('#app-version').textContent = `Version ${fa(about.version)}`;
+  $('#build-number').textContent = `Build ${about.build_number}`;
 }
 
 function renderClassrooms(snapshot) {
   const list = $('#classroom-list');
   const classrooms = snapshot.classrooms || [];
   if (!classrooms.length) {
-    list.replaceChildren(el('li', { class: 'muted', text: 'هنوز کلاسی تعریف نشده است.' }));
+    list.replaceChildren(el('li', { class: 'muted', text: 'No class defined yet.' }));
   } else {
     list.replaceChildren(
       ...classrooms.map((room) =>
         el(
           'li',
           {},
-          el('div', {}, el('strong', { text: room.name }), el('div', { class: 'meta', text: `${fa(room.devices)} دستگاه${room.description ? ' — ' + room.description : ''}` })),
-          el('button', { class: 'btn btn-sm btn-danger', text: 'حذف', onclick: () => removeClassroom(room.id) }),
+          el('div', {}, el('strong', { text: room.name }), el('div', { class: 'meta', text: `${fa(room.devices)} devices${room.description ? ' — ' + room.description : ''}` })),
+          el('button', { class: 'btn btn-sm btn-danger', text: 'Delete', onclick: () => removeClassroom(room.id) }),
         ),
       ),
     );
@@ -312,7 +314,7 @@ function renderClassrooms(snapshot) {
   const select = $('#classroom-select');
   const current = state.selected ? state.devices.get(state.selected)?.classroom_id : null;
   select.replaceChildren(
-    el('option', { value: '', text: 'بدون کلاس' }),
+    el('option', { value: '', text: 'No class' }),
     ...classrooms.map((room) => el('option', { value: String(room.id), text: room.name, selected: room.id === current ? 'selected' : undefined })),
   );
 }
@@ -342,31 +344,31 @@ function renderDetail() {
   } else {
     image.hidden = true;
     placeholder.hidden = false;
-    placeholder.textContent = device.authorized ? 'برای نمایش تصویر، دکمه «پایش زنده» را بزنید' : 'این دستگاه هنوز تأیید نشده است';
+    placeholder.textContent = device.authorized ? 'Press Live view to see the screen' : 'This device is not approved yet';
   }
 
   const rows = [
-    ['وضعیت', device.presence_fa],
-    ['نشانی شبکه', `${device.ip || '—'}:${device.port}`],
-    ['کاربر فعال', device.user],
-    ['سیستم‌عامل', device.os],
-    ['معماری', device.arch],
-    ['سطح سازگاری', device.profile_fa],
-    ['پردازنده', device.cpu_fa],
-    ['حافظه', device.memory_fa],
-    ['رزولوشن', device.screen || '—'],
-    ['زمان روشن بودن', device.uptime_fa || '—'],
-    ['نسخه عامل', device.agent_version || '—'],
-    ['درایور هسته', device.driver_loaded ? 'بارگذاری شده' : 'بارگذاری نشده'],
-    ['آخرین فعالیت', device.last_seen_fa],
-    ['آخرین فرمان', device.last_command || '—'],
+    ['State', device.presence_fa],
+    ['Network address', `${device.ip || '—'}:${device.port}`],
+    ['Signed-in user', device.user],
+    ['OS', device.os],
+    ['Architecture', device.arch],
+    ['Support level', device.profile_fa],
+    ['CPU', device.cpu_fa],
+    ['Memory', device.memory_fa],
+    ['Resolution', device.screen || '—'],
+    ['Uptime', device.uptime_fa || '—'],
+    ['Agent version', device.agent_version || '—'],
+    ['Kernel driver', device.driver_loaded ? 'loaded' : 'not loaded'],
+    ['Last seen', device.last_seen_fa],
+    ['Last command', device.last_command || '—'],
   ];
   if (device.transfer_state) {
     rows.push([
-      'انتقال فایل',
+      'File transfer',
       `${device.transfer_name} — ${device.transfer_state_fa}${
         device.transfer_active
-          ? ` (${device.transfer_percent_fa} از ${device.transfer_total_fa})`
+          ? ` (${device.transfer_percent_fa} of ${device.transfer_total_fa})`
           : device.transfer_detail
             ? ` (${device.transfer_detail})`
             : ''
@@ -375,8 +377,8 @@ function renderDetail() {
   }
   $('#detail-list').replaceChildren(...rows.flatMap(([term, value]) => [el('dt', { text: term }), el('dd', { text: value })]));
 
-  $('#approve-btn').textContent = device.authorized ? 'لغو تأیید' : 'تأیید دستگاه';
-  $('#block-btn').textContent = device.blocked ? 'رفع مسدودی' : 'مسدود کردن';
+  $('#approve-btn').textContent = device.authorized ? 'Revoke approval' : 'Approve device';
+  $('#block-btn').textContent = device.blocked ? 'Unblock' : 'Block';
   $('#rename-input').value = device.name;
   $('#student-input').value = device.student || '';
 
@@ -388,7 +390,7 @@ function renderDetail() {
     if (action === 'file') {
       // Files may be queued while the device is offline.
       button.disabled = !device.authorized;
-      button.title = device.connected ? '' : 'دستگاه آفلاین است؛ فایل در صف تحویل قرار می‌گیرد';
+      button.title = device.connected ? '' : 'Device is offline; the file is queued';
     } else if (['message', 'lock', 'inventory', 'shutdown', 'restart', 'logoff', 'watch', 'overlay', 'overlay_off', 'mute', 'unmute'].includes(action)) {
       button.disabled = !device.authorized || !device.connected;
     }
@@ -465,7 +467,7 @@ async function sendInputBatch(deviceId, seq, events) {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || 'ارسال ورودی ناموفق بود');
+    throw new Error(data.error || 'Could not send the input');
   }
 }
 
@@ -488,7 +490,7 @@ async function flushInput() {
     await sendInputBatch(deviceId, ++control.seq, events);
   } catch (error) {
     if (control.active) {
-      toast('error', `ارسال ورودی ناموفق بود: ${error.message}`);
+      toast('error', `Could not send the input: ${error.message}`);
       controlStop(true);
     }
   }
@@ -511,7 +513,7 @@ async function startControl() {
     $('#detail-preview').classList.add('is-controlling');
     $('#detail-preview').focus({ preventScroll: true });
     renderControl(device);
-    toast('success', `${view.mode_fa || 'کنترل'} آغاز شد — Escape برای پایان`);
+    toast('success', `${view.mode_fa || 'Control'} started — Escape to end`);
   } catch (error) {
     // `api` already showed the reason.
   }
@@ -524,7 +526,7 @@ async function openFileDialog() {
   const list = $('#share-list');
   if (!data.files?.length) {
     list.replaceChildren(
-      el('p', { class: 'muted small', text: 'فایلی در پوشه اشتراک نیست. فایل را در مسیر بالا قرار دهید و دوباره باز کنید.' }),
+      el('p', { class: 'muted small', text: 'No file in the share folder. Put it in the path above and reopen this dialog.' }),
     );
   } else {
     list.replaceChildren(
@@ -539,13 +541,13 @@ async function openFileDialog() {
             { class: 'share-actions' },
             el('button', {
               class: 'btn btn-sm btn-primary',
-              text: 'این دستگاه',
+              text: 'This device',
               onclick: () => sendSharedFile(file.name),
             }),
             state.checked.size
               ? el('button', {
                   class: 'btn btn-sm',
-                  text: `به ${fa(state.checked.size)} انتخاب‌شده`,
+                  text: `to ${fa(state.checked.size)} selected`,
                   onclick: () => sendSharedGroup(file.name),
                 })
               : null,
@@ -563,9 +565,9 @@ async function sendSharedGroup(name) {
   try {
     const result = await api('/api/group/share', { name, ids });
     $('#file-dialog').close();
-    const parts = [`${fa(result.sent || 0)} ارسال`, `${fa(result.queued || 0)} در صف`];
-    if (result.failed) parts.push(`${fa(result.failed)} ناموفق`);
-    toast(result.failed ? 'warning' : 'success', `«${name}» — ${parts.join('، ')}`);
+    const parts = [`${fa(result.sent || 0)} sent`, `${fa(result.queued || 0)} queued`];
+    if (result.failed) parts.push(`${fa(result.failed)} failed`);
+    toast(result.failed ? 'warning' : 'success', `"${name}" — ${parts.join(', ')}`);
   } catch (error) {
     // `api` already reported the reason.
   }
@@ -577,7 +579,7 @@ async function sendSharedFile(name) {
   try {
     await api(`/api/device/${id}/share`, { name });
     $('#file-dialog').close();
-    toast('success', `ارسال «${name}» آغاز شد`);
+    toast('success', `Sending "${name}"`);
   } catch (error) {
     // `api` already reported the reason.
   }
@@ -608,7 +610,7 @@ async function controlStop(silent = false) {
   $('#detail-preview').classList.remove('is-controlling');
   const device = state.devices.get(id);
   if (device) renderControl(device);
-  if (!silent) toast('info', 'کنترل از راه دور پایان یافت');
+  if (!silent) toast('info', 'Remote control ended');
 }
 
 function previewPoint(event) {
@@ -727,8 +729,8 @@ function renderControl(device) {
   $('#control-mode').disabled = active;
   $('#control-hint').hidden = !active;
   $('#control-state').textContent = active
-    ? `${device.control_mode_fa || 'در حال کنترل'} — پاسخ ${device.control_rtt_fa || '—'}`
-    : 'کنترل از راه دور';
+    ? `${device.control_mode_fa || 'In control'} — reply ${device.control_rtt_fa || '—'}`
+    : 'Remote control';
   $('#detail-preview').classList.toggle('is-controlling', active);
 }
 
@@ -740,13 +742,15 @@ function renderAll() {
   renderAbout(state.snapshot);
   renderClassrooms(state.snapshot);
   renderDetail();
-  const code = state.snapshot.enrollment_code || 'غیرفعال';
+  const code = state.snapshot.enrollment_code || 'off';
   $('#enroll-code').textContent = code;
   $('#enroll-code-top').textContent = code;
   $('#empty-code').textContent = code;
   $('#discovery-pill').className = `pill ${state.snapshot.network.discovery_enabled ? 'is-on' : 'is-off'}`;
-  $('#discovery-text').textContent = state.snapshot.network.discovery_enabled ? 'کشف خودکار فعال' : 'کشف خودکار غیرفعال';
-  $('#clock-date').textContent = state.snapshot.now_fa;
+  $('#discovery-text').textContent = state.snapshot.network.discovery_enabled ? 'Discovery on' : 'Discovery off';
+  $('#clock-date').textContent = new Date().toLocaleDateString('en-GB', {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+  });
   renderBroadcast(state.snapshot.broadcast);
   renderTargets();
   const autoPill = $('#auto-pill');
@@ -758,12 +762,12 @@ function renderBroadcast(broadcast) {
   const button = $('#broadcast-toggle');
   const pill = $('#broadcast-pill');
   const active = Boolean(broadcast.active);
-  button.textContent = active ? 'پایان پخش' : 'پخش صفحه';
+  button.textContent = active ? 'Stop broadcast' : 'Broadcast';
   button.classList.toggle('is-live', active);
   pill.className = `pill ${active ? 'is-on' : 'is-off'}`;
   $('#broadcast-text').textContent = active
-    ? `پخش فعال — ${broadcast.viewers} دستگاه`
-    : 'پخش غیرفعال';
+    ? `Broadcasting — ${broadcast.viewers} devices`
+    : 'Broadcast off';
 }
 
 async function toggleBroadcast() {
@@ -773,9 +777,9 @@ async function toggleBroadcast() {
     const result = await api('/api/broadcast', { active });
     if (state.snapshot) state.snapshot.broadcast = result;
     renderBroadcast(result);
-    toast('success', active ? 'پخش صفحه استاد آغاز شد' : 'پخش صفحه استاد پایان یافت');
+    toast('success', active ? 'Broadcast started' : 'Broadcast ended');
   } catch (error) {
-    toast('error', `پخش صفحه ناموفق بود: ${error.message}`);
+    toast('error', `Broadcast failed: ${error.message}`);
   }
 }
 
@@ -868,11 +872,11 @@ async function runCommand(command, extra = {}) {
   if (!id) return;
   const device = state.devices.get(id);
   const labels = {
-    overlay: ['قفل کلاس', 'صفحه این دستگاه با یک پوشش تمام‌صفحه پوشانده می‌شود. ادامه می‌دهید؟'],
-    lock: ['قفل صفحه', 'صفحه این دستگاه قفل می‌شود. ادامه می‌دهید؟'],
-    shutdown: ['خاموش کردن دستگاه', 'این رایانه خاموش می‌شود و کار دانش‌آموز از دست می‌رود. ادامه می‌دهید؟'],
-    restart: ['راه‌اندازی مجدد', 'این رایانه راه‌اندازی مجدد می‌شود. ادامه می‌دهید؟'],
-    logoff: ['خروج کاربر', 'کاربر از سیستم خارج می‌شود. ادامه می‌دهید؟'],
+    overlay: ['Class lock', 'A full-screen overlay covers this device. Continue?'],
+    lock: ['Lock screen', 'This device is locked. Continue?'],
+    shutdown: ['Shut down', 'This computer shuts down and unsaved student work is lost. Continue?'],
+    restart: ['Restart', 'This computer restarts. Continue?'],
+    logoff: ['Sign out', 'The user is signed out. Continue?'],
   };
   if (labels[command]) {
     const [title, text] = labels[command];
@@ -903,45 +907,45 @@ function renderTargets() {
   const checked = groupTargets().length;
   const total = [...state.devices.values()].filter((device) => device.authorized && device.connected).length;
   label.textContent = state.checked.size
-    ? `انتخاب‌شده: ${fa(checked)} دستگاه`
-    : `همه دستگاه‌های متصل (${fa(total)})`;
+    ? `Selected: ${fa(checked)} devices`
+    : `All connected devices (${fa(total)})`;
 }
 
 async function groupCommand(command, extra = {}, confirmInfo = null) {
   const ids = groupTargets();
   if (!ids.length) {
-    toast('warning', 'هیچ دستگاه متصل و مجازی وجود ندارد');
+    toast('warning', 'No connected or virtual device');
     return;
   }
   if (confirmInfo) {
-    const ok = await confirmAction(confirmInfo[0], `${confirmInfo[1]}\n\nدستگاه‌ها: ${fa(ids.length)}`);
+    const ok = await confirmAction(confirmInfo[0], `${confirmInfo[1]}\n\nDevices: ${fa(ids.length)}`);
     if (!ok) return;
   }
   try {
     const result = await api('/api/group/command', { ids, command, ...extra });
     toast(
       result.failed ? 'warning' : 'success',
-      `فرمان برای ${fa(result.sent)} دستگاه ارسال شد${result.failed ? `، ${fa(result.failed)} دستگاه ناموفق` : ''}`,
+      `Command sent to ${fa(result.sent)} devices${result.failed ? `, ${fa(result.failed)} failed` : ''}`,
     );
   } catch (error) {
-    toast('error', `اجرای گروهی ناموفق بود: ${error.message}`);
+    toast('error', `The bulk command failed: ${error.message}`);
   }
 }
 
 async function watchAll() {
   const ids = groupTargets();
   if (!ids.length) {
-    toast('warning', 'هیچ دستگاه متصل و مجازی وجود ندارد');
+    toast('warning', 'No connected or virtual device');
     return;
   }
   for (const id of ids) {
     await api(`/api/device/${id}/watch`, { width: 400, fps: 1, quality: 45 }).catch(() => {});
   }
-  toast('success', `درخواست پایش برای ${fa(ids.length)} دستگاه ارسال شد`);
+  toast('success', `Viewing requested on ${fa(ids.length)} devices`);
 }
 
 async function removeClassroom(id) {
-  const ok = await confirmAction('حذف کلاس', 'این کلاس حذف می‌شود و دستگاه‌های آن بدون کلاس می‌مانند. ادامه می‌دهید؟');
+  const ok = await confirmAction('Delete class', 'The class is deleted and its devices are left without one. Continue?');
   if (!ok) return;
   await api(`/api/classrooms/${id}`, undefined, 'DELETE').catch(() => {});
 }
@@ -974,11 +978,11 @@ function switchView(view) {
     button.classList.toggle('is-active', button.dataset.view === view);
   }
   const titles = {
-    dashboard: ['داشبورد', 'وضعیت زنده رایانه‌های کلاس'],
-    devices: ['دستگاه‌ها', 'نمای جدولی همه دستگاه‌های شناسایی‌شده'],
-    classrooms: ['کلاس‌ها', 'گروه‌بندی دستگاه‌ها برای هر درس'],
-    events: ['رویدادها', 'گزارش تغییرناپذیر اقدامات مدیریتی'],
-    about: ['درباره', 'شناسنامه نرم‌افزار و وضعیت سامانه'],
+    dashboard: ['Dashboard', 'Live state of the class computers'],
+    devices: ['Devices', 'Every discovered device in a table'],
+    classrooms: ['Classes', 'Group devices per lesson'],
+    events: ['Events', 'Append-only log of management actions'],
+    about: ['About', 'Credits and system state'],
   };
   const [title, subtitle] = titles[view] || titles.dashboard;
   $('#page-title').textContent = title;
@@ -1016,10 +1020,10 @@ async function loadAudit() {
       ),
     );
     const badge = $('#audit-status');
-    badge.textContent = data.chain_ok ? `زنجیره سالم — ${fa(data.entries_total)} رویداد` : 'زنجیره رویدادها دست‌کاری شده است';
+    badge.textContent = data.chain_ok ? `Chain intact — ${fa(data.entries_total)} events` : 'The audit chain has been tampered with';
     badge.className = `badge ${data.chain_ok ? 'ok' : 'bad'}`;
   } catch (error) {
-    $('#audit-status').textContent = 'خطا در خواندن گزارش';
+    $('#audit-status').textContent = 'Could not read the audit log';
   }
 }
 
@@ -1042,7 +1046,7 @@ function connectEvents() {
   });
   source.onerror = () => {
     $('#discovery-pill').classList.add('is-off');
-    $('#discovery-text').textContent = 'اتصال به کنسول قطع شد';
+    $('#discovery-text').textContent = 'Lost the console connection';
   };
 }
 
@@ -1071,17 +1075,17 @@ function bindUi() {
   });
   $('#lock-class').addEventListener('click', () =>
     groupCommand('overlay', {}, [
-      'قفل کلاس',
-      'یک پوشش تمام‌صفحه روی دستگاه‌های انتخاب‌شده نمایش داده می‌شود. دانش‌آموز تأییدی نمی‌بیند. ادامه می‌دهید؟',
+      'Class lock',
+      'A full-screen overlay covers the selected devices. The student sees no prompt. Continue?',
     ]),
   );
   $('#unlock-class').addEventListener('click', () => groupCommand('overlay_off'));
   $('#group-watch').addEventListener('click', watchAll);
   $('#group-shutdown').addEventListener('click', () =>
-    groupCommand('shutdown', {}, ['خاموش کردن گروهی', 'دستگاه‌های انتخاب‌شده خاموش می‌شوند. ادامه می‌دهید؟']),
+    groupCommand('shutdown', {}, ['Shut down all', 'The selected devices shut down. Continue?']),
   );
   $('#group-restart').addEventListener('click', () =>
-    groupCommand('restart', {}, ['راه‌اندازی مجدد گروهی', 'دستگاه‌های انتخاب‌شده راه‌اندازی مجدد می‌شوند. ادامه می‌دهید؟']),
+    groupCommand('restart', {}, ['Restart all', 'The selected devices restart. Continue?']),
   );
   $('#group-message').addEventListener('click', () => {
     $('#group-message-text').value = '';
@@ -1093,7 +1097,7 @@ function bindUi() {
       event.preventDefault();
       return;
     }
-    await groupCommand('message', { title: 'پیام استاد', body: text, timeout_secs: 30 });
+    await groupCommand('message', { title: 'Teacher message', body: text, timeout_secs: 30 });
   });
   $('#select-all').addEventListener('change', (event) => {
     for (const device of visibleDevices()) {
@@ -1127,10 +1131,10 @@ function bindUi() {
   document.addEventListener('keydown', onKeyDown);
   document.addEventListener('keyup', onKeyUp);
   $('#rotate-code').addEventListener('click', async () => {
-    const ok = await confirmAction('صدور کد ثبت جدید', 'کد قبلی دیگر کار نمی‌کند. دستگاه‌های ثبت‌شده تحت تأثیر نیستند. ادامه می‌دهید؟');
+    const ok = await confirmAction('New class code', 'The old code stops working. Enrolled devices are not affected. Continue?');
     if (!ok) return;
     const result = await api('/api/enrollment/rotate').catch(() => null);
-    if (result?.code) toast('success', `کد ثبت جدید: ${result.code}`);
+    if (result?.code) toast('success', `New class code: ${result.code}`);
   });
 
   for (const button of document.querySelectorAll('.detail-actions .btn[data-action]')) {
@@ -1149,7 +1153,7 @@ function bindUi() {
         await setAuthorized(id, !device.authorized);
       } else if (action === 'block') {
         const device = state.devices.get(id);
-        const ok = await confirmAction(device.blocked ? 'رفع مسدودی' : 'مسدود کردن دستگاه', 'دستگاه مسدود شده نه پایش می‌شود و نه فرمان می‌گیرد. ادامه می‌دهید؟');
+        const ok = await confirmAction(device.blocked ? 'Unblock' : 'Block device', 'A blocked device is neither viewed nor controlled. Continue?');
         if (!ok) return;
         await api(`/api/device/${id}/block`, { authorized: !device.blocked }).catch(() => {});
       } else {
@@ -1187,7 +1191,7 @@ function bindUi() {
       event.preventDefault();
       return;
     }
-    await runCommand('message', { title: 'پیام استاد', body: text, timeout_secs: 30 });
+    await runCommand('message', { title: 'Teacher message', body: text, timeout_secs: 30 });
   });
 
   document.addEventListener('keydown', (event) => {

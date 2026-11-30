@@ -1,173 +1,169 @@
-# راهنمای نصب — NetSupp Classroom
+# Installation guide — NetSupp Classroom
 
-این سند نصب نسخه `0.2.0` را با نصب‌کننده بومی `netsupp-setup.exe` توصیف می‌کند:
-بدون PowerShell، بدون cmd و بدون هیچ پنجره کنسول، و مرزهای محافظت نسخه دانش‌آموز را
-صریح می‌گوید.
+This document describes installing release `1.5.0` with the native installer
+`netsupp-setup.exe`: no PowerShell, no cmd, no console window at any point — and it states the
+boundaries of the student-side protection plainly.
 
-> پیش‌نیازها: ویندوز ۷/۸/۱۰/۱۱ (x64 آزمون‌شده)، دسترسی مدیر، و WebView2 Runtime
-> برای پنجره کنسول استاد (روی ویندوز ۱۱ معمولاً از پیش نصب است؛ کنسول در حالت
-> headless بدون آن هم کار می‌کند).
+> Prerequisites: Windows 7/8/10/11 (x64 tested), administrator rights, and a Direct3D 11.1 capable
+> GPU for the teacher console window (the console also runs headless without any window).
 
 ---
 
-## ۱. ساخت بسته نصب
+## 1. Building the install package
 
-خروجی‌ها:
+Outputs:
 
-| مسیر | توضیح |
+| Path | What it is |
 |---|---|
-| `dist\NetSuppClassroom-Setup.exe` | فایل نصب تک‌فایلی (خوداستخراج، ساخته‌شده با IExpress) |
-| `dist\NetSupp-Setup-0.2.0\` | همان بسته به‌صورت پوشه (`netsupp-setup.exe` برای اجرا) |
-| `dist\NetSupp-Setup-0.2.0.zip` | نسخه فشرده برای توزیع در شبکه |
+| `dist\NetSuppClassroom-Setup.exe` | single-file installer (self-extracting, built with IExpress) |
+| `dist\NetSupp-Setup-1.5.0\` | the same package as a folder (`netsupp-setup.exe` to run) |
+| `dist\NetSupp-Setup-1.5.0.zip` | zipped for network distribution |
 
-هیچ‌کدام امضای کد ندارند؛ ویندوز ممکن است هشدار SmartScreen نشان دهد. برای استقرار
-گسترده، فایل را با گواهی سازمان امضا کنید.
-
----
-
-## ۲. نصب با جادوگر (انتخاب نقش)
-
-روی رایانه هدف `NetSuppClassroom-Setup.exe` یا `netsupp-setup.exe` را اجرا کنید.
-ویندوز مستقیماً درخواست دسترسی مدیر می‌دهد (UAC)؛ هیچ پنجره PowerShell یا cmd باز
-نمی‌شود. جادوگر فارسی با نشان **دانشگاه ملی مهارت** باز می‌شود و نقش را می‌پرسد:
-
-### ۲٫۱ نقش «استاد»
-
-* `netsupp-console.exe` در `%ProgramFiles%\NetSupp` کپی می‌شود.
-* میان‌بر روی میزکار عمومی و منوی شروع ساخته می‌شود.
-* قاعده فایروال ورودی UDP 47823 برای کشف دستگاه‌ها اضافه می‌شود.
-* در «برنامه‌ها و ویژگی‌ها» ثبت می‌شود تا حذف استاندارد ممکن باشد.
-
-پوشه داده کنسول `%LOCALAPPDATA%\NetSupp\Console` است و شامل `console.db`،
-`identity.bin`، `console.json` و `audit.jsonl` می‌شود. سرور محلی فقط روی
-`127.0.0.1:47830` گوش می‌دهد و **نباید در فایروال باز شود**.
-
-### ۲٫۲ نقش «دانش‌آموز»
-
-1. `netsupp-agent.exe` و `netsupp.ico` در `%ProgramFiles%\NetSupp` کپی می‌شوند.
-2. پوشه داده `%ProgramData%\NetSupp` ساخته می‌شود و کاربران اجازه نوشتن روی آن
-   می‌گیرند (هویت، گزارش‌ها و سنجاق کنسول).
-3. `agent.json` با کد ثبت شش‌نویسی، نام دستگاه و
-   `activity_notifications = false` نوشته می‌شود. **کد ثبت همان مجوز است:** دستگاه
-   پس از اثبات کد، بدون هیچ کلیک تأییدی به کلاس اضافه می‌شود.
-4. قواعد فایروال: UDP 47823 (کشف) و TCP 47824 (نشست).
-5. میان‌بر شروع خودکار در `StartUp` عمومی ساخته می‌شود؛ عامل برای **هر کاربری که
-   وارد شود** در همان نشست اجرا می‌شود (ضبط صفحه و آیکون سینی فقط در نشست کاربر
-   معنا دارد).
-6. وظیفه زمان‌بندی‌شده `NetSuppWatchdog` با کاربر `SYSTEM` و شروع هنگام بوت ساخته
-   و اجرا می‌شود. این نگهبان هر ۲ ثانیه بررسی می‌کند عامل در نشست فعال زنده است یا
-   نه؛ اگر نبود، با توکن همان کاربر (`WTSQueryUserToken`) دوباره اجرایش می‌کند.
-
-پس از نصب، دانش‌آموز فقط یک آیکون در سینی سیستم می‌بیند:
-
-* منوی آیکون: «وضعیت اتصال»، «درباره برنامه»، «پوشه گزارش‌ها» — **هیچ دکمه خروجی
-  ندارد** و پنجره‌ای باز نمی‌شود که بسته شود.
-* در تمام اقدام‌های استاد (پایش، پخش صفحه، قفل کلاس، بی‌صدا، خاموشی…) هیچ پیام،
-  هشدار یا درخواست تأییدی روی صفحه دانش‌آموز ظاهر نمی‌شود. همه اقدام‌ها در
-  `audit.jsonl` همان دستگاه ثبت می‌شوند.
-* اگر دانش‌آموز عامل را از Task Manager ببندد، نگهبان سامانه‌ای آن را در چند ثانیه
-  دوباره اجرا می‌کند.
+None of them is code-signed; Windows may show a SmartScreen warning. For wide deployment, sign the
+file with your organisation's certificate.
 
 ---
 
-## ۳. نصب بی‌صدا (تصویرسازی آزمایشگاه)
+## 2. Installing with the wizard (role choice)
+
+Run `NetSuppClassroom-Setup.exe` or `netsupp-setup.exe` on the target computer. Windows asks for
+administrator rights directly (UAC); no PowerShell or cmd window opens. The wizard opens with the
+**National University of Skills** mark and asks for the role:
+
+### 2.1 Teacher role
+
+* `netsupp-console.exe` is copied to `%ProgramFiles%\NetSupp`.
+* A shortcut is created on the public Desktop and in the Start menu.
+* An inbound UDP 47823 firewall rule is added for device discovery.
+* The program is registered in Apps & features so a standard uninstall works.
+
+The console data folder is `%LOCALAPPDATA%\NetSupp\Console` and holds `console.db`, `identity.bin`,
+`console.json` and `audit.jsonl`. The local server listens on `127.0.0.1:47830` only and **must not
+be opened in the firewall**.
+
+### 2.2 Student role
+
+1. `netsupp-agent.exe` and `netsupp.ico` are copied to `%ProgramFiles%\NetSupp`.
+2. The data folder `%ProgramData%\NetSupp` is created and users are granted write access (identity,
+   logs and the console pin).
+3. `agent.json` is written with the six-character class code, the device name and
+   `activity_notifications = false`. **The class code is the permission:** once the device proves
+   it, it joins the class with no approval click.
+4. Firewall rules: UDP 47823 (discovery) and TCP 47824 (session).
+5. An autostart shortcut is created in the public `StartUp` folder, so the agent runs in the
+   session of **every user who signs in** (screen capture and the tray icon only make sense in a
+   user session).
+6. The scheduled task `NetSuppWatchdog` is created and started as `SYSTEM` at boot. Every 2 seconds
+   it checks that the agent is alive in the active session and, if not, restarts it there with that
+   user's token (`WTSQueryUserToken`).
+
+After installation the student sees only one tray icon:
+
+* tray menu: "Connection status", "About", "Log folder" — **no exit item**, and no window that can
+  be closed.
+* During any teacher action (viewing, broadcast, class lock, mute, shut down…) no message, warning
+  or confirmation appears on the student screen. Every action lands in that device's `audit.jsonl`.
+* If a student ends the agent in Task Manager, the system watchdog restarts it within seconds.
+
+---
+
+## 3. Silent install (lab imaging)
 
 ```text
 netsupp-setup.exe --role student --code 66CSW0 --silent
 netsupp-setup.exe --role teacher --silent
 ```
 
-برای استقرار از راه دور با Group Policy یا ابزار مدیریت، همین فایل را با همان
-پارامترها اجرا کنید؛ خودش UAC را می‌خواهد و هیچ مفسر اسکریپتی در مسیر نصب نیست:
+For remote deployment with Group Policy or a management tool, run the same file with the same
+arguments; it asks for UAC itself and there is no script interpreter in the install path:
 
 ```text
-\server\netsupp\netsupp-setup.exe --role student --code 66CSW0 --silent
+\\server\netsupp\netsupp-setup.exe --role student --code 66CSW0 --silent
 ```
 
-نام دستگاه به‌صورت پیش‌فرض `COMPUTERNAME` است و بعداً از کنسول قابل تغییر است.
+The device name defaults to `COMPUTERNAME` and can be changed from the console later.
 
-نکته‌ها:
+Notes:
 
-* کد ثبت مشترک است؛ یک کد برای همه دستگاه‌های یک کلاس کافی است و هر دستگاه پس از
-  ثبت، کد را از `agent.json` پاک می‌کند.
-* پس از استقرار، کد را از کنسول بچرخانید (`netsupp-console rotate-code`).
-* نصب مجدد روی دستگاهی که قبلاً ثبت شده، سنجاق کنسول را حفظ می‌کند.
+* The class code is shared; one code covers every device in a class, and each device clears it from
+  `agent.json` after enrolling.
+* After deployment, rotate the code from the console (`netsupp-console rotate-code`).
+* Reinstalling on a device that already enrolled keeps the console pin.
 
 ---
 
-## ۴. حذف
+## 4. Uninstalling
 
 ```text
-netsupp-setup.exe --uninstall                  # پرسش: داده‌ها هم پاک شوند؟
+netsupp-setup.exe --uninstall                  # asks: delete the data too?
 netsupp-setup.exe --uninstall --purge --silent
 ```
 
-از «برنامه‌ها و ویژگی‌ها» هم می‌توان حذف کرد؛ همان نصب‌کننده با `--uninstall` اجرا
-می‌شود.
+Apps & features also works: it runs the same installer with `--uninstall`.
 
-حذف، وظیفه نگهبان، میان‌برها، قواعد فایروال و کلید «برنامه‌ها و ویژگی‌ها» را برمی‌دارد.
-دانش‌آموز عادی نمی‌تواند حذف کند چون هر دو مسیر به دسترسی مدیر نیاز دارند.
+Uninstalling removes the watchdog task, the shortcuts, the firewall rules and the Apps & features
+entry. A standard student cannot uninstall, because both paths need administrator rights.
 
 ---
 
-## ۵. ارتقا
+## 5. Upgrading
 
 ```text
 netsupp-setup.exe --role student --code <CODE> --silent
 ```
 
-فایل‌ها جایگزین می‌شوند؛ پوشه داده، هویت و سنجاق دست‌نخورده می‌مانند، بنابراین
-دستگاه بدون کد جدید دوباره وصل می‌شود. اگر پوشه داده پاک شود، ثبت مجدد لازم است.
+Files are replaced; the data folder, identity and pin stay untouched, so the device reconnects
+without a new code. Deleting the data folder forces re-enrollment.
 
 ---
 
-## ۶. فایروال
+## 6. Firewall
 
-نصب‌کننده قاعده‌ها را با `netsh` و به‌صورت نامرئی می‌سازد. اگر نصب دستی انجام می‌دهید:
+The installer creates the rules with `netsh`, invisibly. For a manual install:
 
 ```powershell
-# دانش‌آموز (ورودی)
+# student (inbound)
 New-NetFirewallRule -DisplayName "NetSupp Agent Discovery" -Direction Inbound `
   -Protocol UDP -LocalPort 47823 -Action Allow -Profile Domain,Private
 New-NetFirewallRule -DisplayName "NetSupp Agent Session" -Direction Inbound `
   -Protocol TCP -LocalPort 47824 -Action Allow -Profile Domain,Private
 ```
 
-پروفایل `Public` را باز نکنید.
+Do not open the `Public` profile.
 
 ---
 
-## ۷. بررسی سلامت پس از نصب
+## 7. Health check after installation
 
-1. `netsupp-console.exe diagnostics` → سطح سازگاری و وضعیت شبکه.
-2. در داشبورد، دستگاه باید حداکثر در ۱۵ ثانیه ظاهر شود و **بدون تأیید** عضو کلاس
-   باشد.
-3. تصویر بندانگشتی، CPU، حافظه، کاربر و رزولوشن نمایش داده شود.
-4. «پخش صفحه» را بزنید؛ تصویر استاد باید روی دستگاه ظاهر شود.
-5. «قفل کلاس» را بزنید و سپس «رفع قفل».
-6. `Get-Content "$env:ProgramData\NetSupp\audit.jsonl" -Tail 5` → رکوردهای
-   `command_issued` و `command_succeeded` با زنجیره سالم.
+1. `netsupp-console.exe diagnostics` → support level and network state.
+2. In the dashboard the device should appear within 15 seconds and be a class member **with no
+   approval step**.
+3. Thumbnail, CPU, memory, user and resolution should be shown.
+4. Press "Broadcast"; the teacher screen should appear on the device.
+5. Press "Class lock", then "Unlock".
+6. `Get-Content "$env:ProgramData\NetSupp\audit.jsonl" -Tail 5` → `command_issued` and
+   `command_succeeded` records with an intact chain.
 
 ```powershell
-# روی رایانه دانش‌آموز
+# on the student computer
 Get-ScheduledTask -TaskName NetSuppWatchdog | Format-List State
-Get-Process netsupp-agent | Select-Object Id, SessionId, MainWindowTitle   # بدون پنجره
+Get-Process netsupp-agent | Select-Object Id, SessionId, MainWindowTitle   # no window
 ```
 
 ---
 
-## ۸. محدودیت‌های صریح نسخه دانش‌آموز
+## 8. Explicit limits of the student build
 
-* **کاربر Administrator می‌تواند** نگهبان را متوقف کند، وظیفه را حذف کند یا درایور
-  را بارگذاری نکند. جلوگیری از مدیر محلی بدون درایور امضاشده ممکن نیست؛ ادعای
-  «غیرقابل بستن برای همه» در این نسخه نادرست است. برای دانش‌آموز با حساب استاندارد،
-  بستن عامل از Task Manager عملاً بی‌اثر است (اجرای مجدد خودکار).
-* «قفل کلاس» یک **پوشش تمام‌صفحه** است؛ دیدن میزکار و کلیک روی آن را می‌پوشاند، ولی
-  ورودی صفحه‌کلید/ماوس را در سطح سیستم مسدود نمی‌کند. مسدودسازی واقعی ورودی به
-  درایور KMDF امضاشده نیاز دارد (`DRIVER_DESIGN.md`).
-* فرمان‌های خاموشی/راه‌اندازی/خروج با مجوز کاربر اجرا می‌شوند؛ روی رایانه‌ای که
-  سیاست گروهی این حق را گرفته باشد، خطای روشن به کنسول برمی‌گردد.
-* نصب‌کننده روی همین ماشین ساخته شده و بخش‌های حساس به مسیر (نوشتن `agent.json` و
-  ساخت میان‌بر با نام فارسی) با `netsupp-setup.exe --self-test` آزمون شده است؛
-  اجرای کامل نصب (UAC، ساخت وظیفه SYSTEM و آزمون با حساب دانش‌آموز) به دسترسی
-  مدیر و یک حساب دوم نیاز دارد و در این نسخه انجام نشده است.
+* **A local administrator can** stop the watchdog, delete the task or refuse to load a driver.
+  Preventing a local admin without a signed driver is impossible; claiming "nobody can close it" in
+  this release would be false. For a student on a standard account, ending the agent in Task
+  Manager is effectively pointless (it restarts automatically).
+* "Class lock" is a **full-screen overlay**: it covers the desktop and clicks on it, but it does not
+  block keyboard/mouse input at the system level. Real input blocking needs a signed KMDF driver
+  (`DRIVER_DESIGN.md`).
+* Shut down/restart/sign out run with the user's privilege; on a computer where Group Policy
+  removed that right, a clear error returns to the console.
+* The installer was built on this machine and the path-sensitive parts (writing `agent.json` and
+  creating a shortcut with the product name) were tested with `netsupp-setup.exe --self-test`; a
+  full install (UAC, creating the SYSTEM task, testing with a student account) needs administrator
+  access and a second account, and has not been done in this release.

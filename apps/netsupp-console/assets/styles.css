@@ -1,20 +1,13 @@
-/* نت‌ساپ کلاس — Persian RTL dashboard.
+/* NetSupp Classroom — dashboard, left to right.
    Design notes: a calm, high-contrast laboratory UI. Motion is limited to
    120–180 ms opacity/transform changes and is disabled entirely for users who
    prefer reduced motion, because the product targets low-end hardware. */
-
-@font-face {
-  font-family: "Vazirmatn";
-  src: url("/assets/vazirmatn.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
 
 :root {
   --radius: 14px;
   --radius-sm: 10px;
   --gap: 14px;
-  --font: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --font: "Segoe UI", Tahoma, sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
   --shadow: 0 10px 30px rgba(4, 10, 18, 0.18);
 }

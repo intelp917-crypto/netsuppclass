@@ -1,47 +1,47 @@
-# راهنمای ساخت — NetSupp Classroom
+# Build instructions — NetSupp Classroom
 
 ---
 
-## ۱. زنجیره ابزار تأییدشده
+## 1. Verified toolchain
 
-| ابزار | نسخه‌ای که این مخزن با آن ساخته و آزمون شده |
+| Tool | Version this repository was built and tested with |
 |---|---|
 | rustc | 1.99.1 |
 | cargo | 1.99.1 |
-| هدف | `x86_64-pc-windows-msvc` |
-| ویندوز | 11 build 26300 |
-| WebView2 | نصب‌شده (Evergreen) — فقط برای پنجره کنسول |
-| Visual Studio Build Tools | لازم برای MSVC linker (C++ build tools) |
-| WDK | **نصب نیست** — ساخت درایور ممکن نیست |
+| target | `x86_64-pc-windows-msvc` |
+| Windows | 11 build 26300 |
+| WebView2 | installed (Evergreen) — only for the `--web` dashboard window |
+| Visual Studio Build Tools | required for the MSVC linker (C++ build tools) |
+| WDK | **not installed** — the driver cannot be built here |
 
-نسخه‌های دیگر Rust احتمالاً کار می‌کنند ولی آزمون نشده‌اند. حداقل نسخه پیشنهادی
-Rust 1.85+ (به‌خاطر edition 2024).
+Other Rust versions probably work but are untested. The suggested minimum is Rust 1.85+
+(edition 2024).
 
 ---
 
-## ۲. ساخت
+## 2. Building
 
 ```powershell
-# کل workspace (کتابخانه‌ها + هر دو برنامه)
+# the whole workspace (libraries + both programs)
 cargo build
 
-# فقط برنامه‌ها
+# programs only
 cargo build -p netsupp-console -p netsupp-agent
 
-# نسخه تولیدی (LTO fat، strip، panic=abort) — حدود ۲٫۵ دقیقه
+# production build (LTO fat, strip, panic=abort) — about 2.5 minutes
 cargo build --release -p netsupp-console -p netsupp-agent
 ```
 
-خروجی:
+Output:
 
 ```text
-target\debug\netsupp-console.exe      (~12 MB، با نمادها)
+target\debug\netsupp-console.exe      (~12 MB, with symbols)
 target\debug\netsupp-agent.exe
-target\release\netsupp-console.exe    (~4.4 MB)
-target\release\netsupp-agent.exe      (~1.9 MB)
+target\release\netsupp-console.exe    (~4.8 MB)
+target\release\netsupp-agent.exe      (~2.1 MB)
 ```
 
-پروفایل release در `Cargo.toml` ریشه:
+The release profile in the root `Cargo.toml`:
 
 ```toml
 [profile.release]
@@ -54,77 +54,77 @@ strip = true
 
 ---
 
-## ۳. آزمون
+## 3. Testing
 
 ```powershell
-cargo test --workspace          # همه آزمون‌ها
-cargo test -p netsupp-protocol  # قالب پیام
-cargo test -p netsupp-network   # دست‌دادن/نشست (۴ آزمون یکپارچگی روی loopback)
+cargo test --workspace          # every test
+cargo test -p netsupp-protocol  # message format
+cargo test -p netsupp-network   # handshake/session (integration tests over loopback)
+powershell -ExecutionPolicy Bypass -File tools/e2e.ps1   # the end-to-end path
 ```
 
-جزئیات در `TESTING_GUIDE.md`.
+Details in `TESTING_GUIDE.md`.
 
 ---
 
-## ۴. وابستگی‌های مهم و نکات نسخه
+## 4. Key dependencies and version notes
 
-| وابستگی | نسخه | نکته |
+| Dependency | Version | Note |
 |---|---|---|
 | `tokio` | 1.x | features: rt-multi-thread, net, time, sync, io-util, signal |
-| `postcard` | 1.x | باید با `use-std` فعال شود |
-| `hkdf` / `hmac` / `sha2` | 0.12 / 0.12 / 0.10 | **باید هم‌خانواده باشند**؛ ناسازگاری نسخه باعث خطای trait می‌شود |
-| `ed25519-dalek` | 2.x | هویت بلندمدت |
-| `x25519-dalek` | 2.x | تبادل کلید گذرا |
-| `chacha20poly1305` | 0.10 | AEAD نشست |
-| `rusqlite` | 0.3x | ویژگی `bundled` — SQLite درون باینری |
-| `windows` | 0.62 | FFI؛ برخی امضاها در نسخه‌های دیگر متفاوت‌اند (پایین را ببینید) |
+| `postcard` | 1.x | must enable `use-std` |
+| `hkdf` / `hmac` / `sha2` | 0.12 / 0.12 / 0.10 | **must stay in the same family**; a mismatch breaks trait bounds |
+| `ed25519-dalek` | 2.x | long-term identity |
+| `x25519-dalek` | 2.x | ephemeral key exchange |
+| `chacha20poly1305` | 0.10 | session AEAD |
+| `rusqlite` | 0.3x | `bundled` feature — SQLite inside the binary |
+| `windows` | 0.62 | FFI; some signatures differ in other versions (below) |
 | `windows-registry` | 0.100 | `LOCAL_MACHINE.open`, `get_string`, `get_u32` |
-| `image` | 0.25 | فقط ویژگی `jpeg` |
-| `axum` | 0.8 | سرور رابط روی loopback |
-| `wry` + `tao` | 0.5x / 0.3x | پنجره WebView2 (فقط کنسول) |
-| `image`/`gdi` | — | ضبط صفحه در `netsupp-windows-compat` |
+| `image` | 0.25 | `jpeg` feature only |
+| `axum` | 0.8 | UI server on loopback |
+| `gpui` | 0.2.2 | native console window (D3D11.1) |
 
-### دام‌های نسخه `windows` 0.62 که وقت گرفتند
+### `windows` 0.62 traps that cost time
 
-* `CryptProtectData` بافر `CRYPT_INTEGER_BLOB` می‌خواهد، نه `Vec<u8>`.
-* `LoadLibraryW` آرگومان `PCWSTR` می‌گیرد.
-* `StretchBlt` مقدار `BOOL` برمی‌گرداند ⇒ `.as_bool()`.
+* `CryptProtectData` wants a `CRYPT_INTEGER_BLOB` buffer, not `Vec<u8>`.
+* `LoadLibraryW` takes a `PCWSTR` argument.
+* `StretchBlt` returns a `BOOL` ⇒ `.as_bool()`.
 * `QueryServiceStatusEx(handle, level, Option<&mut [u8]>, &mut needed)`.
 * `DrawIconEx(..., HICON, ..., DI_FLAGS)`.
-* `CURSORINFO.flags` از نوع `CURSORINFO_FLAGS` است و با `CURSOR_SHOWING` مقایسه می‌شود.
+* `CURSORINFO.flags` is `CURSORINFO_FLAGS` and is compared with `CURSOR_SHOWING`.
 
 ---
 
-## ۵. ساخت درایور (امکان‌پذیر نیست روی این ماشین)
+## 5. Building the driver (not possible on this machine)
 
 ```powershell
-# پیش‌نیاز: WDK + Visual Studio + cargo-wdk
+# prerequisites: WDK + Visual Studio + cargo-wdk
 cargo install cargo-wdk
 cd drivers\netsupp-driver
 cargo wdk build
 ```
 
-پوشه درایور عمداً از workspace ریشه **exclude** شده است تا نبودِ WDK، ساخت برنامه‌ها را
-نشکند. جزئیات و قواعد امنیتی: `DRIVER_DESIGN.md`.
+The driver folder is deliberately **excluded** from the root workspace so a missing WDK never
+breaks the programs. Details and safety rules: `DRIVER_DESIGN.md`.
 
 ---
 
-## ۶. عیب‌یابی
+## 6. Troubleshooting
 
-| خطا | علت | راه‌حل |
+| Error | Cause | Fix |
 |---|---|---|
-| `linker link.exe not found` | MSVC build tools نصب نیست | نصب «Desktop development with C++» |
-| `failed to remove ...exe: Access is denied` | برنامه در حال اجراست | ابتدا فرایند را ببندید، بعد بسازید |
-| `error: failed to select a version for netsupp-core` | نسخه‌های crate ناهماهنگ | همه crate‌ها `version.workspace = true` دارند؛ `Cargo.toml` ریشه را بررسی کنید |
-| `trait bound Hmac<Sha256>: Mac` برقرار نیست | نسخه‌های `hmac`/`sha2` ناهماهنگ | همان نسخه‌های جدول بالا |
-| پنجره کنسول باز نمی‌شود | WebView2 Runtime نیست | نصب Evergreen Runtime یا اجرا با `--headless` |
-| پورت 47830 اشغال است | نمونه دیگری از کنسول در حال اجراست | `taskkill /IM netsupp-console.exe /F` یا `http_port` را تغییر دهید |
+| `linker link.exe not found` | MSVC build tools missing | install "Desktop development with C++" |
+| `failed to remove ...exe: Access is denied` | the program is running | stop the process, then build |
+| `error: failed to select a version for netsupp-core` | inconsistent crate versions | every crate uses `version.workspace = true`; check the root `Cargo.toml` |
+| `trait bound Hmac<Sha256>: Mac` is not satisfied | mismatched `hmac`/`sha2` versions | use the versions in the table above |
+| the console window does not open | the GPU/D3D path failed | run with `--web` or `--headless` |
+| port 47830 is busy | another console instance is running | `taskkill /IM netsupp-console.exe /F` or change `http_port` |
 
 ---
 
-## ۷. پاک‌سازی
+## 7. Cleaning up
 
 ```powershell
-cargo clean                 # حذف target
-Remove-Item -Recurse .tmp   # حذف داده آزمون محلی
+cargo clean                 # remove target
+Remove-Item -Recurse .tmp   # remove local test data
 ```

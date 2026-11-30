@@ -1,61 +1,57 @@
-# پروتکل نسخه ۳ — ازسرگیری انتقال فایل
+# Protocol version 3 — file transfer resume
 
-نسخه پروتکل از **۲** به **۳** ارتقا یافت. تنها تغییر این نسخه یک پیام جدید است:
-`FileResume`. چارچوب قاب، دست‌دادن، کانال‌ها و بقیهٔ پیام‌ها در
-[`NETWORK_PROTOCOL.md`](NETWORK_PROTOCOL.md) و
-[`PROTOCOL_V2.md`](PROTOCOL_V2.md) آمده‌اند.
+The protocol moved from **2** to **3**. The only change is one new message: `FileResume`. Framing,
+handshake, channels and the other messages live in
+[`NETWORK_PROTOCOL.md`](NETWORK_PROTOCOL.md) and [`PROTOCOL_V2.md`](PROTOCOL_V2.md).
 
-## ۱. قاعده ارتقا
+## 1. Upgrade rule
 
-* `PROTOCOL_VERSION = 3` و `MIN_SUPPORTED_VERSION = 3`؛ بازهٔ پذیرش در
-  قاب‌خوان و دست‌دادن همچنان بررسی می‌شود، نه برابری.
-* نسخه‌های ۲ و ۱ در دست‌دادن با `Error 426` و پیام فارسی رد می‌شوند. دلیل
-  ارتقای اجباری: کنسول قدیمی `FileResume` را نمی‌شناسد و نشست را می‌بندد، پس
-  حالت نیمه‌سازگار معنا ندارد.
-* پیام جدید در انتهای `Message` اضافه شده و شماره‌های قبلی تغییر نکرده‌اند.
+* `PROTOCOL_VERSION = 3` and `MIN_SUPPORTED_VERSION = 3`; the reader and handshake still check a
+  range, not an equality.
+* Versions 2 and 1 are refused during the handshake with `Error 426`. The forced upgrade is
+  deliberate: an old console does not know `FileResume` and would close the session, so a
+  half-compatible mode has no meaning.
+* The new message was appended at the end of `Message`; earlier tags are unchanged.
 
-## ۲. پیام `FileResume`
+## 2. The `FileResume` message
 
 ```rust
 pub struct FileResume {
-    pub id: u64,       // همان شناسهٔ FileOffer
-    pub received: u64, // بایت‌های تأییدشده‌ای که گیرنده دارد
+    pub id: u64,       // the FileOffer id
+    pub received: u64, // verified bytes the receiver already has
 }
 ```
 
-کانال `Files`؛ پاسخ گیرنده به `FileOffer` است، درست مثل `FileAccept`.
+Files channel; it is the receiver's answer to `FileOffer`, just like `FileAccept`.
 
-قواعد:
+Rules:
 
-1. گیرنده فقط وقتی `FileResume` می‌فرستد که یک فایل نیمه‌کارهٔ **هم‌محتوا** با
-   همان `sha256` و `size` داشته باشد و پیشوند آن با هش تأیید شده باشد.
-2. `received` باید مضرب `FILE_CHUNK_SIZE` (۲۵۶KiB) و کوچک‌تر یا مساوی `size`
-   باشد. مقدار نامعتبر ⇒ فرستنده `FileAbort` می‌فرستد و انتقال «ناموفق» است.
-3. فرستنده فایل را از `received` ادامه می‌دهد؛ شمارهٔ قطعهٔ بعدی
-   `received / FILE_CHUNK_SIZE` است. اگر `received == size` باشد فقط
-   `FileComplete` می‌رود.
-4. گیرنده پس از `FileResume` منتظر قطعه‌ها می‌ماند و در پایان همان
-   `sha256` کل را بررسی می‌کند؛ هیچ بایتی دوباره فرستاده نمی‌شود.
+1. The receiver sends `FileResume` only when it holds a partial file with the **same content**
+   (`sha256` and `size` identical) and its prefix has been hash-verified.
+2. `received` must be a multiple of `FILE_CHUNK_SIZE` (256 KiB) and ≤ `size`. An invalid value ⇒
+   the sender sends `FileAbort` and the transfer is "failed".
+3. The sender continues from `received`; the next chunk index is `received / FILE_CHUNK_SIZE`. If
+   `received == size`, only `FileComplete` is sent.
+4. After `FileResume` the receiver waits for chunks and verifies the whole `sha256` at the end; not a
+   single byte is sent twice.
 
-## ۳. نگهداری پیشوند در گیرنده
+## 3. Keeping the prefix on the receiving side
 
-* داده در `<received>/.parts/<sha16>-<size>.part` و وضعیت در کنار آن
-  (`<sha16>-<size>.json`) نوشته می‌شود؛ کلید از هش و اندازه ساخته می‌شود، نه از
-  نام فایل.
-* هر ۸ قطعه یک‌بار checkpoint به‌صورت اتمی (نوشتن فایل موقت + rename) ثبت
-  می‌شود. اگر پروسه وسط کار بسته شود، بایت‌های بعد از آخرین checkpoint در
-  شروع مجدد بریده می‌شوند (هیچ بایتی که هش نشده باقی نمی‌ماند).
-* در شروع مجدد، پیشوند از دیسک بازخوانی و دوباره هش می‌شود؛ اگر طول فایل کمتر
-  از checkpoint باشد یا هش/اندازه نخواند، پیشوند دور ریخته و از صفر شروع
-  می‌شود.
-* پایان موفق یا `FileAbort` فایل موقت و checkpoint را پاک می‌کند. قطع اتصال
-  آن‌ها را **نگه می‌دارد** تا پیشنهاد بعدی از همان‌جا ادامه دهد.
-* فایل‌های نیمه‌کارهٔ قدیمی‌تر از ۲۴ ساعت در شروع عامل پاک می‌شوند.
+* Data lives in `<received>/.parts/<sha16>-<size>.part` with state beside it
+  (`<sha16>-<size>.json`); the key is built from the hash and size, never from the file name.
+* Every 8 chunks an atomic checkpoint is written (temporary file + rename). If the process is killed
+  mid-way, bytes past the last checkpoint are truncated on restart, so nothing unhashed survives.
+* On restart the prefix is re-read from disk and re-hashed; if the file is shorter than the
+  checkpoint, or the hash/size no longer reads, the prefix is discarded and the transfer starts at
+  zero.
+* A successful finish or `FileAbort` deletes the temporary file and checkpoint. A disconnect
+  **keeps** them so the next offer can resume.
+* Partial files older than 24 hours are removed when the agent starts.
 
-## ۴. آزمون
+## 4. Tests
 
-`cargo test -p netsupp-agent` شامل: دریافت دو قطعه‌ای، ازسرگیری از checkpoint،
-رد پیشوند با هش متفاوت، رد پیشوند کوتاه‌تر از checkpoint، CRC خراب، سیاست
-پسوند/حجم و عدم بازنویسی فایل قبلی. `tools/e2e.ps1` یک فایل ۱۲MiB را وسط کار
-با بستن عامل قطع می‌کند، عامل را دوباره اجرا می‌کند و تأیید می‌کند که حسابرسی
-عامل «ازسرگیری» را ثبت کرده و SHA-256 دو سر برابر است.
+`cargo test -p netsupp-agent` covers: a two-chunk receive, resume from a checkpoint, a prefix with a
+different hash refused, a prefix shorter than the checkpoint refused, a bad CRC, the extension/size
+policy and no overwrite of an existing file. `tools/e2e.ps1` cuts a 12 MiB transfer mid-flight by
+closing the agent, starts it again and confirms the agent audit records the resume and that both
+SHA-256 values match.

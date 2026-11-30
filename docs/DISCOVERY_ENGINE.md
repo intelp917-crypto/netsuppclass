@@ -1,137 +1,137 @@
-# موتور کشف خودکار — NetSupp Classroom
+# Discovery engine — NetSupp Classroom
 
-پیاده‌سازی: `crates/netsupp-discovery`. هدف: استاد بدون وارد کردن هیچ IP‌ای، همه
-رایانه‌های آزمایشگاه را ببیند — بدون اینترنت، بدون DNS، بدون سرویس ابری.
+Implementation: `crates/netsupp-discovery`. Goal: the teacher sees every computer in the lab
+without typing a single IP — no internet, no DNS, no cloud service.
 
 ---
 
-## ۱. چرا سه مکانیزم هم‌زمان
+## 1. Why three mechanisms at once
 
-| مکانیزم | جایی که لازم است |
+| Mechanism | Where it is required |
 |---|---|
-| IPv4 broadcast محدود (`255.255.255.255`) | سوییچ تخت آزمایشگاه — حالت رایج |
-| IPv4 multicast (`239.255.42.42`) | سوییچ‌هایی با IGMP snooping که broadcast storm را محدود می‌کنند |
-| ارسال به آدرس loopback | اجرای کنسول و عامل روی یک ماشین (آزمون و حالت تک‌رایانه) |
-| Probe unicast (اختیاری) | دستگاه‌هایی که اعلام دوره‌ای‌شان را از دست داده‌ایم |
+| Limited IPv4 broadcast (`255.255.255.255`) | a flat lab switch — the common case |
+| IPv4 multicast (`239.255.42.42`) | switches with IGMP snooping that limit broadcast storms |
+| Loopback send | console and agent on one machine (tests and single-computer use) |
+| Unicast probe (optional) | devices whose periodic announcement we missed |
 
-هیچ‌کدام به‌تنهایی همه‌جا کار نمی‌کند: بعضی APهای Wi-Fi جداسازی کلاینت دارند، روترها
-broadcast لایه ۲ را عبور نمی‌دهند، و پروفایل‌های فایروال ویندوز متفاوت‌اند.
+None of them works everywhere on its own: some Wi-Fi access points isolate clients, routers do
+not forward layer-2 broadcast, and Windows firewall profiles differ.
 
 ---
 
-## ۲. دو پورت، نه یکی
+## 2. Two ports, not one
 
 ```text
-عامل  ──اعلام──▶  UDP 47823 (کنسول گوش می‌دهد)
-کنسول ──کاوش───▶  UDP 47824 (عامل گوش می‌دهد)
+agent  ──announce──▶  UDP 47823 (console listens)
+console ──probe───▶   UDP 47824 (agent listens)
 ```
 
-دلیل: یک سوکت نمی‌تواند هم‌زمان «شنونده broadcast» و «پاسخ‌دهنده unicast» با معناهای
-متفاوت باشد بدون ابهام. جداکردن پورت‌ها اجازه می‌دهد هر طرف فقط همان چیزی را بشنود
-که برایش معنا دارد و فایروال هم با یک قاعده صریح باز شود.
+Reason: one socket cannot be both a "broadcast listener" and a "unicast responder" with
+different meanings without ambiguity. Separate ports let each side listen only to what concerns
+it, and the firewall opens with one explicit rule per direction.
 
 ---
 
-## ۳. قالب بسته
+## 3. Packet format
 
 ```text
 MAGIC "NSUP" | version u8 | kind u8 | postcard payload
 ```
 
-`MAX_PACKET = 1400` بایت تا داخل یک فریم اترنت جا شود (بدون قطعه‌بندی IP).
+`MAX_PACKET = 1400` bytes so it fits inside one Ethernet frame (no IP fragmentation).
 
 ```rust
 AnnouncePacket {
     version: u8, kind: Announce|Probe,
-    device_id: DeviceId,          // 16 بایت
+    device_id: DeviceId,          // 16 bytes
     display_name: String,
-    os: OsInfo,                   // نام، build، معماری
+    os: OsInfo,                   // name, build, architecture
     agent_version: String, build_number: String,
-    session_port: u16,            // پورت TCP نشست (47824)
-    enrolled: bool,               // آیا کلید کنسولی سنجاق شده است
-    capabilities: Vec<String>,    // تا رابط، دکمه‌های ناممکن را غیرفعال کند
-    nonce: [u8; 8],               // تشخیص بازپخش از سوییچ کش‌کن
+    session_port: u16,            // TCP session port (47824)
+    enrolled: bool,               // is a console key pinned
+    capabilities: Vec<String>,    // so the UI can disable impossible actions
+    nonce: [u8; 8],               // replay detection on the switch cache
     ts_unix: i64,
-    relayed: bool,                // توسط رله بین‌شبکه‌ای عبور داده شده
+    relayed: bool,                // forwarded by a cross-subnet relay
 }
 ```
 
-**اعلام‌ها احراز هویت‌شده نیستند و نباید باشند.** هر کسی می‌تواند بسته جعل کند؛
-بنابراین محتوای اعلام فقط «اشاره» است: آدرس، نام و پورت. هیچ فرمانی بر اساس اعلام
-اجرا نمی‌شود. هویت واقعی و مجوز، فقط در دست‌دادن TCP با امضای Ed25519 تأیید می‌شود.
+**Announcements are not authenticated and must not be.** Anyone can forge a packet, so the
+content is only a *hint*: address, name, port. No command ever runs because of an announcement.
+Real identity and permission are proven in the TCP handshake with an Ed25519 signature.
 
 ---
 
-## ۴. زمان‌بندی و بار شبکه
+## 4. Timing and network load
 
-| پارامتر | مقدار | دلیل |
+| Parameter | Value | Reason |
 |---|---|---|
-| بازه اعلام | ۱۵ ثانیه، با jitter ±۲۰٪ | هم‌زمانی اعلام‌ها (thundering herd) شکسته می‌شود؛ در ۵۰ دستگاه ≈ ۳ بسته/ثانیه |
-| آستانه آفلاین | ۵۰ ثانیه (≈ ۳ دوره از دست‌رفته) | تحمل دو اعلام گم‌شده بدون نمایش قطعی کاذب |
-| اندازه بسته | < ۱٫۴ کیلوبایت | یک فریم اترنت، بدون قطعه‌بندی |
-| کاوش | فقط در صورت نیاز (دستگاه ناشناخته/کهنه) | جلوگیری از ترافیک دوره‌ای بی‌مورد |
+| Announce interval | 15 s, jitter ±20% | breaks thundering herds; at 50 devices ≈ 3 packets/s |
+| Offline threshold | 50 s (≈ 3 missed periods) | tolerates two lost announcements without a false disconnect |
+| Packet size | < 1.4 KB | one Ethernet frame, no fragmentation |
+| Probing | only when needed (unknown or stale device) | avoids pointless periodic traffic |
 
-در ۱۰۰ دستگاه با بازه ۱۵ ثانیه، مجموع ترافیک کشف در حدود **۷ بسته در ثانیه و کمتر از
-۱۰ کیلوبایت بر ثانیه** است — در مقابل، یک پایش تصویری نامناسب صدها کیلوبایت بر ثانیه
-مصرف می‌کند. کشف هرگز نباید گلوگاه باشد.
-
----
-
-## ۵. جدول همتا و وضعیت‌ها
-
-`PeerTable` اعلام‌ها را با `device_id` یکی می‌کند (نه با IP)، بنابراین:
-
-* تغییر IP با DHCP همان دستگاه است، نه دستگاه جدید.
-* دو دستگاه با یک `device_id` (کلون ماشین مجازی) به‌عنوان «تکراری» علامت می‌خورند و
-  فقط یکی به‌عنوان هدف اتصال انتخاب می‌شود؛ دیگری در گزارش سازگاری هشدار می‌گیرد.
-* قطع ارتباط با گذشت `offline_after` تشخیص داده می‌شود، بدون polling: زمان‌سنج بر اساس
-  آخرین اعلام محاسبه می‌شود.
-
-وضعیت‌های نمایش‌داده‌شده به استاد: **در انتظار تأیید**، **متصل**، **قطع**، **مسدود**،
-**ناسازگار**. «در انتظار تأیید» یعنی دستگاه پیدا شده اما استاد اجازه نداده است؛ در این
-حالت هیچ داده‌ای جز نام و سیستم‌عامل از آن نمایش داده نمی‌شود و هیچ فرمانی ارسال نمی‌شود.
+At 100 devices with a 15 s interval the total discovery traffic is roughly **7 packets per second,
+under 10 KB/s** — a careless screen stream uses hundreds of KB/s. Discovery must never be the
+bottleneck.
 
 ---
 
-## ۶. چند رابط شبکه‌ای
+## 5. Peer table and states
 
-* فهرست رابط‌ها از `GetAdaptersAddresses` خوانده می‌شود (نام، IPv4/IPv6، وضعیت،
-  multicast، loopback).
-* اعلام روی همه رابط‌های فعالِ غیر-loopback ارسال می‌شود؛ یک دستگاه با دو کارت شبکه
-  (اترنت + Wi-Fi) با یک `device_id` دیده می‌شود و آدرس‌هایش ادغام می‌گردد.
-* رابط loopback جداگانه پوشش داده می‌شود تا اجرای هم‌زمان کنسول و عامل روی یک ماشین
-  کار کند (همین چیزی که آزمون سرتاسری از آن استفاده می‌کند).
-* تغییر شبکه (کابل کشیدن، تغییر Wi-Fi): سوکت اعلام دوباره ساخته می‌شود؛ خطای ارسال
-  کشنده نیست و چرخه بعدی از سر گرفته می‌شود. ⬜ اعلان رویدادی
-  `NotifyIpInterfaceChange` هنوز وصل نشده؛ تشخیص با خطای ارسال + چرخه بعدی انجام می‌شود.
+`PeerTable` keys announcements by `device_id`, not by IP, so:
 
----
+* a DHCP address change is the same device, not a new one;
+* two devices sharing one `device_id` (a cloned VM image) are flagged as duplicates and only one
+  becomes the connection target; the other raises a compatibility warning;
+* a disconnect is detected after `offline_after`, without polling: the deadline is computed from
+  the last announcement.
 
-## ۷. بین‌شبکه‌ای (VLAN/زیرشبکه)
-
-broadcast لایه ۲ از روتر عبور نمی‌کند و multicast بدون PIM هم عبور نمی‌کند. راه‌حل‌های
-پیش‌بینی‌شده:
-
-1. **رله کشف** (⬜): یک نمونه که اعلام‌ها را در یک زیرشبکه می‌شنود و با `relayed = true`
-   در زیرشبکه دیگر بازپخش می‌کند.
-2. **نقاط پایانی دستی** (⬜ در رابط، 🟡 در پیکربندی): فهرست آدرس کنسول/عامل که مستقیماً
-   probe می‌شوند.
-3. **آدرس multicast قابل تنظیم**: `multicast_group_v4` در پیکربندی، برای هم‌سویی با
-   سیاست شبکه مؤسسه.
-
-هیچ‌کدام جایگزین امنیت نیست: دستگاه کشف‌شده در زیرشبکه دیگر هم باید ثبت و تأیید شود.
+States shown to the teacher: **awaiting approval**, **online**, **offline**, **blocked**,
+**incompatible**. "Awaiting approval" means the device was found but the teacher has not allowed
+it; in that state nothing but its name and OS is shown and no command is sent.
 
 ---
 
-## ۸. عیب‌یابی
+## 6. Multiple network interfaces
 
-| نشانه | علت محتمل | بررسی |
+* The interface list comes from `GetAdaptersAddresses` (name, IPv4/IPv6, state, multicast,
+  loopback).
+* Announcements go out on every active non-loopback interface; a device with two NICs (Ethernet +
+  Wi-Fi) is seen once with one `device_id` and its addresses are merged.
+* Loopback is covered separately so a console and agent on one machine work (which is exactly
+  what the end-to-end test uses).
+* Network change (cable, Wi-Fi switch): the announcement socket is rebuilt; a send error is not
+  fatal and the next cycle retries. ⬜ The `NotifyIpInterfaceChange` event is not wired yet;
+  detection relies on the send error plus the next cycle.
+
+---
+
+## 7. Across subnets (VLAN)
+
+Layer-2 broadcast does not cross a router, and multicast needs PIM. The planned answers:
+
+1. **Discovery relay** (⬜): an instance that hears announcements on one subnet and re-emits them
+   on another with `relayed = true`.
+2. **Manual endpoints** (⬜ in the UI, 🟡 in configuration): a list of console/agent addresses to
+   probe directly.
+3. **Configurable multicast group**: `multicast_group_v4` in the configuration, to match the
+   institute's network policy.
+
+None of these replaces security: a device discovered on another subnet still has to enroll and be
+approved.
+
+---
+
+## 8. Troubleshooting
+
+| Symptom | Likely cause | Check |
 |---|---|---|
-| هیچ دستگاهی دیده نمی‌شود | فایروال ویندوز پورت UDP 47823 را می‌بندد | قاعده ورودی UDP 47823 روی پروفایل دامنه/خصوصی |
-| فقط برخی دستگاه‌ها | جداسازی کلاینت در AP یا VLAN متفاوت | آزمون با کابل روی همان سوییچ |
-| دستگاه با نام اشتباه | نام رایانه تغییر کرده و اعلام کهنه مانده | تا ۵۰ ثانیه صبر یا «به‌روزرسانی» |
-| دو دستگاه با یک نام | تصویر کلون‌شده ماشین مجازی (یک `device_id`) | نصب مجدد عامل روی یکی از آن‌ها |
-| اعلام می‌رسد ولی اتصال نمی‌شود | پورت TCP 47824 بسته است | قاعده ورودی TCP 47824 |
+| no device appears | Windows firewall closes UDP 47823 | inbound UDP 47823 rule on the domain/private profile |
+| only some devices | client isolation on the AP, or a different VLAN | test with a cable on the same switch |
+| wrong device name | computer renamed, announcement still cached | wait up to 50 s or press refresh |
+| two devices with one name | cloned VM image (same `device_id`) | reinstall the agent on one of them |
+| announcement arrives but no connection | TCP 47824 is closed | inbound TCP 47824 rule |
 
-ابزار بررسی: `netsupp-console diagnostics` (گزارش سازگاری و شبکه) و
+Diagnostic tools: `netsupp-console diagnostics` (compatibility and network report) and
 `GET /api/diagnostics`.

@@ -1,132 +1,134 @@
-# راهنمای آزمون — NetSupp Classroom
+# Testing guide — NetSupp Classroom
 
 ---
 
-## ۱. آزمون‌های خودکار موجود
+## 1. Automated tests that exist
 
 ```powershell
 cargo test --workspace
 ```
 
-| crate | چه چیزی آزمون می‌شود |
+| Crate | What is tested |
 |---|---|
-| `netsupp-core` | تقویم جلالی (تبدیل دوطرفه، سال کبیسه، مرزها)، ارقام فارسی، جداسازی LTR، پیکربندی (پیش‌فرض/رفت‌وبرگشت JSON)، شناسه‌ها |
-| `netsupp-protocol` | رفت‌وبرگشت همه پیام‌ها، رد magic نادرست، نسخه ناسازگار، طول بیش از حد، قاب ناقص |
-| `netsupp-security` | تولید/صدور/واردکردن هویت، امضا و تأیید رونوشت، HMAC کد ثبت، مقایسه زمان‌ثابت، محدودساز نرخ، ذخیره هویت |
-| `netsupp-discovery` | ساخت/تحلیل بسته، جدول همتا (به‌روزرسانی، آفلاین‌شدن، تکراری)، jitter، جمع‌آوری روی loopback |
-| `netsupp-network` | **۴ آزمون یکپارچگی واقعی** روی TCP loopback: کد نادرست، دست‌دادن کامل + فرمان، اتصال مجدد بدون کد، رد کلید تغییرکرده |
-| `netsupp-windows-compat` | تشخیص سیستم‌عامل، طبقه‌بندی سازگاری، **ضبط واقعی صفحه و تولید JPEG معتبر**، متریک‌ها، فهرست سیستم |
-| `netsupp-localization` | رشته‌های فارسی، ارقام، `ltr` |
-| `netsupp-storage` / `netsupp-audit` | طرح پایگاه داده، زنجیره هش و تشخیص دستکاری |
+| `netsupp-core` | Jalali calendar (both directions, leap years, boundaries), number formatting, LTR isolation, configuration (defaults/JSON round-trip), ids |
+| `netsupp-protocol` | round-trip for every message, bad magic, incompatible version, oversize length, truncated frame |
+| `netsupp-security` | identity generate/export/import, signature and transcript verification, enrollment-code HMAC, constant-time compare, rate limiter, identity storage |
+| `netsupp-discovery` | packet build/parse, peer table (update, offline, duplicates), jitter, loopback collection |
+| `netsupp-network` | **4 real integration tests** over TCP loopback: wrong code, full handshake + command, reconnect without a code, changed key refused |
+| `netsupp-windows-compat` | OS detection, support classification, **real screen capture producing a valid JPEG**, metrics, inventory |
+| `netsupp-localization` | the UI catalogue is English (guard test), Jalali/Persian formatting helpers |
+| `netsupp-storage` / `netsupp-audit` | database schema, hash chain and tamper detection |
 
-اجرای یک crate خاص:
+Running one crate:
 
 ```powershell
 cargo test -p netsupp-network -- --nocapture
 ```
 
-### آزمون‌های مهمی که وجود دارند و باید سبز بمانند
+### Important tests that must stay green
 
-1. `pinned_peers_reconnect_without_a_code` — تضمین می‌کند پس از ثبت، هیچ کدی لازم نیست.
-2. `changed_agent_key_is_refused` — تضمین می‌کند تعویض کلید دستگاه رد می‌شود.
-3. `agent_accepts_handshake_and_serves_a_command` — تضمین می‌کند فریم‌های AEAD در دو
-   جهت درست رمز می‌شوند (این آزمون یک باگ واقعی «هر دو طرف با کلید c2s می‌نوشتند» را
-   گرفت).
-4. ضبط صفحه واقعی — خروجی باید JPEG با magic `FF D8` و حجم معقول باشد.
+1. `pinned_peers_reconnect_without_a_code` — guarantees no code is needed after enrollment.
+2. `changed_agent_key_is_refused` — guarantees a swapped device key is rejected.
+3. `agent_accepts_handshake_and_serves_a_command` — guarantees AEAD frames are correct in both
+   directions (this test caught a real bug where both sides wrote with the `c2s` key).
+4. Real screen capture — the output must be a JPEG starting with `FF D8` and of a sane size.
+5. `user_facing_strings_are_english` — fails if Persian text reappears in the UI catalogue.
 
 ---
 
-## ۲. آزمون سرتاسری دستی (رویه‌ای که واقعاً اجرا شد)
+## 2. Manual end-to-end test (the procedure that was actually run)
 
 ```powershell
-# پاک‌سازی
+# clean slate
 Remove-Item -Recurse -Force .tmp -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force .tmp\console, .tmp\agent, .tmp\agentdata | Out-Null
 
-# کنسول
+# console
 Start-Process .\target\debug\netsupp-console.exe -ArgumentList '--headless','--config','.\.tmp\console'
 Start-Sleep 2
 $state = Invoke-RestMethod http://127.0.0.1:47830/api/state
 $code = $state.snapshot.enrollment_code
-"کد ثبت: $code"
+"Class code: $code"
 
-# عامل
-'{ "device_name": "رایانه آزمایشگاه ۱", "session_port": 47824, "data_dir": "' + (Resolve-Path .tmp\agentdata) + '" }' |
+# agent
+'{ "device_name": "Lab computer 1", "session_port": 47824, "data_dir": "' + (Resolve-Path .tmp\agentdata) + '" }' |
   Set-Content .tmp\agent\agent.json -Encoding utf8
 .\target\debug\netsupp-agent.exe --config .\.tmp\agent enroll --code $code
 Start-Process .\target\debug\netsupp-agent.exe -ArgumentList '--config','.\.tmp\agent','run'
 Start-Sleep 6
 
-# در حالت کلاس (پیش‌فرض) دستگاه خودکار پذیرفته می‌شود و این بلوک لازم نیست.
-# برای حالت تأیید دستی، `require_approval: true` را در console.json بگذارید.
+# in class mode (the default) the device is approved automatically, so this block is optional.
+# For manual approval set `require_approval: true` in console.json.
 $s = Invoke-RestMethod http://127.0.0.1:47830/api/state
 $dev = $s.snapshot.devices[0]
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47830/api/device/$($dev.id)/authorize" `
   -ContentType 'application/json' -Body '{"authorized":true}'
 Start-Sleep 5
 
-# بررسی
+# verification
 $s = Invoke-RestMethod http://127.0.0.1:47830/api/state
 $s.snapshot.devices[0] | Format-List name,presence_fa,connected,watching,cpu_fa,memory_fa,user,screen
 Invoke-WebRequest "http://127.0.0.1:47830/api/device/$($dev.id)/thumbnail" -OutFile .tmp\thumb.jpg
-(Get-Item .tmp\thumb.jpg).Length   # باید > 0 باشد (در آزمون: ~11000)
+(Get-Item .tmp\thumb.jpg).Length   # must be > 0 (about 11000 in the test run)
 ```
 
-همین مسیر به‌صورت خودکار در `tools\e2e.ps1` اجرا می‌شود (کشف، پذیرش خودکار،
-سلامت، بندانگشتی، پخش صفحه، قفل کلاس گروهی، گزارش حضور).
+The same path runs automatically in `tools\e2e.ps1` (discovery, automatic approval, health,
+thumbnail, broadcast, bulk class lock, attendance report, control, files, resume, interaction,
+exam mode).
 
-### معیارهای پذیرش این آزمون
+### Acceptance criteria for that test
 
-- [x] دستگاه بدون وارد کردن IP پیدا می‌شود (< ۷ ثانیه)
-- [x] دستگاه بدون هیچ تأییدی (اثبات کد ثبت) عضو کلاس می‌شود: `authorized = true`
-- [x] بلافاصله: `connected = true`، `watching = true`
-- [x] `cpu_fa`, `memory_fa`, `user`, `screen` پر می‌شوند
-- [x] `/thumbnail` کد ۲۰۰ با JPEG معتبر برمی‌گرداند
-- [x] پس از راه‌اندازی مجدد کنسول، دستگاه **بدون کد** دوباره وصل می‌شود
-- [x] رابط فارسی، RTL، تاریخ جلالی و ارقام فارسی درست رندر می‌شوند
-- [x] صفحه «درباره» نام توسعه‌دهنده/استاد/مؤسسه را دقیق نشان می‌دهد
-- [x] پخش صفحه استاد: `broadcast.active = true` و `viewers ≥ 1` (در E2E: ۸ فریم در ۴ ثانیه)
-- [x] قفل کلاس گروهی روی عامل اجرا و در حسابرسی هر دو طرف ثبت می‌شود
-- [x] `/api/attendance.csv` فایل CSV با BOM و سرستون‌های فارسی برمی‌گرداند
+- [x] the device is found without typing an IP (< 7 s)
+- [x] the device joins the class with no approval click (class-code proof): `authorized = true`
+- [x] immediately after: `connected = true`, `watching = true`
+- [x] `cpu_fa`, `memory_fa`, `user`, `screen` are filled in
+- [x] `/thumbnail` returns 200 with a valid JPEG
+- [x] after a console restart the device reconnects **with no code**
+- [x] the interface is English, left to right, with Latin digits everywhere
+- [x] the About view shows the developer/supervisor/institute exactly
+- [x] teacher broadcast: `broadcast.active = true` and `viewers ≥ 1` (8 frames in 4 s in E2E)
+- [x] the bulk class lock runs on the agent and is logged on both sides
+- [x] `/api/attendance.csv` returns a CSV with a BOM and the English header
+- [x] the class interaction, ticker and exam-mode timer work end to end
 
 ---
 
-## ۳. آزمون‌های امنیتی که باید اجرا شوند (و وضعیتشان)
+## 3. Security tests that should be run (and their state)
 
-| آزمون | وضعیت |
+| Test | State |
 |---|---|
-| کد ثبت نادرست | ✅ خودکار |
-| کلید تغییرکرده دستگاه | ✅ خودکار |
-| بازپخش Hello قدیمی | 🟡 طراحی پوشش می‌دهد (nonce)؛ آزمون اختصاصی ندارد |
-| پیام بدشکل/طول غلط | ✅ در `netsupp-protocol` |
-| تلاش فرمان بدون نشست احرازشده | 🟡 نشست بدون احراز ساخته نمی‌شود؛ آزمون صریح ندارد |
-| ارسال POST با Origin بیگانه (CSRF) | 🟡 پیاده‌شده (`guard_origin`)؛ آزمون خودکار ندارد |
-| مسیر فایل مخرب (عبور از پوشه) | ⬜ انتقال فایل هنوز پیاده نشده |
-| ارتقای دسترسی از طریق پروتکل | ⬜ نیازمند آزمون fuzz روی دیکودر |
-| fuzz / proptest | ⬜ فاز ۹ |
+| Wrong class code | ✅ automated |
+| Changed device key | ✅ automated |
+| Replaying an old Hello | 🟡 the design covers it (nonce); no dedicated test |
+| Malformed message / bad length | ✅ in `netsupp-protocol` |
+| Command without an authenticated session | 🟡 no session exists without auth; no explicit test |
+| POST with a foreign Origin (CSRF) | 🟡 implemented (`guard_origin`); no automated test |
+| Malicious file path (folder traversal) | ✅ unit tests in `netsupp-core` and `netsupp-agent::files` |
+| Privilege escalation through the protocol | ⬜ needs a fuzz test on the decoder |
+| fuzz / proptest | ⬜ phase 9 |
 
 ---
 
-## ۴. آزمون‌هایی که **انجام نشده‌اند** (محدودیت صریح)
+## 4. Tests that have **not** been done (explicit limits)
 
-* ❌ نصب و اجرا روی ویندوز ۷، ۸، ۸.۱، ۱۰ (فقط ویندوز ۱۱ build 26300 آزمون شد).
-* ❌ معماری x86 و ARM64 (فقط x64).
-* ❌ آزمون با ۱۰ تا ۲۰۰ دستگاه هم‌زمان.
-* ❌ آزمون گم‌شدن بسته/تأخیر/اشباع شبکه.
-* ❌ آزمون سرویس ویندوز (`install-service`) روی ماشین واقعی.
-* ❌ آزمون بارگذاری درایور (WDK موجود نیست).
-* ❌ آزمون روی سخت‌افزار ضعیف (۲ گیگ رم، HDD).
+* ❌ install and run on Windows 7, 8, 8.1, 10 (only Windows 11 build 26300 was tested).
+* ❌ x86 and ARM64 (x64 only).
+* ❌ a test with 10 to 200 simultaneous devices.
+* ❌ packet loss, latency and network saturation tests.
+* ❌ the Windows service (`install-service`) on a real machine.
+* ❌ a driver load test (no WDK).
+* ❌ a test on weak hardware (2 GB RAM, HDD).
 
-هیچ‌کدام از این‌ها «قبول‌شده» فرض نمی‌شوند؛ در `WINDOWS_COMPATIBILITY.md` و
-`ROADMAP.md` به‌عنوان کار باقی‌مانده آمده‌اند.
+None of these is assumed "accepted"; they are listed as remaining work in
+`WINDOWS_COMPATIBILITY.md` and `ROADMAP.md`.
 
 ---
 
-## ۵. قواعد آزمون برای مشارکت‌کنندگان
+## 5. Testing rules for contributors
 
-1. هر باگ رفتاری ⇒ اول یک آزمون که شکست می‌خورد، بعد اصلاح.
-2. آزمون شبکه باید روی `127.0.0.1:0` (پورت تصادفی) اجرا شود تا با نمونه‌های در حال
-   اجرا تصادم نکند.
-3. آزمون نباید به شبکه واقعی، اینترنت یا داده کاربر وابسته باشد.
-4. هر آزمون ضبط صفحه باید خروجی را اعتبارسنجی کند (magic + طول)، نه فقط «خطا نداد».
-5. آزمون‌هایی که به ویندوز واقعی نیاز دارند با `#[cfg(windows)]` محافظت شوند.
+1. Every behavioural bug ⇒ first a test that fails, then the fix.
+2. Network tests must bind `127.0.0.1:0` (a random port) so they never collide with a running
+   instance.
+3. Tests must not depend on the real network, the internet or user data.
+4. Every screen-capture test must validate the output (magic + length), not just "it did not error".
+5. Tests that need real Windows must be guarded with `#[cfg(windows)]`.

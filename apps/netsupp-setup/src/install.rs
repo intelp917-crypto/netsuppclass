@@ -123,12 +123,7 @@ fn remove_legacy_shortcuts() {
     // an earlier version must never leave two icons, one of them pointing at a
     // deleted executable (which is exactly what looked like a broken item).
     for desktop in [sys::public_dir().join("Desktop"), sys::desktop_dir(false)] {
-        for name in [
-            "NetSupp Classroom.lnk",
-            "?????? ????.lnk",
-            "NetSupp Classroom.lnk",
-            "NetSupp Classroom Agent.lnk",
-        ] {
+        for name in ["NetSupp Classroom.lnk", "NetSupp Classroom Agent.lnk"] {
             let _ = fs::remove_file(desktop.join(name));
         }
     }
@@ -136,7 +131,8 @@ fn remove_legacy_shortcuts() {
         sys::program_data().join(r"Microsoft\Windows\Start Menu\Programs"),
         sys::start_menu_dir(false),
     ] {
-        for name in ["NetSupp Classroom.lnk", "نت‌ساپ کلاس.lnk", "?????? ????.lnk"] {
+        // the Persian name is a legacy shortcut that older installs left behind
+        for name in ["NetSupp Classroom.lnk", "نت‌ساپ کلاس.lnk"] {
             let _ = fs::remove_file(programs.join(name));
         }
     }

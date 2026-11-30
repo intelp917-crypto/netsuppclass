@@ -1,72 +1,72 @@
-# درایور هسته — وضعیت و ساخت
+# Kernel driver — state and build
 
-> ⚠️ **این درایور کامپایل و آزمون نشده است.** این ماشین WDK ندارد. کد این پوشه یک
-> اسکلت مستندشده است، نه یک درایور آماده تولید. برنامه کامل بدون آن کار می‌کند.
-
----
-
-## چرا اینجا؟
-
-درایور عمداً از workspace اصلی **خارج** است (`exclude` در `Cargo.toml` ریشه) تا نبودِ
-WDK، ساخت کنسول و عامل را نشکند. تنها دلیلی که برای درایور باقی می‌ماند، اجرای سیاست
-در سطحی است که کاربر محلی نتواند دور بزند؛ همه قابلیت‌های موجود (ضبط صفحه، فرمان‌ها،
-فهرست سیستم) با APIهای مستند حالت کاربر انجام می‌شوند.
-
-تحلیل کامل و قرارداد IOCTL: [`../docs/DRIVER_DESIGN.md`](../docs/DRIVER_DESIGN.md).
+> ⚠️ **This driver has not been compiled or tested.** This machine has no WDK. The code in this
+> folder is a documented skeleton, not a production driver. The program works fully without it.
 
 ---
 
-## پیش‌نیازها
+## Why is it here?
 
-| ابزار | توضیح |
+The driver is deliberately kept **outside** the main workspace (`exclude` in the root `Cargo.toml`)
+so a missing WDK never breaks building the console and the agent. The only remaining justification
+for a driver is enforcing policy at a level a local administrator cannot bypass; every existing
+capability (screen capture, commands, system inventory) uses documented user-mode APIs.
+
+Full analysis and the IOCTL contract: [`../docs/DRIVER_DESIGN.md`](../docs/DRIVER_DESIGN.md).
+
+---
+
+## Prerequisites
+
+| Tool | Note |
 |---|---|
-| Visual Studio 2022 + Desktop C++ | کامپایلر و linker |
-| Windows Driver Kit (WDK) | نسخه هم‌خوان با Windows SDK نصب‌شده |
+| Visual Studio 2022 + Desktop C++ | compiler and linker |
+| Windows Driver Kit (WDK) | matching the installed Windows SDK |
 | `cargo-wdk` | `cargo install cargo-wdk` |
-| گواهی EV (برای توزیع) | امضای درایور؛ در حالت توسعه فقط Test Signing روی ماشین آزمایشی |
+| EV certificate (for distribution) | driver signing; during development only test signing on a test machine |
 
 ---
 
-## ساخت (روی ماشینی که WDK دارد)
+## Building (on a machine with the WDK)
 
 ```powershell
 cd drivers\netsupp-driver
-cargo wdk build            # تولید .sys
+cargo wdk build            # produces the .sys
 cargo wdk build --release
 ```
 
-نصب روی ماشین آزمایشی **فقط با Test Signing** (که Secure Boot را نیاز دارد خاموش
-کنید — برای محیط توسعه قابل قبول، برای محیط واقعی **هرگز**):
+Installing on a **test machine only with test signing** (which requires disabling Secure Boot — fine
+for development, **never** for a real environment):
 
 ```powershell
-# فقط روی ماشین آزمایشی، هرگز روی آزمایشگاه واقعی
+# test machine only, never a real lab
 bcdedit /set testsigning on
 ```
 
-توزیع واقعی باید از طریق امضای Microsoft (Attestation/WHQL) باشد تا با Secure Boot
-روشن بارگذاری شود. **هیچ نسخه‌ای از این محصول نباید نصب درایورش را مشروط به خاموش‌کردن
-Secure Boot کند.**
+Real distribution must go through Microsoft signing (Attestation/WHQL) so it loads with Secure Boot
+enabled. **No release of this product may make installing its driver conditional on disabling Secure
+Boot.**
 
 ---
 
-## قواعد امنیتی که کد درایور باید رعایت کند
+## Security rules the driver code must follow
 
-1. فقط `METHOD_BUFFERED`؛ بررسی طول ورودی/خروجی پیش از هر دسترسی.
-2. `ProbeForRead`/`ProbeForWrite` برای بافرهای حالت کاربر.
-3. حداکثر اندازه ثابت (۴ کیلوبایت)؛ بدون تخصیص پویا در مسیر IOCTL.
-4. نسخه ساختار در سر بافر؛ نسخه ناشناخته ⇒ `STATUS_INVALID_PARAMETER`.
-5. دسترسی دستگاه فقط برای SYSTEM/Administrators.
-6. آزادسازی کامل در `CLEANUP`/`CLOSE`؛ بارگذاری/برداشتن مکرر بدون نشتی.
-7. بدون hook، بدون وصله هسته، بدون دسترسی آزاد به حافظه.
+1. `METHOD_BUFFERED` only; validate input/output lengths before any access.
+2. `ProbeForRead`/`ProbeForWrite` for user-mode buffers.
+3. Fixed maximum size (4 KB); no dynamic allocation on the IOCTL path.
+4. A struct version at the head of the buffer; an unknown version ⇒ `STATUS_INVALID_PARAMETER`.
+5. Device access for SYSTEM/Administrators only.
+6. Full cleanup in `CLEANUP`/`CLOSE`; repeated load/unload without leaks.
+7. No hooks, no kernel patching, no unrestricted memory access.
 
 ---
 
-## وضعیت
+## State
 
-| مورد | وضعیت |
+| Item | State |
 |---|---|
-| اسکلت crate و قرارداد IOCTL | ✅ نوشته شده |
-| کامپایل با WDK | ⬜ |
-| آزمون بارگذاری + Driver Verifier | ⬜ |
-| امضا | ⬜ |
-| مسیر جایگزین بدون درایور در برنامه | ✅ کامل و آزمون‌شده |
+| Crate skeleton and IOCTL contract | ✅ written |
+| Compiling with the WDK | ⬜ |
+| Load test + Driver Verifier | ⬜ |
+| Signing | ⬜ |
+| Fallback path without the driver in the program | ✅ complete and tested |

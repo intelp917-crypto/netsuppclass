@@ -1,132 +1,131 @@
-# سازگاری ویندوز — NetSupp Classroom
+# Windows compatibility — NetSupp Classroom
 
-> **قاعده این سند:** هیچ نسخه‌ای «پشتیبانی‌شده» اعلام نمی‌شود مگر ساخت و اجرای واقعی
-> روی آن انجام شده باشد. آنچه آزمون نشده، «آزمون‌نشده» نوشته می‌شود، نه «پشتیبانی‌شده».
+> **Rule of this document:** no version is called "supported" unless it was built and actually run
+> there. Anything untested is written as "untested", not "supported".
 
 ---
 
-## ۱. ماتریس وضعیت
+## 1. Status matrix
 
-| سیستم‌عامل | نسخه/ساخت | معماری | پروفایل | وضعیت واقعی |
+| OS | Version/build | Architecture | Profile | Real state |
 |---|---|---|---|---|
-| Windows 11 | 22000+ (آزمون: 26300) | x64 | Modern | ✅ **ساخته و اجرا شده** (کنسول + عامل + ضبط صفحه) |
-| Windows 10 | 1809+ (17763+) | x64 | Modern | 🟡 پروفایل و مسیر کد یکسان است؛ **آزمون میدانی نشده** |
-| Windows 10 | 1507–1803 (10240–17762) | x64 | Reduced | ⬜ آزمون‌نشده |
-| Windows Server 2019/2022 | — | x64 | Modern | ⬜ آزمون‌نشده (بدون قابلیت‌های نشست تعاملی مانند ضبط صفحه در Session 0) |
-| Windows 8.1 / 8 | 6.3 / 6.2 | x86/x64 | Legacy | ⬜ آزمون‌نشده — نیازمند بسته سازگاری و WebView2 یا حالت headless |
-| Windows 7 SP1 | 6.1.7601 | x86/x64 | Legacy | ⬜ آزمون‌نشده — همان محدودیت‌ها + نبود WebView2 |
-| Windows Vista / XP | 6.0 / 5.1 | — | Unsupported | ❌ پشتیبانی نمی‌شود (TLS/رمزنگاری و APIهای لازم موجود نیست) |
-| ARM64 | — | arm64 | — | ⬜ ساخت آزمون‌نشده |
+| Windows 11 | 22000+ (tested: 26300) | x64 | Modern | ✅ **built and run** (console + agent + screen capture) |
+| Windows 10 | 1809+ (17763+) | x64 | Modern | 🟡 same profile and code path; **no field test** |
+| Windows 10 | 1507–1803 (10240–17762) | x64 | Reduced | ⬜ untested |
+| Windows Server 2019/2022 | — | x64 | Modern | ⬜ untested (no interactive-session features such as screen capture in session 0) |
+| Windows 8.1 / 8 | 6.3 / 6.2 | x86/x64 | Legacy | ⬜ untested — needs the compatibility package and either WebView2 or headless mode |
+| Windows 7 SP1 | 6.1.7601 | x86/x64 | Legacy | ⬜ untested — same limits plus no WebView2 |
+| Windows Vista / XP | 6.0 / 5.1 | — | Unsupported | ❌ not supported (missing crypto and APIs) |
+| ARM64 | — | arm64 | — | ⬜ build untested |
 
-**خلاصه صادقانه:** امروز تنها «Windows 11 x64» واقعاً آزمون شده است. ویندوز ۱۰ به‌احتمال
-زیاد کار می‌کند (همان APIها و همان مسیر کد) اما این یک استنتاج است، نه اندازه‌گیری.
+**Honest summary:** today only "Windows 11 x64" has actually been tested. Windows 10 very likely
+works (same APIs, same code path), but that is an inference, not a measurement.
 
 ---
 
-## ۲. طبقه‌بندی خودکار (کد واقعی)
+## 2. Automatic classification (real code)
 
 `netsupp_windows_compat::caps::classify(major, minor, build)`:
 
 ```rust
-(10, _) if build >= 17_763 => Modern,      // Win10 1809+، Win11، Server 2019+
+(10, _) if build >= 17_763 => Modern,      // Win10 1809+, Win11, Server 2019+
 (10, _) if build >= 10_240 => Reduced,     // Win10 RTM..1803
-(6, 1) | (6, 2) | (6, 3)   => Legacy,      // Win7 SP1، Win8، Win8.1
-_                          => Unsupported, // ویستا و قدیمی‌تر
+(6, 1) | (6, 2) | (6, 3)   => Legacy,      // Win7 SP1, Win8, Win8.1
+_                          => Unsupported, // Vista and older
 ```
 
-تشخیص نسخه با `RtlGetVersion` (نه `GetVersionEx` که در حالت سازگاری دروغ می‌گوید) و
-خواندن `CurrentBuildNumber` از رجیستری انجام می‌شود. نام نمایشی از `os_name_for`
-می‌آید: `10.0.22000+` ⇒ «Windows 11»، `10.0.x` ⇒ «Windows 10»، `6.3` ⇒ «Windows 8.1»،
-`6.2` ⇒ «Windows 8»، `6.1` ⇒ «Windows 7».
+The version is read with `RtlGetVersion` (not `GetVersionEx`, which lies under compatibility mode)
+plus `CurrentBuildNumber` from the registry. Display names come from `os_name_for`: `10.0.22000+` ⇒
+"Windows 11", `10.0.x` ⇒ "Windows 10", `6.3` ⇒ "Windows 8.1", `6.2` ⇒ "Windows 8", `6.1` ⇒
+"Windows 7".
 
 ---
 
-## ۳. قابلیت‌هایی که در زمان اجرا تشخیص داده می‌شوند
+## 3. Capabilities detected at runtime
 
-| قابلیت | روش تشخیص | استفاده امروز |
+| Capability | Detection | Used today |
 |---|---|---|
-| `gdi_screen_capture` | همیشه موجود | ✅ **استفاده می‌شود** (مسیر اصلی ضبط) |
-| `dxgi_desktop_duplication` | بررسی `dxgi.dll` + نسخه | ⬜ فقط تشخیص/گزارش |
-| `wgc_screen_capture` | بررسی `Windows.Graphics.Capture` | ⬜ فقط تشخیص |
-| `hardware_video_encode` | بررسی `mfplat.dll`/`msmpeg2vdec` | ⬜ فقط تشخیص |
-| `audio_playback` | بررسی `audioses.dll` | ⬜ فقط تشخیص |
-| `input_injection` | `SendInput` موجود | ⬜ فقط تشخیص (فاز ۴) |
-| `multicast_discovery` | ساخت سوکت multicast | ✅ استفاده می‌شود |
-| `ipv6` | وجود پشته IPv6 | 🟡 تشخیص؛ کشف IPv6 پیاده نشده |
-| `wake_on_lan` | وجود آداپتور اترنت | ⬜ تشخیص؛ ارسال بسته پیاده نشده |
+| `gdi_screen_capture` | always present | ✅ **used** (the main capture path) |
+| `dxgi_desktop_duplication` | `dxgi.dll` + version check | ⬜ detected/reported only |
+| `wgc_screen_capture` | `Windows.Graphics.Capture` check | ⬜ detected only |
+| `hardware_video_encode` | `mfplat.dll`/`msmpeg2vdec` check | ⬜ detected only |
+| `audio_playback` | `audioses.dll` check | ⬜ detected only |
+| `input_injection` | `SendInput` present | ✅ used by remote control |
+| `multicast_discovery` | multicast socket creation | ✅ used |
+| `ipv6` | IPv6 stack present | 🟡 detected; IPv6 discovery not implemented |
+| `wake_on_lan` | Ethernet adapter present | ⬜ detected; magic packet not implemented |
 
-**این جدول مهم‌ترین بخش این سند است:** «تشخیص داده می‌شود» با «استفاده می‌شود» یکی
-نیست. رابط کاربری بر اساس قابلیت‌های تشخیص‌داده‌شده دکمه‌های ناممکن را غیرفعال می‌کند،
-ولی هیچ‌جا ادعا نمی‌کند DXGI در حال استفاده است.
+**This table is the most important part of this document:** "detected" is not "used". The UI
+disables impossible actions based on detected capabilities, but never claims DXGI is in use.
 
 ---
 
-## ۴. گزارش سازگاری هر دستگاه
+## 4. Per-device compatibility report
 
-هر دستگاه در رابط، و هر دو برنامه در `GET /api/diagnostics` و
-`netsupp-console diagnostics`، گزارشی به این شکل می‌دهند:
+Every device in the UI, and both programs through `GET /api/diagnostics` and
+`netsupp-console diagnostics`, produce a report like this:
 
 ```text
-سیستم‌عامل      : Windows 11 (x86_64، build 26300)
-سطح سازگاری     : پشتیبانی کامل
-ضبط صفحه        : GDI فعال؛ DXGI شناسایی شد (استفاده نشده)
-رمزگذاری سخت‌افزاری: شناسایی شد (استفاده نشده)
-تزریق ورودی     : پشتیبانی می‌شود (پیاده‌نشده)
-کشف شبکه        : فعال (UDP 47823 / TCP 47824)
-درایور هسته     : بارگذاری نشده — امکانات پایه فعال
-سرویس عامل      : نصب نشده / در حال اجرا
+OS              : Windows 11 (x86_64, build 26300)
+Support level   : Fully supported
+Screen capture  : GDI active; DXGI detected (not used)
+Hardware encode : detected (not used)
+Input injection : supported (implemented)
+Network discovery: on (UDP 47823 / TCP 47824)
+Kernel driver   : not loaded — core features active
+Agent service   : not installed / running
 ```
 
-سطوح: **پشتیبانی کامل** (Modern) · **پشتیبانی با کارکرد کاهش‌یافته** (Reduced) ·
-**پشتیبانی قدیمی آزمایشی** (Legacy) · **پشتیبانی‌نشده** (Unsupported).
+Levels: **fully supported** (Modern) · **reduced support** (Reduced) · **legacy, experimental**
+(Legacy) · **not supported** (Unsupported).
 
 ---
 
-## ۵. محدودیت‌های واقعی هر نسخه
+## 5. Real limits per version
 
-### ویندوز ۱۰/۱۱
-* WebView2 برای پنجره کنسول لازم است (Evergreen Runtime؛ روی ۱۰/۱۱ معمولاً نصب است).
-  بدون آن، `--headless` کار می‌کند و رابط از مرورگر قابل استفاده است.
-* ضبط صفحه از نشست تعاملی کاربر انجام می‌شود؛ روی Session 0 (سرویس) دسکتاپی برای
-  ضبط وجود ندارد. اگر عامل به‌عنوان سرویس اجرا شود، ضبط باید در فرایند نشست کاربر
-  انجام شود (⬜ فاز ۹ — امروز عامل به‌صورت فرایند در نشست کاربر اجرا می‌شود).
-* UAC/UIPI: تزریق ورودی به پنجره‌های با دسترسی بالاتر از سطح عامل ممکن نیست (محدودیت
-  طراحی ویندوز، نه باگ). صفحه امن (Ctrl+Alt+Del، ورود) قابل ضبط یا کنترل نیست.
+### Windows 10/11
+* The console window needs Direct3D 11.1 (the same family as Windows 7 hardware). Without a usable
+  device it falls back to the web dashboard; `--headless` works regardless.
+* Screen capture happens in the interactive user session; in session 0 (a service) there is no
+  desktop to capture. If the agent ran as a service, capture would have to happen in the user
+  session (⬜ phase 9 — today the agent runs as a process in the user session).
+* UAC/UIPI: input cannot be injected into windows running above the agent's level (a Windows
+  design limit, not a bug). Secure desktops (Ctrl+Alt+Del, sign-in) cannot be captured or
+  controlled.
 
-### ویندوز ۸٫۱ / ۸
-* WebView2 پشتیبانی نمی‌شود ⇒ کنسول باید `--headless` + مرورگر، یا رابط بومی جایگزین
-  (⬜) استفاده کند.
-* `windows` crate بخشی از APIهای جدیدتر را ندارد؛ مسیرهای استفاده‌شده با `cfg` و
-  fallback جدا شده‌اند، اما **آزمون نشده**.
+### Windows 8.1 / 8
+* No WebView2 ⇒ the console must use `--headless` plus a browser, or a native fallback (⬜).
+* The `windows` crate lacks some newer APIs; the paths in use are isolated with `cfg` and
+  fallbacks, but **untested**.
 
-### ویندوز ۷ SP1
-* نیازمند SP1 + به‌روزرسانی‌های SHA-2 و VC++ Runtime.
-* WebView2 ندارد ⇒ همان محدودیت کنسول.
-* برخی APIهای `windows` 0.62 روی ۷ وجود ندارند؛ فراخوانی باید پویا (`LoadLibrary` +
-  `GetProcAddress`) باشد. امروز فقط `module_available` این کار را می‌کند؛ بقیه مسیرها
-  فرض می‌کنند API موجود است ⇒ **پیش از هر ادعای پشتیبانی ویندوز ۷ باید بازبینی شود**.
-
----
-
-## ۶. چند باینری، نه یک باینری جهان‌شمول
-
-تصمیم: **یک باینری x64 برای ویندوز ۱۰/۱۱** (پروفایل Modern/Reduced) و در آینده
-بسته‌های جدا برای Legacy (x86/x64) با:
-* هدف کامپایل `i686-pc-windows-msvc`،
-* مسیر ضبط فقط GDI،
-* کنسول بدون WebView2 (headless + مرورگر یا رابط بومی سبک).
-
-دلیل: یک باینری که همه‌جا کار کند، مجبور است از APIهای جدید صرف‌نظر کند یا آن‌ها را
-پویا صدا بزند و در هر مسیر داغ بررسی وجود انجام دهد. جداکردن، هم ساده‌تر است هم سریع‌تر.
+### Windows 7 SP1
+* Needs SP1 + the SHA-2 updates + the VC++ runtime.
+* No WebView2 ⇒ the same console limit.
+* Some `windows` 0.62 APIs do not exist on 7; calls would have to be dynamic (`LoadLibrary` +
+  `GetProcAddress`). Today only `module_available` does that; the rest assumes the API exists ⇒
+  **must be reviewed before any Windows 7 claim**.
 
 ---
 
-## ۷. کارهای لازم پیش از ادعای پشتیبانی هر نسخه
+## 6. Several binaries, not one universal binary
 
-- [ ] ساخت روی ویندوز ۱۰ 22H2 و اجرای آزمون سرتاسری (کنسول + عامل + ضبط).
-- [ ] ساخت x86 و آزمون روی ویندوز ۱۰ 32-bit.
-- [ ] ساخت ARM64 و آزمون روی یک دستگاه Snapdragon/VM.
-- [ ] ویندوز ۸٫۱: ساخت بسته Legacy، آزمون کشف/ثبت/ضبط، مستندسازی محدودیت‌ها.
-- [ ] ویندوز ۷ SP1: بازبینی همه فراخوانی‌های API برای بارگذاری پویا، سپس آزمون.
-- [ ] ویندوز سرور: آزمون با Session 0 و نقش سرویس.
-- [ ] به‌روزرسانی همین سند با نتایج واقعی، نه پیش‌بینی.
+Decision: **one x64 binary for Windows 10/11** (Modern/Reduced profiles), and later separate
+packages for Legacy (x86/x64) with:
+* the `i686-pc-windows-msvc` target,
+* a GDI-only capture path,
+* a console without WebView2 (headless plus browser, or a light native view).
+
+Reason: a binary that runs everywhere has to avoid newer APIs or call them dynamically and check
+existence on every hot path. Splitting is both simpler and faster.
+
+---
+
+## 7. Work required before claiming support for a version
+
+- [ ] build on Windows 10 22H2 and run the end-to-end test (console + agent + capture).
+- [ ] build x86 and test on 32-bit Windows 10.
+- [ ] build ARM64 and test on a Snapdragon device or VM.
+- [ ] Windows 8.1: build the Legacy package, test discovery/enrollment/capture, document limits.
+- [ ] Windows 7 SP1: review every API call for dynamic loading, then test.
+- [ ] Windows Server: test with session 0 and the service role.
+- [ ] update this document with real results, not predictions.

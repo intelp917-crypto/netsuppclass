@@ -1,132 +1,136 @@
-# کارایی و سنجه‌ها — NetSupp Classroom
+# Performance and measurements — NetSupp Classroom
 
-> اعداد این سند **اندازه‌گیری‌شده‌اند**، نه هدف. هر عدد با تاریخ، ساخت (debug/release) و
-> شرایط آزمون آمده است. جایی که اندازه‌گیری نشده، صریح نوشته شده است.
+> The numbers here are **measured**, not targets. Every figure carries its date, build
+> (debug/release) and test conditions. Where nothing was measured, this document says so.
 
 ---
 
-## ۱. اهداف مهندسی
+## 1. Engineering targets
 
-| مؤلفه | هدف | مبنا |
+| Component | Target | Basis |
 |---|---|---|
-| عامل، بی‌کار | < ۰٫۵٪ یک هسته | سخت‌افزار دوهسته‌ای آزمایشگاه |
-| حافظه عامل | < ۳۵ مگابایت working set | ۲ گیگ رم کل سیستم |
-| کنسول با ۱۰۰ دستگاه | رابط پاسخ‌گو، بدون بلوکه‌شدن | «ده‌ها تا صدها دستگاه» |
-| فریم بندانگشتی | < ۲۵ کیلوبایت | ۱۰۰ دستگاه × ۱ فریم/ثانیه نباید شبکه را ببندد |
-| فرمان | تأخیر < ۱۰۰ میلی‌ثانیه در LAN | بازخورد فوری استاد |
-| کشف | < ۱۰ کیلوبایت/ثانیه در ۱۰۰ دستگاه | هرگز گلوگاه نباشد |
+| agent, idle | < 0.5% of one core | two-core lab hardware |
+| agent memory | < 35 MB working set | 2 GB total RAM |
+| console with 100 devices | responsive UI, never blocking | "tens to hundreds of devices" |
+| thumbnail frame | < 25 KB | 100 devices × 1 fps must not saturate the network |
+| command | < 100 ms latency on a LAN | instant teacher feedback |
+| discovery | < 10 KB/s at 100 devices | never the bottleneck |
 
 ---
 
-## ۲. نتایج اندازه‌گیری‌شده
+## 2. Measured results
 
-### ۲٫۱ مصرف منابع (۲۵ نوامبر ۲۰۲۶)
+### 2.1 Resource use (25 November 2026)
 
-محیط: Windows 11 build 26300، ۱۲ هسته، ساخت **debug** (`cargo build`)، کنسول headless،
-یک عامل متصل، عامل در حال **ارسال تصویر ۴۰۰ پیکسلی با ۱ فریم/ثانیه** (یعنی بدترین
-حالت عادی، نه بی‌کاری کامل).
+Environment: Windows 11 build 26300, 12 cores, **debug** build (`cargo build`), headless console,
+one connected agent, the agent **streaming a 400-pixel screen at 1 fps** (the normal worst case,
+not idle).
 
-| فرایند | Working set | Private bytes | رشته‌ها | دسته‌ها | CPU در ۱۰ ثانیه |
+| Process | Working set | Private bytes | Threads | Handles | CPU over 10 s |
 |---|---|---|---|---|---|
-| `netsupp-agent` | ۲۳٫۲ MB | ۳٫۷ MB | ۹ | ۲۰۷ | ۰٫۳۴٪ یک هسته |
-| `netsupp-console` | ۱۸٫۷ MB | ۳٫۴ MB | ۶ | ۲۲۶ | ۰٫۰۷٪ یک هسته |
+| `netsupp-agent` | 23.2 MB | 3.7 MB | 9 | 207 | 0.34% of one core |
+| `netsupp-console` | 18.7 MB | 3.4 MB | 6 | 226 | 0.07% of one core |
 
-روش: `Get-Process` دو نمونه با فاصله ۱۰ ثانیه؛ CPU = (ΔCPU / ۱۰) × ۱۰۰ ÷ تعداد هسته.
-Working set شامل صفحات مشترک است؛ **private bytes معیار واقعی مصرف است** و هر دو
-فرایند زیر ۴ مگابایت هستند.
+Method: two `Get-Process` samples 10 s apart; CPU = (ΔCPU / 10) × 100 ÷ core count. Working set
+includes shared pages; **private bytes are the real measure** and both processes stay under 4 MB.
 
-### ۲٫۱٫۱ هزینه WebView2 (حالت پنجره‌ای)
+### 2.1.1 The cost of a browser engine
 
-اندازه‌گیری جداگانه روی همان ماشین با کنسول پنجره‌ای (`wry` + WebView2):
+Measured separately on the same machine with the WebView2 dashboard:
 
-| فرایند | Working set |
+| Process | Working set |
 |---|---|
-| `netsupp-console.exe` (فرایند اصلی) | ۳۰ مگابایت |
-| `msedgewebview2.exe` (سه فرایند کمکی) | ۱۳۸ + ۶۵ + ۲۰ = ~۲۲۳ مگابایت |
+| `netsupp-console.exe` (main) | 30 MB |
+| `msedgewebview2.exe` (three helpers) | 138 + 65 + 20 = ~223 MB |
 
-⇒ حالت پنجره‌ای حدود **۲۵۰ مگابایت** مصرف دارد، بیشترش متعلق به موتور WebView2 است،
-نه کد ما. این عدد با هدف «۲ گیگ رم» روی **رایانه استاد** قابل قبول است (کنسول یک نسخه
-روی ماشین استاد اجرا می‌شود)، ولی برای ماشین‌های بسیار ضعیف یا ویندوز ۷/۸ که WebView2
-ندارند، حالت `--headless` + مرورگر موجود گزینه سبک‌تری است. **این عدد باید در تصمیم
-استقرار در نظر گرفته شود؛ ادعای «کنسول سبک» در حالت پنجره‌ای درست نیست.**
+⇒ the web path costs about **250 MB**, most of it the browser engine rather than our code. That is
+acceptable on a **teacher** machine, but it is exactly why the console's own window is now native
+GPUI (Direct3D 11.1, no browser engine): the shippable window adds no engine at all. `--headless`
+plus a browser remains the light option for very weak machines and for Windows 7/8 where WebView2
+does not exist. **No claim is made that the web dashboard is light.**
 
-### ۲٫۲ اندازه باینری (release، LTO fat، strip، panic=abort)
+### 2.2 Binary size (release, LTO fat, strip, panic=abort)
 
-| فایل | اندازه |
+| File | Size |
 |---|---|
-| `netsupp-agent.exe` | **۱٫۸۵ مگابایت** |
-| `netsupp-console.exe` | **۴٫۴۳ مگابایت** |
+| `netsupp-agent.exe` | **3.99 MiB** (4,181,504 bytes) |
+| `netsupp-console.exe` | **11.28 MiB** (11,825,664 bytes) |
+| `netsupp-setup.exe` (the wizard) | **0.48 MiB** (504,320 bytes) |
+| `NetSuppClassroom-Setup.exe` (single file, IExpress) | **6.40 MiB** (6,709,248 bytes) |
+| `NetSupp-Setup-<version>.zip` (agent + console + wizard + guide) | **7.67 MiB** (8,044,163 bytes) |
 
-هیچ runtime خارجی لازم نیست (بدون .NET/Electron/Java). WebView2 فقط برای پنجره کنسول
-است و روی ویندوز ۱۰/۱۱ از پیش نصب است؛ حالت headless به آن نیازی ندارد.
+The console is the largest binary because it links the GPUI/Direct3D window stack and the WebView2
+path; the agent, which runs on every student machine, stays near 4 MiB.
 
-### ۲٫۳ پهنای باند تصویر
+No external runtime is required (no .NET, Electron or Java). The console window draws with GPUI on
+top of the OS's Direct3D 11.
 
-| حالت | رزولوشن ارسالی | نرخ | کیفیت | اندازه فریم مشاهده‌شده |
+### 2.3 Image bandwidth
+
+| Mode | Sent resolution | Rate | Quality | Observed frame size |
 |---|---|---|---|---|
-| بندانگشتی شبکه | ۴۰۰ px | ۱ fps | ۴۵ | **~۱۱ کیلوبایت** (مبدأ 1920×1080) |
-| پایش دقیق | ۱۲۸۰ px | ۶ fps | ۷۰ | اندازه‌گیری نشده |
+| Network thumbnail | 400 px | 1 fps | 45 | **~11 KB** (source 1920×1080) |
+| Detailed view | 1280 px | 6 fps | 70 | not measured |
 
-⇒ برای ۳۰ دستگاه در حالت بندانگشتی: حدود **۳۳۰ کیلوبایت بر ثانیه** مجموع — روی
-اترنت ۱۰۰ مگابیتی یا Wi-Fi معمولی قابل تحمل، و به همین دلیل بندانگشتی‌ها کم‌نرخ و
-کوچک‌اند و کیفیت فقط برای دستگاه انتخاب‌شده بالا می‌رود.
+⇒ 30 devices at thumbnail rate is roughly **330 KB/s** in total — tolerable on 100 Mbit Ethernet or
+ordinary Wi-Fi, which is exactly why thumbnails are small and slow and quality is raised only for
+the selected device.
 
-### ۲٫۴ زمان‌ها
+### 2.4 Timings
 
-| رویداد | مشاهده |
+| Event | Observed |
 |---|---|
-| راه‌اندازی کنسول تا پاسخ `/api/state` | ≈ ۱ ثانیه (debug) |
-| کشف عامل پس از اجرا | < ۷ ثانیه (چرخه اعلام ۱۵ ثانیه‌ای با اعلام اولیه فوری) |
-| ثبت + اتصال نشست | < ۱ ثانیه پس از تأیید |
-| اتصال مجدد پس از راه‌اندازی مجدد کنسول | خودکار، بدون کد، < ۱۰ ثانیه |
-| نخستین فریم تصویر پس از تأیید | ≈ ۱ ثانیه |
+| console start until `/api/state` answers | ≈ 1 s (debug) |
+| agent discovery after launch | < 7 s (15 s announce cycle, immediate first announce) |
+| enrollment + session connect | < 1 s after approval |
+| reconnect after a console restart | automatic, no code, < 10 s |
+| first screen frame after approval | ≈ 1 s |
 
 ---
 
-## ۳. آنچه اندازه‌گیری **نشده** است
+## 3. What has **not** been measured
 
-صداقت مهم‌تر از عدد است:
+Honesty beats a nice number:
 
-* ❌ مصرف در ساخت **release** (باید کمتر باشد؛ اندازه‌گیری نشده).
-* ❌ آزمون با ۱۰/۳۰/۵۰/۱۰۰/۲۰۰ دستگاه — نیازمند ماشین‌های مجازی متعدد یا شبیه‌ساز
-  عامل که هنوز نوشته نشده.
-* ❌ آزمون روی سخت‌افزار ضعیف (دوهسته‌ای، ۲ گیگ رم، HDD).
-* ❌ تأخیر فرمان در LAN واقعی با سوییچ و Wi-Fi (فقط loopback سنجیده شد).
-* ❌ نرخ فریم پایش دقیق و پهنای باند آن.
-* ❌ آزمون گم‌شدن بسته، تأخیر بالا و اشباع شبکه.
+* ❌ resource use in a **release** build (it should be lower; not measured).
+* ❌ tests with 10/30/50/100/200 devices — they need many VMs or a simulated agent that does not
+  exist yet.
+* ❌ tests on weak hardware (two cores, 2 GB RAM, HDD).
+* ❌ command latency on a real LAN with a switch and Wi-Fi (only loopback measured).
+* ❌ detailed-view frame rate and its bandwidth.
+* ❌ packet loss, high latency and network saturation tests.
 
-ابزار پیشنهادی برای پر کردن این‌ها: `tools/bench.ps1` (نمونه‌گیری منابع) و یک
-«عامل شبیه‌سازی» که n اتصال هم‌زمان می‌سازد (⬜).
+Suggested tools for closing these gaps: `tools/bench.ps1` (resource sampling) and a "simulated
+agent" that opens n connections (⬜).
 
 ---
 
-## ۴. تصمیم‌های کارایی و دلیلشان
+## 4. Performance decisions and why
 
-| تصمیم | چرا |
+| Decision | Why |
 |---|---|
-| صفر polling در بی‌کاری | عامل فقط تایمر اعلام (۱۵ ثانیه) و ضربان (۱۵ ثانیه) دارد؛ کنسول رویدادمحور است |
-| بندانگشتی ۴۰۰px/۱fps به‌جای ویدیو | ۳۰ دستگاه ویدیو = شبکه غیرقابل استفاده |
-| صف صفحه قابل حذف | تأخیر کنترل هرگز پشت فریم‌های کهنه نمی‌ماند |
-| GDI `StretchBlt` مستقیم به اندازه هدف | کوچک‌کردن در GDI ارزان‌تر از گرفتن فریم کامل و سپس کوچک‌کردن در CPU است |
-| JPEG به‌جای PNG | نسبت فشرده‌سازی برای تصویر دسکتاپ با متن، بهتر و سریع‌تر |
-| `postcard` + هدر ۱۲ بایتی | سربار پیام نزدیک به صفر؛ `Ping` دو بایت است |
-| یک اتصال SQLite داخل Mutex | حذف قفل‌شدگی و pool؛ حجم داده کوچک |
-| `panic = "abort"` + LTO fat + strip | باینری ۱٫۸ مگابایتی، بدون unwind |
-| WebView2 به‌جای Electron | صدها مگابایت حافظه کمتر و بسته کوچک‌تر |
+| zero polling while idle | the agent only has an announce timer (15 s) and a heartbeat (15 s); the console is event-driven |
+| 400 px / 1 fps thumbnails instead of video | 30 video streams would make the network unusable |
+| droppable screen queue | control latency never queues behind stale frames |
+| GDI `StretchBlt` directly to the target size | downscaling in GDI is cheaper than capturing full frames and scaling on the CPU |
+| JPEG instead of PNG | better ratio and speed for desktop images with text |
+| `postcard` + 12-byte header | near-zero message overhead; a `Ping` is two bytes |
+| one SQLite connection behind a `Mutex` | removes lock contention and pooling; the data set is small |
+| `panic = "abort"` + LTO fat + strip | the agent stays at 4 MiB with no unwinding code |
+| native GPUI window instead of a browser engine | no engine in the shipped window; the dashboard stays available with `--web` |
 
 ---
 
-## ۵. بازتولید سنجش
+## 5. Reproducing a measurement
 
 ```powershell
-# ۱) ساخت release
+# 1) release build
 cargo build --release -p netsupp-console -p netsupp-agent
 
-# ۲) اجرای کنسول و یک عامل (بخش «اجرای سریع» README)
+# 2) run the console and one agent (see the README quick start)
 
-# ۳) نمونه‌گیری منابع
+# 3) sample resources
 .\tools\bench.ps1 -Seconds 30
 ```
 
-`tools/bench.ps1` همین روش را خودکار می‌کند و خروجی CSV می‌دهد تا مقایسه نسخه‌ها
-ممکن باشد.
+`tools/bench.ps1` automates that method and writes a CSV so releases can be compared.

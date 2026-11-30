@@ -1,212 +1,214 @@
-# معماری — NetSupp Classroom
+# Architecture — NetSupp Classroom
 
-این سند ساختار واقعی مخزن را توصیف می‌کند، نه یک طرح آرمانی. هر بخشی که پیاده نشده
-با ⬜ مشخص شده است.
+This document describes the repository as it actually is, not an ideal design. Anything not
+built is marked ⬜.
 
 ---
 
-## ۱. محدودیت‌های طراحی که همه تصمیم‌ها را شکل داده‌اند
+## 1. Design constraints that shaped every decision
 
-| محدودیت | پیامد معماری |
+| Constraint | Architectural consequence |
 |---|---|
-| سخت‌افزار ضعیف (۲ گیگ رم، دوهسته‌ای) | بدون Electron؛ رشته‌های کم؛ صفر polling در بی‌کاری؛ صف‌های کران‌دار |
-| رابط کاملاً فارسی و RTL | شکل‌دهی و bidi صحیح متن فارسی، که egui/Slint در سطح تولید نمی‌دهند |
-| شبکه محلی بدون اینترنت | کشف UDP محلی، بدون DNS/سرویس ابری، بدون PKI عمومی |
-| کنترل از راه دور با اختیار بالا | هویت رمزنگاری‌شده، تأیید صریح استاد، گزارش حسابرسی |
-| سازگاری با ویندوزهای قدیمی‌تر | تشخیص زمان اجرا + مسیر جایگزین GDI برای ضبط صفحه |
-| Secure Boot نباید خاموش شود | درایور اختیاری، امضاشده، بدون hook غیرمستند؛ نبودش برنامه را نمی‌شکند |
+| Weak hardware (2 GB RAM, two cores) | no Electron; few threads; zero polling while idle; bounded queues |
+| One interface, English and left to right | plain text layout everywhere: the native console paints with GPUI, the fallback dashboard with the system font |
+| Local network without internet | local UDP discovery, no DNS or cloud service, no public PKI |
+| Remote control with high privilege | cryptographic identity, explicit teacher action, audit log |
+| Compatibility with older Windows | runtime detection + GDI fallback for screen capture |
+| Secure Boot must not be disabled | optional signed driver, no undocumented hooks; its absence never breaks the program |
 
 ---
 
-## ۲. لایه‌ها و نقشه وابستگی
+## 2. Layers and dependency map
 
 ```text
                     ┌──────────────────────┐   ┌──────────────────────┐
-   رابط فارسی RTL → │  netsupp-console     │   │  netsupp-agent       │ ← رابط محلی
-   (WebView2)       │  (استاد)             │   │  (دانش‌آموز/سرویس)   │
+   GPUI window   →  │  netsupp-console     │   │  netsupp-agent       │ ← tray + windows
+   (or --web)       │  (teacher)           │   │  (student/service)   │
                     └───────┬──────────────┘   └───────┬──────────────┘
                             │                          │
         ┌───────────────────┼──────────────┬───────────┴───────────┐
         │                   │              │                       │
    ┌────▼─────┐      ┌──────▼──────┐  ┌────▼─────┐          ┌──────▼────────┐
    │ storage  │      │  network    │  │  audit   │          │ windows-compat│
-   │ (SQLite) │      │ (نشست/صف)   │  │ (JSONL)  │          │ (FFI ویندوز)  │
+   │ (SQLite) │      │ (session/q) │  │ (JSONL)  │          │ (Windows FFI) │
    └────┬─────┘      └──────┬──────┘  └────┬─────┘          └──────┬────────┘
         │                   │              │                       │
         │            ┌──────▼──────┐  ┌────▼─────┐          ┌──────▼────────┐
         │            │  discovery  │  │ security │          │ localization  │
-        │            │ (UDP)       │  │ (crypto) │          │ (فارسی)       │
+        │            │ (UDP)       │  │ (crypto) │          │ (catalogue)   │
         │            └──────┬──────┘  └────┬─────┘          └──────┬────────┘
         │                   │              │                       │
         └───────────────────┴──────┬───────┴───────────────────────┘
                                    │
                             ┌──────▼──────┐   ┌──────────────────┐
                             │  protocol   │──▶│      core        │
-                            │ (قالب باینری)│   │ (انواع/پیکربندی) │
+                            │ (binary)    │   │ (types/config)   │
                             └─────────────┘   └──────────────────┘
 ```
 
-**قاعده:** وابستگی فقط به پایین. `core` هیچ وابستگی داخلی ندارد؛ `protocol` فقط به
-`core`؛ `security`/`discovery`/`storage`/`audit`/`windows-compat`/`localization` به
-`core` (+`protocol`/`security` در حد نیاز)؛ `network` به `protocol`+`security`+`core`.
-هیچ crate‌ای به `windows-compat` وابسته نیست مگر همان‌هایی که واقعاً FFI لازم دارند،
-و `windows-compat` روی پلتفرم غیرویندوز با `cfg` خالی کامپایل می‌شود تا آزمون‌های
-منطقی قابل اجرا بمانند.
+**Rule:** dependencies only point downwards. `core` has no internal dependencies; `protocol`
+depends only on `core`; `security`/`discovery`/`storage`/`audit`/`windows-compat`/
+`localization` depend on `core` (plus `protocol`/`security` where needed); `network` depends on
+`protocol` + `security` + `core`. No crate depends on `windows-compat` unless it genuinely needs
+FFI, and `windows-compat` compiles to an empty `cfg` on non-Windows so the logic tests still run.
 
-### مسئولیت crate‌ها
+### Crate responsibilities
 
-| crate | مسئولیت | چیزهایی که **نمی‌کند** |
+| Crate | Responsibility | What it does **not** do |
 |---|---|---|
-| `netsupp-core` | شناسه دستگاه، پیکربندی (JSON)، تقویم جلالی، ارقام فارسی، انواع پلتفرم، `AboutInfo` | I/O شبکه، FFI |
-| `netsupp-protocol` | هدر ۱۲ بایتی، کدگذاری postcard، شمارش پیام‌ها، کانال‌ها | رمزنگاری، سوکت |
-| `netsupp-security` | هویت Ed25519، رونوشت دست‌دادن، کلید گذرا X25519، AEAD، DPAPI، محدودساز نرخ، trait `TrustStore` | ذخیره‌سازی دائمی (به `TrustStore` واگذار) |
-| `netsupp-discovery` | ساخت/تحلیل بسته، اعلام دوره‌ای، جمع‌آوری، جدول همتا، فهرست رابط‌ها | تصمیم اتصال |
-| `netsupp-network` | دست‌دادن TCP، نشست دوطرفه، صف اولویت‌دار، ضربان، سیاست بازاتصال | محتوای پیام |
-| `netsupp-storage` | طرح SQLite، دستگاه‌ها/کلاس‌ها/نشست‌ها/تنظیمات | منطق دامنه |
-| `netsupp-audit` | رکورد زنجیره‌ای SHA-256، بازبینی زنجیره | تصمیم اینکه چه چیزی ثبت شود |
-| `netsupp-windows-compat` | تشخیص نسخه/قابلیت، ضبط GDI، متریک، SCM، WTS، فرمان‌های انرژی | سیاست دسترسی |
-| `netsupp-localization` | رشته‌های فارسی، ارقام، `ltr` برای IP/MAC/نسخه | چیدمان |
+| `netsupp-core` | device ids, configuration (JSON), Jalali calendar, number formatting, platform types, `AboutInfo` | network I/O, FFI |
+| `netsupp-protocol` | 12-byte header, postcard encoding, message enumeration, channels | crypto, sockets |
+| `netsupp-security` | Ed25519 identity, handshake transcript, X25519 ephemeral key, AEAD, DPAPI, rate limiter, `TrustStore` trait | durable storage (delegated to `TrustStore`) |
+| `netsupp-discovery` | packet build/parse, periodic announcement, collection, peer table, interface list | deciding who connects |
+| `netsupp-network` | TCP handshake, two-way session, priority queue, heartbeat, reconnect policy | message content |
+| `netsupp-storage` | SQLite schema, devices/classes/sessions/settings | domain logic |
+| `netsupp-audit` | SHA-256 chained records, chain verification | deciding what gets recorded |
+| `netsupp-windows-compat` | OS/capability detection, GDI capture, metrics, SCM, WTS, power commands | access policy |
+| `netsupp-localization` | UI catalogue, Jalali/Persian formatting helpers for reports | layout |
 
 ---
 
-## ۳. مدل اجرا
+## 3. Execution model
 
-### کنسول
+### Console
 
 ```text
 main
- ├─ ConsoleConfig::load_or_default(data_dir/console.json)   ← --config داده‌محور است
- ├─ Identity::load_or_create(data_dir/identity.dpapi)       ← DPAPI، دامنه کاربر
- ├─ Store (SQLite، یک اتصال داخل Mutex)  ── ConsoleTrust
+ ├─ ConsoleConfig::load_or_default(data_dir/console.json)   ← --config is data-directory based
+ ├─ Identity::load_or_create(data_dir/identity.dpapi)       ← DPAPI, per user
+ ├─ Store (SQLite, one connection behind a Mutex)  ── ConsoleTrust
  ├─ AppState (Arc<Inner>)
- │   ├─ Collector  ← UDP 47823 (گوش‌دادن به اعلام عامل‌ها)
- │   ├─ Announcer? ← فقط در حالت جست‌وجو/رله
- │   ├─ connector loop: برای هر دستگاه مجاز یک تسک
+ │   ├─ Collector  ← UDP 47823 (listens to agent announcements)
+ │   ├─ Announcer? ← only in search/relay mode
+ │   ├─ connector loop: one task per approved device
  │   │     connect(addr, identity, trust, ClientOptions{ expected_device, … })
- │   │     → Session (خواننده/نویسنده) → Health/ScreenFrame/CommandResult
- │   └─ broadcast::Sender<DashboardEvent>   ← برای SSE
- ├─ axum روی 127.0.0.1:47830  (guard_origin برای POST)
- └─ wry/WebView2  ← فقط در حالت پنجره‌ای؛ headless صرفاً سرور است
+ │   │     → Session (reader/writer) → Health/ScreenFrame/CommandResult
+ │   └─ broadcast::Sender<DashboardEvent>   ← feeds SSE
+ ├─ axum on 127.0.0.1:47830  (guard_origin for POST)
+ └─ native GPUI window (D3D11.1)  ← headless runs the server only; --web serves the dashboard
 ```
 
-هر دستگاه یک «connector» مستقل دارد: تسک اتصال، سیاست بازاتصال نمایی، و نگهداری
-آخرین فریم/سلامت در `DeviceRuntime`. شکست یک دستگاه هیچ تأثیری بر بقیه ندارد.
+Each device gets its own connector: a connection task, exponential reconnect policy, and the
+last frame/health kept in `DeviceRuntime`. One device failing never touches the others.
 
-### عامل
+### Agent
 
 ```text
 main
  ├─ AgentConfig::load(data_dir/agent.json)
  ├─ Identity (DPAPI)
- ├─ Announcer ← UDP broadcast/multicast به پورت 47823 (هر ۵ ثانیه)
- ├─ TcpListener روی 47824  ← پذیرش کنسول
+ ├─ Announcer ← UDP broadcast/multicast to port 47823 (every 5 s)
+ ├─ TcpListener on 47824  ← accepts consoles
  │     accept() → Established{role: Agent}
- │     └─ per-connection task: پیام‌ها، ضربان، فرمان‌ها، ضبط صفحه در صورت درخواست
- ├─ tray thread ← آیکون سینی، منوی فقط‌خواندنی (بدون خروج)، بالون وضعیت
- ├─ overlay thread (در صورت فرمان) ← پوشش تمام‌صفحه قفل کلاس (Win32 + DrawTextW)
- ├─ broadcast viewer thread (در صورت پخش) ← پنجره topmost + StretchDIBits
- └─ زیرفرمان watch (نگهبان SYSTEM) ← هر ۲ ثانیه؛ اجرای مجدد عامل با توکن کاربر
+ │     └─ per-connection task: messages, heartbeat, commands, screen capture on request
+ ├─ tray thread ← tray icon, read-only menu (no exit), status balloon
+ ├─ overlay thread (on command) ← full-screen class-lock overlay (Win32 + DrawTextW)
+ ├─ broadcast viewer thread (on broadcast) ← topmost window + StretchDIBits
+ └─ watch command (SYSTEM watchdog) ← every 2 s; relaunch the agent with the user token
 ```
 
-### عامل: چرا دو فرایند؟
+### Agent: why two processes?
 
-ضبط صفحه، آیکون سینی و پنجره‌های نمایش فقط در **نشست تعاملی کاربر** معنا دارند؛
-سرویس نشست ۰ دسکتاپ قابل مشاهده ندارد. بنابراین عامل در نشست کاربر اجرا می‌شود و یک
-وظیفه `SYSTEM` (نصب‌شده با `netsupp-setup.exe`) با `WTSQueryUserToken` + `CreateProcessAsUserW` آن را
-در همان نشست دوباره بالا می‌آورد. این کار بستن عامل با Task Manager را برای دانش‌آموز
-استاندارد بی‌اثر می‌کند؛ اما مدیر محلی می‌تواند نگهبان را متوقف کند (بدون درایور
-امضاشده قابل جلوگیری نیست).
+Screen capture, the tray icon and the viewer windows only mean anything in an **interactive user
+session**; a session-0 service has no visible desktop. So the agent runs in the user session and a
+`SYSTEM` task (installed by `netsupp-setup.exe`) relaunches it there with `WTSQueryUserToken` +
+`CreateProcessAsUserW`. That makes closing the agent in Task Manager pointless for a standard
+student account — but a local administrator can still stop the watchdog (nothing short of a signed
+driver prevents that).
 
-### مدل هم‌روندی
+### Concurrency model
 
-* یک runtime توکیو (multi-thread، پیش‌فرض) در هر برنامه؛ تعداد تسک‌ها متناسب با تعداد
-  دستگاه‌های متصل، نه با زمان.
-* نوشتن در سوکت از طریق **یک** تسک نویسنده با `select!` جانب‌دار به نفع کانال‌های
-  `Control`/`Input`. صف `Screen`/`Bulk` کران‌دار و **قابل حذف** است: اگر پر شود،
-  قدیمی‌ترین فریم دور ریخته می‌شود تا تأخیر کنترل بالا نرود.
-* هیچ قفل مشترکی در مسیر داغ شبکه وجود ندارد؛ هر نشست مالک وضعیت خود است.
-* SQLite: یک اتصال داخل `Mutex`، WAL. نوشتن‌ها کوتاه‌اند؛ هرگز در مسیر فریم صفحه
-  نوشتنی انجام نمی‌شود.
+* One tokio runtime (multi-thread) per program; the number of tasks follows connected devices,
+  not time.
+* Socket writes go through **one** writer task whose `select!` favours the `Control`/`Input`
+  channels. The `Screen`/`Bulk` queues are bounded and **droppable**: when full, the oldest frame
+  is discarded so control latency never climbs.
+* No shared locks on the network hot path; every session owns its state.
+* SQLite: one connection behind a `Mutex`, WAL. Writes are short and never happen on the
+  screen-frame path.
 
 ---
 
-## ۴. مسیر داده سرتاسری (آنچه امروز کار می‌کند)
+## 4. End-to-end data path (what works today)
 
 ```text
-عامل: Announcer ──UDP 47823──▶ Collector کنسول
-        (نام، شناسه، نسخه، پورت نشست، قابلیت‌ها، اثرانگشت کلید)
+agent: Announcer ──UDP 47823──▶ console Collector
+        (name, id, version, session port, capabilities, key fingerprint)
 
-کنسول: دستگاه ناشناخته → PeerTable (وضعیت: در انتظار)
-کنسول: connector → TCP connect(ip:47824)
+console: unknown device → PeerTable (state: pending)
+console: connector → TCP connect(ip:47824)
         Hello(device_id, nonce, pubkey, enrolled) ──────────────▶
         ◀────────────── HelloAck(console_id, nonce, salt, enrolled, enrollment_required)
-        [ثبت لازم؟] Enroll(HMAC(code)) ⇄ EnrollAck
-        [وگرنه]    Auth(امضای Ed25519 روی رونوشت) ⇄ AuthOk/AuthFail
-        هر دو: X25519 ephemeral → HKDF-SHA256 → (c2s, s2c)
-        Session: چارچوب AEAD با شمارنده جهت‌دار
+        [enrollment needed?] Enroll(HMAC(code)) ⇄ EnrollAck
+        [otherwise]          Auth(Ed25519 signature over the transcript) ⇄ AuthOk/AuthFail
+        both: X25519 ephemeral → HKDF-SHA256 → (c2s, s2c)
+        Session: AEAD framing with directional counters
 
-کنسول: RequestInventory / StartScreenWatch{width,fps,quality,monitor}
-عامل:  Health هر ۵ ثانیه + ScreenFrame(JPEG) با نرخ درخواستی
-کنسول: فریم در DeviceRuntime، از طریق SSE به رابط، و /api/device/{id}/thumbnail
+console: RequestInventory / StartScreenWatch{width,fps,quality,monitor}
+agent:  Health every 5 s + ScreenFrame(JPEG) at the requested rate
+console: frame into DeviceRuntime, out over SSE, and /api/device/{id}/thumbnail
 ```
 
-اندازه‌گیری واقعی یک اجرا: فریم ۴۰۰ پیکسلی JPEG حدود **۱۱ کیلوبایت** بود
-(رزولوشن مبدأ 1920×1080).
+A real measurement from one run: a 400-pixel JPEG frame was about **11 KB** (source resolution
+1920×1080).
 
 ---
 
-## ۵. تصمیم‌های معماری و دلیل‌ها
+## 5. Architectural decisions and why
 
-### ۵.۱ رابط کاربری: WebView2 روی سرور loopback، نه egui/Slint
+### 5.1 UI: a native GPUI window plus a loopback web dashboard
 
-* **مشکل:** فارسی به شکل‌دهی (shaping) و bidi دوسویه نیاز دارد؛ جدول‌های
-  `rusttype`/`ab_glyph` در egui شکل‌دهی عربی/فارسی را انجام نمی‌دهند و RTL واقعی
-  ندارند. Slint هم شبیه‌سازی محدود دارد.
-* **راه‌حل:** رابط HTML/CSS/JS با فونت وزیرمتن (۵۰ کیلوبایت، درون باینری)، سروشده
-  از یک سرور axum **فقط روی 127.0.0.1**، نمایش در WebView2 بومی.
-* **هزینه:** WebView2 روی ویندوز ۱۰/۱۱ موجود است (Evergreen Runtime)؛ روی ویندوز ۷/۸
-  باید نصب شود و مسیر جایگزین، حالت `--headless` است که همان API را سرو می‌کند.
-* **دلیل نپذیرفتن Electron:** مصرف حافظه چند صد مگابایتی و بسته ۱۰۰+ مگابایتی با
-  هدف «۲ گیگ رم» ناسازگار است. اینجا WebView2 سیستم مشترک است و بار خودش را ندارد.
+* **Problem:** the console needs a real window with no browser engine on 2 GB machines, and the
+  same state has to be reachable from a browser for debugging and for fallback.
+* **Chosen:** the window is drawn natively with GPUI (D3D11.1) using Segoe UI; the axum server on
+  **127.0.0.1 only** also serves an HTML dashboard (`--web`), so the browser path stays a thin
+  client over the same API.
+* **Evidence for native text:** GPUI lays glyphs out in the order it receives them, so the
+  interface is strictly left-to-right English; rendering a Persian string produced mirrored or
+  re-ordered output at every size, which is why the interface no longer contains Persian at all
+  (see `DESIGN.md`).
+* **Why not Electron:** a few hundred MB of RAM and a 100+ MB package contradicts the "2 GB RAM"
+  target.
 
-### ۵.۲ امنیت: بدون TLS/PKI
+### 5.2 Security: no TLS/PKI
 
-جزئیات در `SECURITY_MODEL.md`. خلاصه: گواهی و PKI عمومی در شبکه بدون اینترنت و بدون
-سرور مرکزی معنا ندارد؛ در عوض هویت Ed25519 پایدار + سنجاق کلید در دو طرف + کلید
-گذرا X25519 برای محرمانگی رو‌به‌جلو + شمارنده جهت‌دار به‌عنوان nonce (ضد بازپخش).
+Details in `SECURITY_MODEL.md`. Summary: certificates and public PKI make no sense on an
+internet-less network without a central server; instead a stable Ed25519 identity + key pinning
+on both sides + an X25519 ephemeral key for forward secrecy + directional counters as nonces
+(anti-replay).
 
-### ۵.۳ پروتکل: باینری `postcard` روی TCP، نه JSON/gRPC
+### 5.3 Protocol: binary `postcard` over TCP, not JSON/gRPC
 
-* کدگذاری بدون شِما و بدون تخصیص اضافی؛ پیام `Ping` در حدود ۲ بایت بار مفید.
-* سربار ثابت ۱۲ بایتی، حداکثر بار ۴ مگابایت.
-* کانال‌های منطقی روی یک اتصال TCP، با اولویت‌بندی در لایه نویسنده (چون TCP خودش
-  هد‌آف‌لاین دارد، جداکردن اتصال‌ها به‌ازای هر کانال گران‌تر بود).
+* Schema-less encoding with no extra allocation; a `Ping` is about 2 bytes of payload.
+* Fixed 12-byte header, 4 MB maximum payload.
+* Logical channels over one TCP connection, prioritised in the writer layer (TCP already
+  head-of-line blocks, so one connection per channel was more expensive).
 
-### ۵.۴ ضبط صفحه: GDI `StretchBlt` + JPEG
+### 5.4 Screen capture: GDI `StretchBlt` + JPEG
 
-* روی ویندوز ۷ تا ۱۱ کار می‌کند، به Desktop Composition وابسته نیست، و برای
-  بندانگشتی ۴۰۰ پیکسلی ارزان است.
-* DXGI Desktop Duplication و WGC **تشخیص داده می‌شوند** و در گزارش سازگاری می‌آیند،
-  اما مسیر ضبط پرسرعت هنوز پیاده نشده (فاز ۴). این تفکیک در کد و مستندات صریح است:
-  قابلیت «تشخیص‌داده‌شده» با قابلیت «استفاده‌شده» یکی نیست.
+* Works from Windows 7 to 11, does not depend on Desktop Composition, and is cheap for a
+  400-pixel thumbnail.
+* DXGI Desktop Duplication and WGC are **detected** and reported in the compatibility report, but
+  the high-rate capture path is not built yet (phase 4). The code and docs keep that distinction
+  explicit: "detected" is not "used".
 
-### ۵.۵ ذخیره‌سازی: SQLite با اتصال واحد
+### 5.5 Storage: SQLite with a single connection
 
-* `rusqlite` با ویژگی `bundled` → بدون وابستگی به نصب SQLite روی ماشین هدف.
-* WAL برای خواندن هم‌زمان با نوشتن؛ همه نوشتن‌ها تراکنشی.
-* حجم داده کوچک است (صدها دستگاه، هزاران رکورد حسابرسی)؛ اتصال واحد کافی و ساده‌تر
-  از pool است و قفل‌شدگی را حذف می‌کند.
+* `rusqlite` with the `bundled` feature → no dependency on a SQLite install on the target.
+* WAL for reading while writing; every write is transactional.
+* The data set is small (hundreds of devices, thousands of audit rows), so one connection is
+  enough, simpler than a pool, and removes lock contention entirely.
 
-### ۵.۶ حسابرسی: JSONL زنجیره‌ای
+### 5.6 Audit: chained JSONL
 
-هر رکورد `sha256(seq ‖ ts ‖ actor ‖ action ‖ device ‖ detail ‖ prev_hash)` را نگه
-می‌دارد. تغییر یا حذف یک رکورد، زنجیره را می‌شکند و `verify()` آن را گزارش می‌کند.
-این «ضد دستکاری» است، نه «ضد حذف»: مدیر سیستم با دسترسی کامل می‌تواند کل فایل را
-دور بیندازد؛ برای آن، ارسال دوره‌ای زنجیره به یک مقصد بیرونی لازم است (⬜ فاز ۹).
+Each record keeps `sha256(seq ‖ ts ‖ actor ‖ action ‖ device ‖ detail ‖ prev_hash)`. Editing or
+removing a record breaks the chain and `verify()` reports it. That is tamper-*evident*, not
+tamper-*proof*: an administrator with full access can discard the whole file, which would need
+periodic export to an external destination (⬜ phase 9).
 
 ---
 
-## ۶. طرح داده
+## 6. Data schema
 
 ```text
 meta(key, value)                     schema_version, console_id
@@ -214,32 +216,33 @@ classrooms(id, name UNIQUE, description, created_at)
 devices(device_id PK, display_name, public_key BLOB, os_name, os_build, arch,
         profile, authorized, blocked, classroom_id → classrooms, student_name,
         last_ip, last_seen, agent_version, created_at, updated_at)
-sessions(id, device_id, actor, started_at, ended_at)   -- نشست‌های پایش/کنترل
+sessions(id, device_id, actor, started_at, ended_at)   -- monitoring/control sessions
 settings(key, value)
 ```
 
-کلید عمومی دستگاه همان چیزی است که در حین ثبت سنجاق می‌شود؛ اگر کلید عامل تغییر کند
-(نصب مجدد/کلاهبرداری)، دست‌دادن با `TrustMismatch` رد می‌شود و دستگاه باید دوباره
-ثبت شود.
+The device public key is exactly what gets pinned during enrollment; if the agent's key changes
+(reinstall or impersonation), the handshake is rejected with `TrustMismatch` and the device has to
+enroll again.
 
 ---
 
-## ۷. مدیریت خطا
+## 7. Error handling
 
-* هر crate خطای خودش را با `thiserror` تعریف می‌کند؛ `core::Error` برای خطاهای دامنه.
-* خطاهای شبکه در سطح دستگاه «وضعیت» می‌شوند (`error: Option<String>` در نمای دستگاه)،
-  نه panic. یک دستگاه خراب، داشبورد را خراب نمی‌کند.
-* `panic = "abort"` در release: هیچ unwinding در باینری تولیدی؛ بنابراین کد باید
-  خطاها را بازگرداند، نه اینکه به unwind تکیه کند.
-* ورودی شبکه هرگز مستقیماً به عملیات ممتاز نمی‌رود: هر پیام از نظر طول، نوع و
-  مجوز بررسی می‌شود و فرمان‌ها فقط از نشست احرازشده و دستگاه مجاز پذیرفته می‌شوند.
+* Every crate defines its own error with `thiserror`; `core::Error` covers domain errors.
+* Network errors become device **state** (`error: Option<String>` in the device view), never a
+  panic. One broken device never breaks the dashboard.
+* `panic = "abort"` in release: no unwinding in the shipped binary, so code must return errors
+  instead of relying on unwind.
+* Network input never reaches a privileged operation directly: every message is checked for
+  length, type and permission, and commands are only accepted from an authenticated session on an
+  approved device.
 
 ---
 
-## ۸. نسخه‌بندی
+## 8. Versioning
 
-* `PROTOCOL_VERSION = 1`، `MIN_SUPPORTED_VERSION = 1`. دست‌دادن نسخه را اعلام می‌کند و
-  نسخه ناسازگار با خطای صریح رد می‌شود (نه رفتار تعریف‌نشده).
-* نسخه محصول `0.2.0` با شماره ساخت `YYYYMMDD.N`.
-* طرح پایگاه داده با `meta.schema_version` نگه‌داری می‌شود؛ مهاجرت‌ها در
-  `netsupp-storage` افزوده می‌شوند.
+* `PROTOCOL_VERSION = 4`, `MIN_SUPPORTED_VERSION = 1`. The handshake announces the version and an
+  incompatible peer is rejected with an explicit error (never undefined behaviour).
+* Product version `1.5.0` with build number `YYYYMMDD.N`.
+* The database schema is tracked in `meta.schema_version`; migrations are added in
+  `netsupp-storage`.

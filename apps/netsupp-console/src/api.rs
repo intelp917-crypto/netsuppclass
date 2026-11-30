@@ -29,7 +29,6 @@ use crate::state::{
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const STYLES_CSS: &str = include_str!("../assets/styles.css");
 const APP_JS: &str = include_str!("../assets/app.js");
-const FONT_WOFF2: &[u8] = include_bytes!("../assets/vazirmatn.woff2");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
 pub fn router(state: AppState) -> Router {
@@ -37,7 +36,6 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/assets/styles.css", get(styles))
         .route("/assets/app.js", get(app_js))
-        .route("/assets/vazirmatn.woff2", get(font))
         .route("/assets/logo.png", get(logo))
         .route("/api/state", get(state_json))
         .route("/api/events", get(events))
@@ -94,16 +92,6 @@ async fn app_js() -> impl IntoResponse {
             HeaderValue::from_static("application/javascript; charset=utf-8"),
         )],
         APP_JS,
-    )
-}
-
-async fn font() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static("font/woff2")),
-            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000")),
-        ],
-        FONT_WOFF2,
     )
 }
 

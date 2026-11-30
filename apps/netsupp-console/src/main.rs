@@ -55,16 +55,16 @@ pub const WINDOW_TITLE: &str = "NetSupp Classroom — Classroom management";
     version
 )]
 struct Cli {
-    /// مسیر پوشه داده کنسول
+    /// Path of the console data folder
     #[arg(long)]
     config: Option<PathBuf>,
-    /// اجرا بدون پنجره بومی (فقط سرور محلی، مناسب توسعه)
+    /// Run without the native window (local server only, for development)
     #[arg(long)]
     headless: bool,
-    /// باز کردن داشبورد در WebView2 به‌جای پنجرهٔ بومی GPUI
+    /// Open the dashboard in WebView2 instead of the native GPUI window
     #[arg(long)]
     web: bool,
-    /// آزمون پنجره: باز کردن پنجرهٔ بومی و بستن آن پس از این تعداد میلی‌ثانیه
+    /// Window smoke test: open the native window and close it after this many milliseconds
     #[arg(long, hide = true)]
     smoke_ms: Option<u64>,
     #[command(subcommand)]
@@ -73,13 +73,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// اجرای کنسول (حالت پیش‌فرض)
+    /// Run the console (the default)
     Run,
-    /// نمایش گزارش سازگاری و امکانات این رایانه
+    /// Print the compatibility and capabilities report for this computer
     Diagnostics,
-    /// نمایش کد ثبت فعلی
+    /// Print the current enrollment code
     Code,
-    /// صدور کد ثبت جدید
+    /// Issue a new enrollment code
     RotateCode,
 }
 

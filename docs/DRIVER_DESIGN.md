@@ -1,57 +1,58 @@
-# طراحی درایور هسته — NetSupp Classroom
+# Kernel driver design — NetSupp Classroom
 
-> **وضعیت واقعی: کامپایل و آزمون نشده.** این ماشین WDK ندارد و `cargo-wdk` نصب نیست.
-> پوشه `drivers/netsupp-driver` یک اسکلت مستندشده است که عمداً از workspace اصلی خارج
-> نگه داشته شده تا `cargo build` اصلی به آن وابسته نباشد. **هیچ ادعایی درباره
-> آماده‌بودن تولیدی این درایور وجود ندارد** و برنامه کامل بدون آن کار می‌کند.
+> **Real state: not compiled and not tested.** This machine has no WDK and `cargo-wdk` is not
+> installed. `drivers/netsupp-driver` is a documented skeleton, deliberately kept outside the main
+> workspace so `cargo build` never depends on it. **No claim is made that this driver is
+> production-ready**, and the program works fully without it.
 
 ---
 
-## ۱. آیا اصلاً درایور لازم است؟
+## 1. Is a driver needed at all?
 
-قاعده‌ای که این پروژه دنبال می‌کند: درایور فقط وقتی که یک نیاز مشخص با APIهای مستند
-حالت کاربر **قابل حل نباشد**. بررسی نیاز به نیاز:
+The rule this project follows: a driver only when a concrete requirement **cannot** be met with
+documented user-mode APIs. Requirement by requirement:
 
-| نیاز | راه حالت کاربر | نتیجه |
+| Requirement | User-mode path | Result |
 |---|---|---|
-| ضبط صفحه | GDI (`StretchBlt`) روی همه نسخه‌ها؛ DXGI/WGC برای سرعت | ✅ بدون درایور |
-| تزریق ماوس/صفحه‌کلید | `SendInput` (مستند، در نشست تعاملی) | ✅ بدون درایور |
-| خاموشی/راه‌اندازی/خروج | `ExitWindowsEx` با توکن ممتاز | ✅ بدون درایور |
-| پیام به نشست | `WTSSendMessage` | ✅ بدون درایور |
-| فهرست سخت‌افزار | WMI/رجیستری | ✅ بدون درایور |
-| سرویس ویندوز | SCM | ✅ بدون درایور |
-| قفل ورودی در سطح سیستم (پیش از ورود کاربر) | — | ⚠️ فقط با درایور/سیاست گروهی |
-| جلوگیری از تغییر سیاست‌ها توسط کاربر محلی مدیر | — | ⚠️ نیازمند درایور یا GPO |
+| Screen capture | GDI (`StretchBlt`) on every version; DXGI/WGC for speed | ✅ no driver |
+| Mouse/keyboard injection | `SendInput` (documented, in the interactive session) | ✅ no driver |
+| Shutdown/restart/sign-out | `ExitWindowsEx` with a privileged token | ✅ no driver |
+| Message to a session | `WTSSendMessage` | ✅ no driver |
+| Hardware inventory | WMI/registry | ✅ no driver |
+| Windows service | SCM | ✅ no driver |
+| System-level input lock (before a user signs in) | — | ⚠️ only a driver or Group Policy |
+| Preventing a local admin from changing policy | — | ⚠️ needs a driver or GPO |
 
-**نتیجه:** تمام قابلیت‌های فازهای ۱ تا ۷ با حالت کاربر قابل انجام‌اند. درایور تنها
-برای «اجرای سیاست در سطحی که کاربر محلی نتواند دور بزند» توجیه دارد — و حتی در آن
-حالت، ابزار درست برای مؤسسه، **Group Policy** و حساب استاندارد دانش‌آموز است، نه hook
-هسته. به همین دلیل درایور در فاز ۸ و به‌صورت اختیاری قرار گرفته است.
-
----
-
-## ۲. دامنه پیشنهادی (کوچک‌ترین سطح ممکن)
-
-اگر درایور ساخته شود، فقط سه مسئولیت دارد:
-
-1. **وضعیت سیاست**: نگه‌داری یک ساختار کوچک و نسخه‌دار «کلاس فعال + مجموعه قواعد»
-   که سرویس با IOCTL تنظیم می‌کند.
-2. **اعلان**: ارسال رویداد به سرویس هنگام تلاش برای تغییر تنظیمات حساس (ثبت در
-   حسابرسی).
-3. **پرس‌وجو**: پاسخ به «آیا این عملیات در کلاس فعال مجاز است؟» برای مؤلفه‌های
-   حالت کاربر (مثلاً مسدودسازی اجرای برنامه‌های غیرمجاز با `PsSetCreateProcessNotifyRoutineEx`
-   فقط اگر واقعاً لازم شد).
-
-**خارج از دامنه به‌طور صریح:** دسترسی آزاد به حافظه هسته، hook کردن SSDT، وصله‌کردن
-هسته، دور زدن PatchGuard، تزریق کد به فرایندهای نامرتبط، کی‌لاگر، مخفی‌سازی فایل/فرایند.
+**Conclusion:** everything in phases 1–7 works in user mode. A driver is only justified for
+"enforcing policy at a level a local administrator cannot bypass" — and even then the right tool
+for an institute is **Group Policy** plus a standard student account, not a kernel hook. That is
+why the driver sits in phase 8 and is optional.
 
 ---
 
-## ۳. قرارداد IOCTL (طرح)
+## 2. Proposed scope (the smallest possible surface)
+
+If it is ever built, the driver has exactly three jobs:
+
+1. **Policy state**: hold one small, versioned structure ("class active + rule set") that the
+   service sets through an IOCTL.
+2. **Notification**: raise an event to the service when something tries to change sensitive
+   settings (so it lands in the audit log).
+3. **Query**: answer "is this operation allowed while the class is active?" for user-mode
+   components (for example blocking disallowed programs with
+   `PsSetCreateProcessNotifyRoutineEx`, and only if it is genuinely needed).
+
+**Explicitly out of scope:** unrestricted kernel memory access, SSDT hooking, kernel patching,
+bypassing PatchGuard, injecting code into unrelated processes, keylogging, file or process
+hiding.
+
+---
+
+## 3. IOCTL contract (draft)
 
 ```text
-Device: \Device\NetSuppPolicy
-Symlink: \??\NetSuppPolicy        (فقط SYSTEM/Administrators می‌تواند باز کند)
+Device:  \Device\NetSuppPolicy
+Symlink: \??\NetSuppPolicy        (SYSTEM/Administrators only)
 
 IOCTL_NETSUPP_SET_POLICY     (0x00222004)  IN  PolicyBlob
 IOCTL_NETSUPP_QUERY_POLICY   (0x00222008)  OUT PolicyBlob
@@ -59,64 +60,63 @@ IOCTL_NETSUPP_GET_STATS      (0x0022200C)  OUT StatsBlob
 IOCTL_NETSUPP_CLEAR_POLICY   (0x00222010)  —
 ```
 
-قواعد سخت‌گیرانه برای هر IOCTL:
+Strict rules for every IOCTL:
 
-* `METHOD_BUFFERED` با `FILE_WRITE_ACCESS`/`FILE_READ_ACCESS` صریح.
-* بررسی `InputBufferLength`/`OutputBufferLength` پیش از هر خواندن/نوشتن.
-* `ProbeForRead`/`ProbeForWrite` برای بافرهای کاربر.
-* طول ثابت و حداکثر مشخص (مثلاً ۴ کیلوبایت)؛ هیچ تخصیص پویا در مسیر IOCTL.
-* نسخه‌دار (`struct_version`) و اندازه ساختار در سر بافر؛ نسخه ناشناخته ⇒
+* `METHOD_BUFFERED` with explicit `FILE_WRITE_ACCESS`/`FILE_READ_ACCESS`.
+* Check `InputBufferLength`/`OutputBufferLength` before any read or write.
+* `ProbeForRead`/`ProbeForWrite` for user buffers.
+* Fixed, known maximum size (4 KB, say); no dynamic allocation on the IOCTL path.
+* Versioned (`struct_version`) plus struct size in the buffer header; an unknown version ⇒
   `STATUS_INVALID_PARAMETER`.
-* هیچ اشاره‌گر خام از حالت کاربر در ساختارهای نگه‌داری‌شده ذخیره نمی‌شود.
-* درخواست‌های هم‌زمان با یک قفل خواندن/نوشتن سریال می‌شوند؛ عملیات طولانی وجود ندارد.
-* `IRP_MJ_CLEANUP` و `IRP_MJ_CLOSE` همه منابع را آزاد می‌کنند؛ بارگذاری/برداشتن
-  دوباره بدون نشتی آزمون می‌شود.
+* No raw user-mode pointers are stored in retained structures.
+* Concurrent requests are serialised by one read/write lock; there are no long operations.
+* `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE` release everything; repeated load/unload is tested for leaks.
 
 ---
 
-## ۴. ساختار پیشنهادی مخزن درایور
+## 4. Proposed driver repository layout
 
 ```text
 drivers/netsupp-driver/
-├── Cargo.toml            # workspace مستقل؛ cargo-wdk
+├── Cargo.toml            # its own workspace; cargo-wdk
 ├── build.rs              # wdk-build
 ├── netsupp-driver.wdk.json
 ├── src/
-│   ├── lib.rs            # #![no_std]، DriverEntry
-│   ├── device.rs         # ایجاد دستگاه/نمادین، dispatch
-│   ├── ioctl.rs          # اعتبارسنجی و پردازش
-│   ├── policy.rs         # ساختار سیاست نسخه‌دار
-│   └── queue.rs          # صف‌های KMDF
-└── README.md             # دستور ساخت و پیش‌نیازها
+│   ├── lib.rs            # #![no_std], DriverEntry
+│   ├── device.rs         # device/symlink creation, dispatch
+│   ├── ioctl.rs          # validation and handling
+│   ├── policy.rs         # versioned policy structure
+│   └── queue.rs          # KMDF queues
+└── README.md             # build steps and prerequisites
 ```
 
 ---
 
-## ۵. امضا و توزیع
+## 5. Signing and distribution
 
-* درایور تولیدی **باید** با گواهی EV و از طریق Microsoft Partner Center / Attestation
-  Signing امضا شود تا روی ویندوز ۱۰/۱۱ با Secure Boot بارگذاری گردد.
-* **هیچ‌گاه** نباید نصب درایور، خاموش‌کردن Secure Boot، فعال‌کردن Test Signing یا
-  تغییر سیاست امضای درایور را الزامی کند. اگر درایور بارگذاری نشود، برنامه با همان
-  قابلیت‌های حالت کاربر ادامه می‌دهد و در صفحه «درباره» می‌نویسد
-  «درایور هسته بارگذاری نشده است؛ امکانات پایه فعال هستند».
-* نصب‌کننده پیش از نصب: بررسی امضا (`WinVerifyTrust`)، بررسی نسخه سیستم‌عامل، بررسی
-  معماری، و امکان حذف کامل درایور.
-* آزمون پیش از انتشار: Driver Verifier (همه قواعد استاندارد + low resource
-  simulation)، اجرای طولانی، آزمون بارگذاری/برداشتن مکرر، آزمون با ورودی‌های بدشکل.
+* A production driver **must** be signed with an EV certificate through the Microsoft Partner
+  Center / Attestation Signing so it loads on Windows 10/11 with Secure Boot enabled.
+* Installing the driver must **never** require disabling Secure Boot, enabling test signing or
+  changing the driver-signing policy. If the driver does not load, the program continues with its
+  user-mode capabilities and the About view says "the kernel driver is not loaded; core features
+  are active".
+* The installer checks the signature (`WinVerifyTrust`), the OS version and the architecture
+  before installing, and offers a complete removal.
+* Pre-release testing: Driver Verifier (all standard rules plus low-resource simulation), a long
+  run, repeated load/unload, and malformed-input tests.
 
 ---
 
-## ۶. وضعیت فعلی کد
+## 6. Current code state
 
-| مورد | وضعیت |
+| Item | State |
 |---|---|
-| اسکلت crate و مستندسازی | ✅ نوشته شده (خارج از workspace) |
-| کامپایل با WDK | ⬜ انجام نشده — WDK روی این ماشین نیست |
-| آزمون بارگذاری | ⬜ |
-| امضا | ⬜ |
-| مسیر جایگزین بدون درایور | ✅ **کامل**: تمام قابلیت‌های موجود در حالت کاربر اجرا می‌شوند |
+| Crate skeleton and documentation | ✅ written (outside the workspace) |
+| Compiling with the WDK | ⬜ not done — no WDK on this machine |
+| Load test | ⬜ |
+| Signing | ⬜ |
+| Fallback path without the driver | ✅ **complete**: every existing capability runs in user mode |
 
-هنگام گزارش وضعیت درایور به کاربر، برنامه از `netsupp_windows_compat::service` و
-بررسی وجود سرویس/دستگاه استفاده می‌کند و صادقانه «بارگذاری نشده» را نشان می‌دهد؛
-هرگز ادعای بارگذاری نمی‌کند.
+When reporting driver state to the user, the program asks
+`netsupp_windows_compat::service` whether the service/device exists and honestly shows
+"not loaded"; it never claims the driver is loaded when it is not.

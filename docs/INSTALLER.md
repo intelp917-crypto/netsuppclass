@@ -1,101 +1,100 @@
-# نصب‌کننده و میان‌بر میزکار
+# Installer and desktop shortcut
 
-`netsupp-setup.exe` یک برنامهٔ نیتیو Win32 است: نه PowerShell، نه `cmd`، نه
-پنجرهٔ کنسول. هر نقش با همان فایل نصب می‌شود.
+`netsupp-setup.exe` is a native Win32 program: no PowerShell, no `cmd`, no console window. The
+same file installs either role.
 
-## ۱. اجرای معمول
+## 1. Normal use
 
 ```
-netsupp-setup.exe                               # ویزارد گرافیکی
-netsupp-setup.exe --role teacher --silent       # نصب بی‌صدا (استاد)
+netsupp-setup.exe                               # graphical wizard
+netsupp-setup.exe --role teacher --silent       # silent install (teacher)
 netsupp-setup.exe --role student --code ABC123 --silent
 netsupp-setup.exe --uninstall [--purge] [--silent]
-netsupp-setup.exe --dir "D:\NetSupp"            # مسیر دلخواه
-netsupp-setup.exe --per-user                    # بدون درخواست UAC
+netsupp-setup.exe --dir "D:\NetSupp"            # custom folder
+netsupp-setup.exe --per-user                    # no UAC prompt
 ```
 
-## ۲. دو حالت نصب
+## 2. Two install modes
 
-| حالت | مسیر | چه چیزی ثبت می‌شود |
+| Mode | Path | What gets registered |
 |---|---|---|
-| ماشینی (با UAC) | `C:\Program Files\NetSupp` | قاعدهٔ فایروال، نگهبان سامانه‌ای (Task Scheduler, SYSTEM)، ثبت در `HKLM`، میان‌بر در Desktop عمومی |
-| کاربری (بدون UAC) | `%LOCALAPPDATA%\Programs\NetSupp` | فقط برنامه + میان‌بر در Desktop کاربر + ثبت در `HKCU`؛ فایروال و نگهبان ثبت نمی‌شوند |
+| Machine (with UAC) | `C:\Program Files\NetSupp` | firewall rule, system watchdog (Task Scheduler, SYSTEM), `HKLM` registration, shortcut in the public Desktop |
+| Per-user (no UAC) | `%LOCALAPPDATA%\Programs\NetSupp` | program + shortcut in the user's Desktop + `HKCU` registration; no firewall rule and no watchdog |
 
-اگر کاربر پنجرهٔ UAC را رد کند، نصب‌کننده **متوقف نمی‌شود**: پیام کوتاهی نشان
-می‌دهد و با حالت کاربری ادامه می‌دهد. این رفتار برای رایانه‌هایی است که استاد
-دسترسی مدیر ندارد.
+If the user declines the UAC prompt the installer **does not stop**: it shows a short message and
+continues in per-user mode. That path exists for computers where the teacher has no administrator
+rights.
 
-## ۳. رفع مشکل «آیکون برنامه را باز نمی‌کند»
+## 3. Fixing "the icon does not open the program"
 
-علت‌های ممکن و کاری که این نسخه انجام می‌دهد:
+Possible causes and what this version does about them:
 
-| علت | رفتار فعلی |
+| Cause | Current behaviour |
 |---|---|
-| میان‌بر قدیمی به فایل حذف‌شده اشاره می‌کرد | همهٔ نام‌های قدیمی (فارسی، `?????? ????`، انگلیسی) در Desktop عمومی، Desktop کاربر و Start Menu پاک و از نو ساخته می‌شوند |
-| فرایند کنسول هنگام شروع بی‌صدا می‌مرد (WebView2 نبود) | پنجرهٔ بومی GPUI جای WebView2 را گرفت؛ اگر آن هم ممکن نبود، WebView2 و سپس مرورگر پیش‌فرض امتحان می‌شود |
-| خطای شروع فقط در کنسولِ محوشده دیده می‌شد | هر خطای شروع یک **MessageBox فارسی** با مسیر `console.log` نشان می‌دهد |
-| دوبار کلیک، وقتی نسخه‌ای از قبل باز است | اگر پورت محلی در اختیار نمونهٔ باز باشد، همان پنجره به جلو می‌آید (`FindWindow` + `SetForegroundWindow`) نه اینکه برنامه بی‌صدا خارج شود |
-| `.lnk` بدون `ShowCmd` | اکنون `SetShowCmd(SW_SHOWNORMAL)` صریح تنظیم می‌شود |
+| The old shortcut pointed at a deleted file | every legacy name (English, the previous Persian name, `?????? ????`) is removed from the public Desktop, the user's Desktop and the Start menu, then recreated |
+| The console process died silently at startup (no WebView2) | the native GPUI window replaced WebView2; if that is unavailable too, WebView2 and then the default browser are tried |
+| The startup error was only visible in a vanishing console | every startup failure shows a **MessageBox** with the path of `console.log` |
+| Double-click while an instance is already running | if the local port belongs to the running instance, that window is brought forward (`FindWindow` + `SetForegroundWindow`) instead of exiting silently |
+| A `.lnk` without `ShowCmd` | `SetShowCmd(SW_SHOWNORMAL)` is now set explicitly |
 
-برای عیب‌یابی دستی:
+Manual diagnosis:
 
 ```powershell
 Get-Content "$env:LOCALAPPDATA\NetSupp\Console\console.log" -Tail 40
 Get-Content "$env:ProgramData\NetSupp\setup.log" -Tail 40
 ```
 
-## ۴. پرش/سوسو زدن پنجرهٔ نصب
+## 4. No flicker in the installer window
 
-ویزارد با GDI+ رسم می‌شود ولی دیگر **مستقیماً روی پنجره** نمی‌کشد:
+The wizard draws with GDI+ but no longer paints **directly onto the window**:
 
-* هر فریم در یک بیت‌مپ آفسکرین (هم‌اندازهٔ پنجره) رسم و با یک `BitBlt`
-  منتقل می‌شود؛
-* `WM_ERASEBKGND` مصرف می‌شود و کلاس پنجره `CS_HREDRAW|CS_VREDRAW` ندارد،
-  پس تغییر اندازه باعث پاک‌شدن کل قاب نمی‌شود؛
-* در زمان نصب، فقط وقتی درصد یا متن وضعیت تغییر کند `InvalidateRect`
-  صدا زده می‌شود (قبلاً هر ۶۰ms کل پنجره دوباره رسم می‌شد).
+* every frame is drawn into an offscreen bitmap the size of the window and blitted once;
+* `WM_ERASEBKGND` is consumed and the window class does not use `CS_HREDRAW|CS_VREDRAW`, so
+  resizing does not wipe the whole frame;
+* during installation `InvalidateRect` is called only when the percentage or the status line
+  changes (previously the whole window was redrawn every 60 ms).
 
-## ۵. ساخت بسته
+## 5. Building the package
 
 ```powershell
-.\installers\build-setup.ps1           # پوشه + ZIP
-.\installers\build-setup.ps1 -Exe      # + فایل تک‌فایلی IExpress
+.\installers\build-setup.ps1           # folder + ZIP
+.\installers\build-setup.ps1 -Exe      # + IExpress single file
 ```
 
-خروجی در `dist\NetSupp-Setup-<version>\` و `dist\NetSupp-Setup-<version>.zip`.
+Output lands in `dist\NetSupp-Setup-<version>\` and `dist\NetSupp-Setup-<version>.zip`.
 
-## ۶. آزمون انجام‌شده
+## 6. Tests performed
 
-* `netsupp-setup.exe --self-test <dir>`: نوشتن/خواندن `agent.json` و ساخت
-  میان‌بر با نام فارسی.
-* `cargo test --workspace` (۱۴۳ آزمون) و `tools/e2e.ps1` سبز.
-* **نصب واقعی با UAC روی این ماشین انجام نشده** (نیازمند تأیید مدیر است)؛
-  مسیر نصب ماشینی، ثبت فایروال و نگهبان باید یک بار روی یک دستگاه آزمایشی
-  تأیید شود.
+* `netsupp-setup.exe --self-test <dir>`: writes and reads `agent.json` and creates a shortcut
+  with the product name.
+* `cargo test --workspace` and `tools/e2e.ps1` green.
+* **A real install with UAC has not been done on this machine** (it needs an administrator
+  decision); the machine install path, firewall registration and watchdog should be confirmed once
+  on a test device.
 
-## ۴. آیکون برنامه
+## 7. Application icon
 
-آیکون محصول یک فایل `.ico` با هفت اندازه (۱۶، ۲۴، ۳۲، ۴۸، ۶۴، ۱۲۸ و ۲۵۶) است:
+The product icon is one `.ico` file with seven sizes (16, 24, 32, 48, 64, 128 and 256):
 
-- با `build.rs` و `embed-resource` داخل هر سه فایل اجرایی (`netsupp-setup.exe`،
-  `netsupp-console.exe`، `netsupp-agent.exe`) کامپایل می‌شود، پس حتی اگر
-  `netsupp.ico` کنار برنامه نباشد، Explorer و نوار وظیفه آیکون درست را نشان می‌دهند؛
-- در میان‌بر میزکار و منوی شروع با `SetIconLocation` ثبت می‌شود؛
-- در ویزارد نصب در سرصفحه رسم می‌شود؛
-- در سینی سیستم عامل دانش‌آموز، اگر فایل کنار exe نبود، از نسخهٔ داخل exe خوانده می‌شود.
+- `build.rs` and `embed-resource` compile it into all three executables (`netsupp-setup.exe`,
+  `netsupp-console.exe`, `netsupp-agent.exe`), so Explorer and the taskbar show the right icon even
+  when `netsupp.ico` is not next to the program;
+- it is set on the desktop and Start menu shortcuts with `SetIconLocation`;
+- it is drawn in the installer header;
+- the student's tray icon falls back to the embedded copy when the file is missing.
 
-## ۵. بدون پنجرهٔ cmd
+## 8. No cmd window
 
-هر سه برنامه با زیرسیستم `windows` لینک می‌شوند؛ دوبار کلیک روی میان‌بر هیچ
-پنجرهٔ سیاهی باز نمی‌کند. برای اینکه خروجی خط فرمان از دست نرود، کنسول در شروع
-`AttachConsole(ATTACH_PARENT_PROCESS)` را صدا می‌زند: اگر برنامه از PowerShell یا
-cmd اجرا شود، همان‌جا چاپ می‌کند؛ اگر از Explorer اجرا شود، هیچ کنسولی ساخته نمی‌شود.
+All three programs link with the `windows` subsystem, so double-clicking a shortcut opens no black
+window. To keep command-line output usable, the console calls
+`AttachConsole(ATTACH_PARENT_PROCESS)` at startup: started from PowerShell or cmd it prints there;
+started from Explorer it creates no console at all.
 
-## ۶. چیدمان ویزارد
+## 9. Wizard layout
 
-ویزارد یک چیدمان استاندارد نصب‌کننده دارد: سرصفحه با آیکون و نسخه، ستون «مراحل
-نصب»، کارت‌های انتخاب نقش، فیلد کد ثبت، و نوار پایین با دکمهٔ اصلی سمت راست و
-«انصراف» کنارش. پیش‌نمایش هر صفحه بدون باز کردن پنجره:
+The wizard uses a standard installer layout: a header with the icon and version, a "setup steps"
+column, role cards, the class-code field, and a footer with the primary button on the right and
+"Cancel" beside it. Every screen can be rendered without opening a window:
 
 ```
 netsupp-setup.exe --render-preview ui.png --scene student|teacher|progress|success|uninstall [--scale 2]

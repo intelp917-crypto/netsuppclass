@@ -1,33 +1,40 @@
-# منابع (Resources)
+# Resources
 
-در این پروژه، منابع **درون باینری** قرار می‌گیرند تا نصب بتواند یک فایل اجرایی تنها
-باشد و مسیرهای نسبی و از‌دست‌رفتگی فایل ممکن نباشد.
+In this project every resource is **embedded in the binary** so an install can be a single
+executable and a missing relative path can never happen.
 
-| منبع | مکان واقعی | نحوه بارگذاری |
+| Resource | Real location | How it is loaded |
 |---|---|---|
-| فونت وزیرمتن (۵۰ کیلوبایت، subset) | `apps/netsupp-console/assets/vazirmatn.woff2` | `include_bytes!` در `api.rs`، سرو روی `/assets/vazirmatn.woff2` |
-| صفحه داشبورد | `apps/netsupp-console/assets/index.html` | `include_str!` |
-| شیوه‌نامه | `apps/netsupp-console/assets/styles.css` | `include_str!` |
-| منطق رابط | `apps/netsupp-console/assets/app.js` | `include_str!` |
-| رشته‌های فارسی مشترک | `crates/netsupp-localization/src/lib.rs` | کد Rust |
-| آیکون‌ها | SVG درون‌خطی در `index.html` | — |
-| شناسنامه/نسخه/توسعه‌دهنده | `crates/netsupp-core/src/about.rs` | `AboutInfo` |
+| dashboard page | `apps/netsupp-console/assets/index.html` | `include_str!` |
+| stylesheet | `apps/netsupp-console/assets/styles.css` | `include_str!` |
+| UI logic | `apps/netsupp-console/assets/app.js` | `include_str!` |
+| logo image | `apps/netsupp-console/assets/logo.png` | served from the embedded asset set on `/assets/logo.png` |
+| application icon | `resources/netsupp.ico` | used by the installer for shortcuts and the packaged icons |
+| UI catalogue (English) | `crates/netsupp-localization/src/lib.rs` | Rust code |
+| icons | inline SVG in `index.html`, vector drawing in GPUI | — |
+| about / version / developer | `crates/netsupp-core/src/about.rs` | `AboutInfo` |
 
-## چرا اینجا فایل فونت/آیکون جدا نیست؟
+## No web font file any more
 
-* یک فایل اجرایی، بدون پوشه جانبی ⇒ استقرار و ارتقای ساده در آزمایشگاه.
-* همراه‌بودن نسخه فونت با نسخه برنامه ⇒ عدم وابستگی به فونت نصب‌شده روی سیستم و
-  یکسان‌بودن شکل‌دهی فارسی روی همه رایانه‌ها.
-* هزینه: افزایش چند ده کیلوبایتی اندازه باینری — که با ۱٫۹ مگابایت عامل و ۴٫۴ مگابایت
-  کنسول قابل قبول است.
+Until 1.5 the dashboard shipped a 50 KB subset webfont (`vazirmatn.woff2`) because the UI was
+Persian. The interface is now English, so the font file, its `/assets/vazirmatn.woff2` route and its
+`@font-face` block were removed; the CSS uses the system stack
+(`"Segoe UI", Tahoma, sans-serif`). This removes a request per page load and keeps rendering
+identical on every Windows machine, since Segoe UI ships with the OS.
 
-## فونت‌های جایگزین
+The native GPUI windows (console and setup wizard) draw text through DirectWrite with the same Segoe
+UI family, so the two surfaces share one typeface.
 
-اگر مؤسسه فونت دیگری (مثلاً IRANSans با پروانه مناسب) را ترجیح می‌دهد، فقط فایل
-`vazirmatn.woff2` را با فایل هم‌نام جایگزین کنید و `@font-face` در `styles.css` را
-بازبینی کنید. مجوز فونت باید با استفاده سازمانی سازگار باشد.
+## Changing the typeface
 
-## آیکون برنامه (⬜)
+Because nothing is embedded, changing the font means editing the stack in `styles.css` (dashboard)
+and `theme.rs` (native windows). Keep it to fonts present on the target Windows versions; a webfont
+would have to be re-embedded with `include_bytes!`.
 
-آیکون `.ico` و منابع نسخه (`VERSIONINFO`) هنوز به باینری‌ها افزوده نشده‌اند؛ این کار
-در `build.rs` با crate‌ای مانند `winresource` انجام می‌شود و بخشی از فاز ۹ است.
+## Application icon
+
+`resources/netsupp.ico` is a real multi-size icon and travels in the package; the installer uses it
+for the desktop and Start-menu shortcuts. It is **not** yet compiled into the executables as a
+resource: a `.ico` plus `VERSIONINFO` would be added in `build.rs` with a crate such as `winresource`
+(phase 9). Until then the running windows draw their icon at runtime and Explorer shows the generic
+executable icon for the `.exe` files themselves.
