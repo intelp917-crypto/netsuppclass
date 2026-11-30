@@ -1,4 +1,4 @@
-# Design tokens
+# Design tokens — English UI
 
 Both native windows — the installer wizard and the console — draw from one
 palette, defined once per program:
@@ -8,7 +8,9 @@ palette, defined once per program:
 | Setup wizard | `apps/netsupp-setup/src/theme.rs` |
 | Console | `apps/netsupp-console/src/native.rs` (`const BG … const WARN`) |
 
-The values are identical, so the two programs read as one product.
+The values are identical, so the two programs read as one product. Both windows
+are **English and left to right**: no Persian string is drawn by either program,
+so no bidi or shaping rules can make a label look mirrored.
 
 ## Tokens
 
@@ -32,22 +34,23 @@ The values are identical, so the two programs read as one product.
 
 ## Rules
 
-1. **One accent.** Selection, primary action and progress all use `INK`. A colour
-   is only allowed for meaning: green = success, red = destructive/error, amber =
-   warning. No decorative tints, no second blue.
+1. **One accent.** Selection, primary action and progress all use indigo
+   `#4338CA`. A colour is only allowed for meaning: green = success, red =
+   destructive/error. No decorative tints, no second accent.
 2. **No colour literal outside the palette.** The setup app enforces this with a
    unit test (`theme::tests::drawing_code_uses_only_tokens`), which scans `ui.rs`
    for `0xFFRRGGBB` literals and fails. Add a token, never a hex value.
-3. **Nothing below 12px.** Both windows clamp their smallest text size to 12px:
-   Persian at 10px turns into noise at Windows DPI, which is what "the text is
-   scrambled" looked like. Titles sit at 20–24px.
+3. **One type scale, nothing below 12.5px.** 12.5 caption, 13 body, 15 card
+   title, 20 window title, 24 completion title; the face is Segoe UI. Digits are
+   Latin everywhere — a mixed numeral system is what made the old screens look
+   inconsistent.
 4. **White, hairline, ink.** Cards are white rectangles with a 1px `LINE` border;
    a selected card takes a 1.5px `INK` border and a filled `INK` check. No card
    fills, no shadows.
-5. **RTL.** The installer draws through GDI+ with `StringFormatFlagsDirectionRightToLeft`
-   (native Persian shaping). The console draws through GPUI, which has no bidi, so
-   every string passes `netsupp_localization::rtl::visual` exactly once — in
-   `fa()`, and nowhere else.
+5. **Direction.** The installer draws through GDI+ left to right. The console
+   draws through GPUI, which lays glyphs out in the order it is given them, so
+   English text needs no conversion. `fa()` is the single entry point for strings
+   and currently passes them through unchanged.
 6. **Numbers** are converted to Persian digits by `fa_digits` in the installer.
    The bidi algorithm keeps digit runs left-to-right; verify any change with
    `netsupp-setup.exe --render-preview out.png --scene student --scale 2` and look

@@ -24,3 +24,6 @@ desktop.ini
 
 # Built installers (rebuild with installers/build-setup.ps1)
 /dist/
+
+# Release scratch and unused assets
+/.release/
