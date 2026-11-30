@@ -29,9 +29,12 @@ pub const BORDER: u32 = 0xFFE5_E5E5;
 pub const HOVER_LINE: u32 = 0xFF9C_A3AF;
 pub const HOVER_FILL: u32 = 0xFFF5_F5F5;
 
-/// Selection, primary action and progress all use INK, so no window shows two
-/// competing accents.
-pub const ACCENT_INK: u32 = INK;
+/// The one accent: selection, primary action and progress share it, so no window
+/// shows two competing colours.
+pub const ACCENT: u32 = 0xFF43_38CA;
+pub const ACCENT_HOVER: u32 = 0xFF37_30A3;
+/// Tint of a selected card — the only tinted surface in the window.
+pub const ACCENT_SOFT: u32 = 0xFFF5_F3FF;
 pub const TRACK: u32 = 0xFFF1_F5F9;
 
 pub const DISABLED_FILL: u32 = 0xFFF1_F5F9;

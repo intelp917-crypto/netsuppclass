@@ -1447,7 +1447,7 @@ impl Inner {
             locks_devices: session.mode.locks_devices(),
             duration_secs: session.duration_secs,
             remaining_secs: remaining,
-            remaining_fa: persian::format_duration_fa(u64::from(remaining)),
+            remaining_fa: netsupp_core::persian::format_duration_en(u64::from(remaining)),
             timer_running: session.ends_unix.is_some() && remaining > 0,
             ends_unix: session.ends_unix,
         }
@@ -2605,7 +2605,7 @@ impl Inner {
                 netsupp_localization::messages::DRIVER_ABSENT.to_string()
             },
             service_fa: netsupp_windows_compat::service::status().label_fa().to_string(),
-            started_fa: persian::format_duration_fa(self.started_at.elapsed().as_secs()),
+            started_fa: netsupp_core::persian::format_duration_en(self.started_at.elapsed().as_secs()),
             classrooms: classroom_count,
             now_fa: netsupp_localization::now_fa(),
             broadcast: self.broadcast_view(),

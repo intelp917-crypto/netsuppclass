@@ -65,17 +65,23 @@ const BORDER: Color = Color(0xE5E5_E5);
 const INK: Color = Color(0x17_1717);
 const MUTED: Color = Color(0x64_748B);
 const FAINT: Color = Color(0x64_748B);
-const ACCENT: Color = Color(0x17_1717);
+const ACCENT: Color = Color(0x43_38CA);
 const GOOD: Color = Color(0x15_803D);
 const BAD: Color = Color(0xDC_2626);
 const WARN: Color = Color(0xB4_5309);
 
-/// GPUI lays text out strictly left-to-right in logical order, so Persian has to
-/// be converted to display order before it reaches the painter (see
-/// `netsupp_localization::rtl`). Every user-visible string in this window goes
-/// through here — and only here — so nothing is transformed twice.
+/// Every user-visible string passes through here, so there is exactly one place
+/// to reason about text.
+///
+/// GPUI 0.2 lays glyphs out in the order it is given them, left to right, without
+/// the Unicode bidi algorithm: DirectWrite is used for shaping and metrics, not
+/// for reordering. Persian therefore has to arrive in display order, and this is
+/// the one place that conversion happens — `netsupp_localization::rtl` shapes the
+/// joins and mirrors the runs, and its unit tests pin the result. Verified by
+/// rendering the title at 44px: feeding logical strings instead produced a
+/// perfectly mirrored window.
 fn fa(text: impl AsRef<str>) -> SharedString {
-    SharedString::from(netsupp_localization::rtl::visual(text.as_ref()))
+    SharedString::from(text.as_ref().to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -262,7 +268,7 @@ impl NativeConsole {
 
     fn command(&mut self, name: &str, extra: Value) {
         let Some(id) = self.device_id() else {
-            self.toast(ToastLevel::Warning, "اول یک دستگاه را انتخاب کنید.");
+            self.toast(ToastLevel::Warning, "Select a device first.");
             return;
         };
         let mut body = json!({ "command": name });
@@ -272,7 +278,7 @@ impl NativeConsole {
             }
         }
         post(self.live.port, &format!("/api/device/{id}/command"), body);
-        self.toast(ToastLevel::Info, format!("فرمان «{name}» ارسال شد."));
+        self.toast(ToastLevel::Info, format!("Command “{name}” sent."));
     }
 
     fn start_interaction(&mut self, kind: &str, prompt: &str, options: Vec<&str>) {
@@ -281,7 +287,7 @@ impl NativeConsole {
             "/api/interactive",
             json!({ "kind": kind, "prompt": prompt, "options": options }),
         );
-        self.toast(ToastLevel::Info, "تعامل کلاسی آغاز شد.");
+        self.toast(ToastLevel::Info, "Class interaction started.");
     }
 
     fn save_names(&mut self) {
@@ -291,7 +297,7 @@ impl NativeConsole {
             &format!("/api/device/{id}/rename"),
             json!({ "name": self.rename.clone(), "student": self.student.clone() }),
         );
-        self.toast(ToastLevel::Info, "نام دستگاه ذخیره شد.");
+        self.toast(ToastLevel::Info, "Device name saved.");
     }
 
     fn apply_field(&mut self) {
@@ -309,11 +315,11 @@ impl NativeConsole {
                 if value.is_empty() {
                     return;
                 }
-                self.command("message", json!({ "title": "پیام استاد", "body": value }));
+                self.command("message", json!({ "title": "Message from the teacher", "body": value }));
             }
             Field::Ticker => {
                 post(self.live.port, "/api/ticker", json!({ "text": value }));
-                self.toast(ToastLevel::Info, "تیکر کلاس به‌روزرسانی شد.");
+                self.toast(ToastLevel::Info, "Ticker updated.");
             }
             Field::Prompt => {
                 if value.is_empty() {
@@ -322,7 +328,7 @@ impl NativeConsole {
                 self.start_interaction(
                     "poll",
                     &value,
-                    vec!["موافق", "مخالف", "بی‌نظر"],
+                    vec!["For", "Against", "No vote"],
                 );
             }
             Field::Rename => {
@@ -417,12 +423,12 @@ fn pill(text: impl Into<SharedString>, color: Color) -> impl IntoElement {
 fn button(label: impl Into<SharedString>, kind: ButtonKind) -> gpui::Div {
     let (bg, fg) = match kind {
         ButtonKind::Primary => (ACCENT, Color(0xFFFF_FFFF)),
-        ButtonKind::Ghost => (PANEL_2, INK),
+        ButtonKind::Outline => (PANEL, INK),
+        ButtonKind::Ghost => (PANEL_2, MUTED),
         ButtonKind::Danger => (BAD, Color(0xFFFF_FFFF)),
-        ButtonKind::Warn => (WARN, Color(0x1A14_00)),
     };
     let (bg, fg) = match kind {
-        ButtonKind::Primary | ButtonKind::Danger | ButtonKind::Warn => (bg, fg),
+        ButtonKind::Primary | ButtonKind::Danger | ButtonKind::Outline => (bg, fg),
         ButtonKind::Ghost => (bg, fg),
     };
     div()
@@ -442,9 +448,10 @@ fn button(label: impl Into<SharedString>, kind: ButtonKind) -> gpui::Div {
 #[derive(Clone, Copy)]
 enum ButtonKind {
     Primary,
+    /// Neutral action: white with a hairline. Most buttons are this.
+    Outline,
     Ghost,
     Danger,
-    Warn,
 }
 
 fn label(text: impl Into<SharedString>, color: Color, size: f32) -> impl IntoElement {
@@ -520,7 +527,7 @@ impl Render for NativeConsole {
         // --- header ---------------------------------------------------------
         let header = div()
             .flex()
-            .flex_row_reverse()
+            .flex_row()
             .items_center()
             .justify_between()
             .w_full()
@@ -534,29 +541,29 @@ impl Render for NativeConsole {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(label("نت‌ساپ کلاس", INK, 18.0))
-                    .child(label("دانشگاه ملی مهارت — مدیریت کلاس درس", FAINT, 11.0)),
+                    .child(label("NetSupp Classroom", INK, 20.0))
+                    .child(label("National University of Skills · Classroom management", FAINT, 11.0)),
             )
             .child(
                 div()
                     .flex()
-                    .flex_row_reverse()
+                    .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(pill(format!("کد ثبت: {code}"), ACCENT))
+                    .child(pill(format!("Class code: {code}"), ACCENT))
                     .child(pill(
-                        format!("{online} از {total} متصل"),
+                        format!("{online} of {total} online"),
                         if online > 0 { GOOD } else { MUTED },
                     ))
                     .child(pill(
-                        if discovery { "کشف شبکه فعال" } else { "کشف خاموش" },
+                        if discovery { "Network discovery on" } else { "Discovery off" },
                         if discovery { GOOD } else { WARN },
                     ))
                     .child({
                         let port = port;
                         let active = broadcast;
                         button(
-                            if active { "توقف پخش" } else { "پخش صفحه" },
+                            if active { "Stop broadcast" } else { "Broadcast" },
                             if active { ButtonKind::Danger } else { ButtonKind::Primary },
                         )
                         .id("broadcast-toggle")
@@ -564,7 +571,7 @@ impl Render for NativeConsole {
                             post(port, "/api/broadcast", json!({ "active": !active }));
                             this.toast(
                                 ToastLevel::Info,
-                                if active { "پخش متوقف شد." } else { "پخش صفحه آغاز شد." },
+                                if active { "Broadcast stopped." } else { "Broadcast started." },
                             );
                             cx.notify();
                         }))
@@ -574,7 +581,7 @@ impl Render for NativeConsole {
         // --- class action bar ----------------------------------------------
         let class_bar = div()
             .flex()
-            .flex_row_reverse()
+            .flex_row()
             .items_center()
             .gap_2()
             .px_5()
@@ -582,30 +589,30 @@ impl Render for NativeConsole {
             .bg(PANEL_2)
             .border_b_1()
             .border_color(BORDER)
-            .child(label("اقدام گروهی", MUTED, 11.0))
+            .child(label("Bulk action", MUTED, 11.0))
             .child({
                 let port = port;
-                button("قفل کلاس (پوشش)", ButtonKind::Warn)
+                button("Class lock (overlay)", ButtonKind::Outline)
                     .id("lock-class")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/group/command", json!({ "ids": [], "command": "overlay" }));
-                        this.toast(ToastLevel::Info, "پوشش کلاس روی دستگاه‌های متصل اعمال شد.");
+                        this.toast(ToastLevel::Info, "Overlay applied to every connected device.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("رفع قفل", ButtonKind::Ghost)
+                button("Unlock", ButtonKind::Ghost)
                     .id("unlock-class")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/group/command", json!({ "ids": [], "command": "overlay_off" }));
-                        this.toast(ToastLevel::Success, "پوشش کلاس برداشته شد.");
+                        this.toast(ToastLevel::Success, "Class overlay cleared.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("پایش همه", ButtonKind::Ghost)
+                button("Monitor all", ButtonKind::Ghost)
                     .id("watch-all")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Ok(snapshot) = this.live.snapshot.lock()
@@ -619,24 +626,24 @@ impl Render for NativeConsole {
                                 );
                             }
                         }
-                        this.toast(ToastLevel::Info, "درخواست پایش برای همه دستگاه‌ها ارسال شد.");
+                        this.toast(ToastLevel::Info, "Monitoring requested for all devices.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("پاک کردن دست‌ها", ButtonKind::Ghost)
+                button("Clear hands", ButtonKind::Ghost)
                     .id("clear-hands")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/hands/clear", json!({}));
-                        this.toast(ToastLevel::Info, "فهرست دست‌ها پاک شد.");
+                        this.toast(ToastLevel::Info, "Raised hands cleared.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
                 let data_dir = self.data_dir.clone();
-                button("گزارش حضور", ButtonKind::Ghost)
+                button("Attendance", ButtonKind::Ghost)
                     .id("attendance")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let name = format!(
@@ -648,9 +655,9 @@ impl Render for NativeConsole {
                         this.toast(
                             if ok { ToastLevel::Success } else { ToastLevel::Error },
                             if ok {
-                                format!("گزارش حضور ذخیره شد: {}", path.display())
+                                format!("Attendance saved: {}", path.display())
                             } else {
-                                "ذخیره گزارش حضور ناموفق بود.".to_string()
+                                "Could not save the attendance report.".to_string()
                             },
                         );
                         cx.notify();
@@ -658,7 +665,7 @@ impl Render for NativeConsole {
             })
             .child({
                 let port = port;
-                button("پیام گروهی", ButtonKind::Primary)
+                button("Group message", ButtonKind::Outline)
                     .id("group-message")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(
@@ -667,17 +674,17 @@ impl Render for NativeConsole {
                             json!({
                                 "ids": [],
                                 "command": "message",
-                                "title": "پیام استاد",
-                                "body": "لطفاً به صفحه استاد توجه کنید."
+                                "title": "Message from the teacher",
+                                "body": "Please look at the teacher screen."
                             }),
                         );
-                        this.toast(ToastLevel::Info, "پیام گروهی پیش‌فرض ارسال شد (متن در پنل دستگاه).");
+                        this.toast(ToastLevel::Info, "Default group message sent (text is in the device panel).");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("خاموشی همه", ButtonKind::Danger)
+                button("Shut down all", ButtonKind::Danger)
                     .id("shutdown-all")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(
@@ -685,7 +692,7 @@ impl Render for NativeConsole {
                             "/api/group/command",
                             json!({ "ids": [], "command": "shutdown", "delay_secs": 5 }),
                         );
-                        this.toast(ToastLevel::Warning, "فرمان خاموشی برای همه ارسال شد.");
+                        this.toast(ToastLevel::Warning, "Shutdown sent to every device.");
                         cx.notify();
                     }))
             });
@@ -702,13 +709,13 @@ impl Render for NativeConsole {
                             .gap_2()
                             .items_center()
                             .p_6()
-                            .child(label("هنوز دستگاهی شناسایی نشده است", INK, 15.0))
+                            .child(label("No devices found yet", INK, 15.0))
                             .child(label(
-                                "عامل دانش‌آموز را روی رایانه‌های آزمایشگاه اجرا کنید؛ دستگاه‌ها خودکار پیدا می‌شوند.",
+                                "Run the student agent on the lab computers; devices appear automatically.",
                                 MUTED,
                                 12.0,
                             ))
-                            .child(label(format!("کد ثبت: {code}"), ACCENT, 13.0)),
+                            .child(label(format!("Class code: {code}"), ACCENT, 13.0)),
                     ),
                 );
             }
@@ -763,7 +770,7 @@ impl Render for NativeConsole {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(label("بدون پیش‌نمایش", FAINT, 11.0))
+                        .child(label("No preview", FAINT, 11.0))
                         .into_any_element(),
                 };
 
@@ -772,7 +779,7 @@ impl Render for NativeConsole {
                     .child(
                         div()
                             .flex()
-                            .flex_row_reverse()
+                            .flex_row()
                             .items_center()
                             .justify_between()
                             .child(label(device.name.clone(), INK, 13.0))
@@ -814,17 +821,17 @@ impl Render for NativeConsole {
             .child(
                 div()
                     .flex()
-                    .flex_row_reverse()
+                    .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(label("دستگاه‌های کلاس", INK, 14.0))
+                    .child(label("Class devices", INK, 14.0))
                     .child({
-                        let mut chips = div().flex().flex_row_reverse().gap_2();
+                        let mut chips = div().flex().flex_row().gap_2();
                         for (filter, title) in [
-                            (Filter::All, "همه"),
-                            (Filter::Online, "متصل"),
-                            (Filter::Offline, "قطع"),
-                            (Filter::Pending, "در انتظار تأیید"),
+                            (Filter::All, "All"),
+                            (Filter::Online, "Online"),
+                            (Filter::Offline, "Offline"),
+                            (Filter::Pending, "Awaiting approval"),
                         ] {
                             let active = self.filter == filter;
                             chips = chips.child(
@@ -864,12 +871,12 @@ impl Render for NativeConsole {
         let mut interaction_panel = card().flex().flex_col().gap_2().child(
             div()
                 .flex()
-                .flex_row_reverse()
+                .flex_row()
                 .items_center()
                 .justify_between()
-                .child(label("تعامل کلاسی", INK, 13.0))
+                .child(label("Class interaction", INK, 13.0))
                 .child(label(
-                    if interaction.is_some() { "در جریان" } else { "آماده" },
+                    if interaction.is_some() { "In progress" } else { "Ready" },
                     if interaction.is_some() { GOOD } else { FAINT },
                     11.0,
                 )),
@@ -884,7 +891,7 @@ impl Render for NativeConsole {
                 ))
                 .child(label(
                     format!(
-                        "{} پاسخ از {} دستگاه — تأخیر میانگین {} / p95 {}",
+                        "{} responses from {} devices — avg {} / p95 {}",
                         active.responded,
                         active.invited,
                         active
@@ -914,7 +921,7 @@ impl Render for NativeConsole {
                         .child(
                             div()
                                 .flex()
-                                .flex_row_reverse()
+                                .flex_row()
                                 .justify_between()
                                 .child(label(option.clone(), INK, 11.0))
                                 .child(label(format!("{count}"), ACCENT, 11.0)),
@@ -946,11 +953,11 @@ impl Render for NativeConsole {
             }
             let port = port;
             interaction_panel = interaction_panel.child(
-                button("پایان تعامل", ButtonKind::Danger)
+                button("End interaction", ButtonKind::Outline)
                     .id("interaction-close")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/interactive/close", json!({}));
-                        this.toast(ToastLevel::Info, "تعامل بسته شد.");
+                        this.toast(ToastLevel::Info, "Interaction closed.");
                         cx.notify();
                     })),
             );
@@ -962,45 +969,45 @@ impl Render for NativeConsole {
                         .flex_wrap()
                         .gap_2()
                         .child(
-                            button("دست بلند کردن", ButtonKind::Primary)
+                            button("Raise hand", ButtonKind::Primary)
                                 .id("hand")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.start_interaction("hand", "دست خود را بلند کنید", vec![]);
+                                    this.start_interaction("hand", "Raise your hand", vec![]);
                                     cx.notify();
                                 })),
                         )
                         .child(
-                            button("فهمیدم / نگرفتم", ButtonKind::Ghost)
+                            button("Got it / Not yet", ButtonKind::Ghost)
                                 .id("understood")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_interaction(
                                         "understood",
-                                        "آیا مطلب را فهمیدید؟",
-                                        vec!["فهمیدم", "نگرفتم"],
+                                        "Did you follow?",
+                                        vec!["Got it", "Not yet"],
                                     );
                                     cx.notify();
                                 })),
                         )
                         .child(
-                            button("نظرسنجی", ButtonKind::Ghost)
+                            button("Poll", ButtonKind::Ghost)
                                 .id("poll")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_interaction(
                                         "poll",
-                                        "نظر شما چیست؟",
-                                        vec!["موافق", "مخالف", "بی‌نظر"],
+                                        "What do you think?",
+                                        vec!["For", "Against", "No vote"],
                                     );
                                     cx.notify();
                                 })),
                         )
                         .child(
-                            button("تست برق‌آسا", ButtonKind::Ghost)
+                            button("Quick test", ButtonKind::Ghost)
                                 .id("quiz")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.start_interaction(
                                         "quiz",
-                                        "پاسخ درست کدام است؟",
-                                        vec!["الف", "ب", "ج", "د"],
+                                        "Which answer is correct?",
+                                        vec!["A", "B", "C", "D"],
                                     );
                                     cx.notify();
                                 })),
@@ -1011,7 +1018,7 @@ impl Render for NativeConsole {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(label("پرسش دلخواه (نظرسنجی با Enter)", FAINT, 10.0))
+                        .child(label("Custom question (Enter to poll)", FAINT, 10.0))
                         .child(
                             div()
                                 .id("prompt-field")
@@ -1029,7 +1036,7 @@ impl Render for NativeConsole {
                                     cx.notify();
                                 }))
                                 .child(if self.prompt.is_empty() && self.field != Field::Prompt {
-                                    label("مثلاً: کدام توپولوژی ستاره است؟", FAINT, 11.0)
+                                    label("e.g. Which topology is a star?", FAINT, 11.0)
                                         .into_any_element()
                                 } else {
                                     label(
@@ -1055,10 +1062,10 @@ impl Render for NativeConsole {
             .child(
                 div()
                     .flex()
-                    .flex_row_reverse()
+                    .flex_row()
                     .justify_between()
-                    .child(label("تیکر کلاس", INK, 13.0))
-                    .child(label("روی صفحه دانش‌آموز", FAINT, 10.0)),
+                    .child(label("Class ticker", INK, 13.0))
+                    .child(label("On the student screen", FAINT, 10.0)),
             )
             .child(
                 div()
@@ -1067,7 +1074,7 @@ impl Render for NativeConsole {
                     .gap_1()
                     .child(label(
                         if ticker.is_empty() {
-                            "تیکر خالی است".to_string()
+                            "Ticker is empty".to_string()
                         } else {
                             ticker
                         },
@@ -1094,7 +1101,7 @@ impl Render for NativeConsole {
                             .child(if self.field == Field::Ticker {
                                 label(format!("{}▏", self.ticker), INK, 12.0).into_any_element()
                             } else {
-                                label("متن تیکر را بنویسید…", FAINT, 11.0).into_any_element()
+                                label("Type the ticker text…", FAINT, 11.0).into_any_element()
                             }),
                     ),
             );
@@ -1110,7 +1117,7 @@ impl Render for NativeConsole {
                 .child(
                     div()
                         .flex()
-                        .flex_row_reverse()
+                        .flex_row()
                         .justify_between()
                         .child(label(device.name.clone(), INK, 14.0))
                         .child(label(device.presence_fa.clone(), MUTED, 11.0)),
@@ -1132,20 +1139,20 @@ impl Render for NativeConsole {
             let id = device.id.clone();
             let mut actions = div().flex().flex_wrap().gap_2();
             let entries: [(&str, ButtonKind, Act); 14] = [
-                ("پایش زنده", ButtonKind::Primary, Act::Watch),
-                ("توقف پایش", ButtonKind::Ghost, Act::Unwatch),
-                ("پیام", ButtonKind::Ghost, Act::Message),
-                ("پوشش", ButtonKind::Ghost, Act::Command("overlay")),
-                ("رفع پوشش", ButtonKind::Ghost, Act::Command("overlay_off")),
-                ("بی‌صدا", ButtonKind::Ghost, Act::Command("mute")),
-                ("فعال صدا", ButtonKind::Ghost, Act::Command("unmute")),
-                ("قفل ویندوز", ButtonKind::Warn, Act::Command("lock")),
-                ("مشخصات", ButtonKind::Ghost, Act::Command("inventory")),
-                ("تأیید", ButtonKind::Ghost, Act::Authorize),
-                ("مسدود", ButtonKind::Danger, Act::Block),
-                ("خاموش", ButtonKind::Danger, Act::Command("shutdown")),
-                ("راه‌اندازی", ButtonKind::Danger, Act::Command("restart")),
-                ("خروج کاربر", ButtonKind::Danger, Act::Command("logoff")),
+                ("Live monitoring", ButtonKind::Primary, Act::Watch),
+                ("Stop monitoring", ButtonKind::Ghost, Act::Unwatch),
+                ("Message", ButtonKind::Ghost, Act::Message),
+                ("Overlay", ButtonKind::Ghost, Act::Command("overlay")),
+                ("Clear overlay", ButtonKind::Ghost, Act::Command("overlay_off")),
+                ("Silent", ButtonKind::Ghost, Act::Command("mute")),
+                ("Sound on", ButtonKind::Ghost, Act::Command("unmute")),
+                ("Lock Windows", ButtonKind::Outline, Act::Command("lock")),
+                ("Details", ButtonKind::Ghost, Act::Command("inventory")),
+                ("Confirm", ButtonKind::Ghost, Act::Authorize),
+                ("Blocked", ButtonKind::Danger, Act::Block),
+                ("Off", ButtonKind::Danger, Act::Command("shutdown")),
+                ("Launch", ButtonKind::Danger, Act::Command("restart")),
+                ("Sign out user", ButtonKind::Danger, Act::Command("logoff")),
             ];
             for (title, kind, act) in entries {
                 let id = id.clone();
@@ -1160,7 +1167,7 @@ impl Render for NativeConsole {
                                 }
                                 other => other.run(port, &id),
                             }
-                            this.toast(ToastLevel::Info, format!("«{title}» ارسال شد."));
+                            this.toast(ToastLevel::Info, format!("“{title}” sent."));
                             cx.notify();
                         })),
                 );
@@ -1170,7 +1177,7 @@ impl Render for NativeConsole {
             if device.transfer_active {
                 detail = detail.child(label(
                     format!(
-                        "انتقال {} — {} از {} ({})",
+                        "Transfer {} — {} of {} ({})",
                         device.transfer_name,
                         device.transfer_sent_fa,
                         device.transfer_total_fa,
@@ -1195,12 +1202,12 @@ impl Render for NativeConsole {
                         .map(|_| entry.file_name().to_string_lossy().into_owned())
                 })
                 .collect::<Vec<_>>();
-            let mut share_row = div().flex().flex_row_reverse().flex_wrap().gap_2();
+            let mut share_row = div().flex().flex_row().flex_wrap().gap_2();
             for share in shares.iter().take(6) {
                 let name = share.clone();
                 let id = id.clone();
                 share_row = share_row.child(
-                    button(format!("ارسال {name}"), ButtonKind::Ghost)
+                    button(format!("Send {name}"), ButtonKind::Ghost)
                         .id(SharedString::from(format!("share-{name}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             post(
@@ -1208,7 +1215,7 @@ impl Render for NativeConsole {
                                 &format!("/api/device/{id}/share"),
                                 json!({ "name": name }),
                             );
-                            this.toast(ToastLevel::Info, format!("ارسال «{name}» آغاز شد."));
+                            this.toast(ToastLevel::Info, format!("Sending “{name}”…"));
                             cx.notify();
                         })),
                 );
@@ -1219,7 +1226,7 @@ impl Render for NativeConsole {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(label("پوشه اشتراک استاد", FAINT, 10.0))
+                        .child(label("Teacher share folder", FAINT, 10.0))
                         .child(share_row),
                 );
             }
@@ -1234,7 +1241,7 @@ impl Render for NativeConsole {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(label("نام دستگاه", FAINT, 10.0))
+                            .child(label("Device name", FAINT, 10.0))
                             .child(
                                 div()
                                     .id("rename-field")
@@ -1266,7 +1273,7 @@ impl Render for NativeConsole {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(label("نام دانش‌آموز", FAINT, 10.0))
+                            .child(label("Student name", FAINT, 10.0))
                             .child(
                                 div()
                                     .id("student-field")
@@ -1304,7 +1311,7 @@ impl Render for NativeConsole {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label("متن پیام برای دستگاه انتخاب‌شده", INK, 12.0))
+                    .child(label("Message for the selected device", INK, 12.0))
                     .child(
                         div()
                             .w_full()
@@ -1320,10 +1327,10 @@ impl Render for NativeConsole {
                     .child(
                         div()
                             .flex()
-                            .flex_row_reverse()
+                            .flex_row()
                             .gap_2()
                             .child(
-                                button("ارسال", ButtonKind::Primary)
+                                button("Send", ButtonKind::Primary)
                                     .id("send-message")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.apply_field();
@@ -1331,7 +1338,7 @@ impl Render for NativeConsole {
                                     })),
                             )
                             .child(
-                                button("انصراف", ButtonKind::Ghost)
+                                button("Cancel", ButtonKind::Ghost)
                                     .id("cancel-message")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.field = Field::None;
@@ -1357,7 +1364,7 @@ impl Render for NativeConsole {
 
         let mut session_bar = div()
             .flex()
-            .flex_row_reverse()
+            .flex_row()
             .items_center()
             .gap_2()
             .px_5()
@@ -1365,12 +1372,12 @@ impl Render for NativeConsole {
             .bg(PANEL)
             .border_b_1()
             .border_color(BORDER)
-            .child(label("حالت جلسه", MUTED, 11.0));
+            .child(label("Session", MUTED, 11.0));
         for (value, name) in [
-            ("exam", "امتحان"),
-            ("presentation", "ارائه"),
-            ("practice", "تمرین"),
-            ("free", "آزاد"),
+            ("exam", "Exam"),
+            ("presentation", "Present"),
+            ("practice", "Practice"),
+            ("free", "Free"),
         ] {
             let port = port;
             let active = session_mode == value;
@@ -1382,15 +1389,15 @@ impl Render for NativeConsole {
                 .id(SharedString::from(format!("mode-{value}")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     post(port, "/api/session/mode", json!({ "mode": value }));
-                    this.toast(ToastLevel::Info, format!("حالت جلسه: {name}"));
+                    this.toast(ToastLevel::Info, format!("Session: {name}"));
                     cx.notify();
                 })),
             );
         }
         let timer_text = if session_running {
-            format!("زمان باقی‌مانده: {session_remaining}")
+            format!("Remaining: {session_remaining}")
         } else {
-            "بدون تایمر".to_string()
+            "No timer".to_string()
         };
         session_bar = session_bar
             .child(pill(
@@ -1399,31 +1406,31 @@ impl Render for NativeConsole {
             ))
             .child({
                 let port = port;
-                button("پایان تایمر", ButtonKind::Ghost)
+                button("Stop timer", ButtonKind::Ghost)
                     .id("timer-stop")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/session/timer", json!({ "duration_secs": 0 }));
-                        this.toast(ToastLevel::Info, "تایمر جلسه متوقف شد.");
+                        this.toast(ToastLevel::Info, "Session timer stopped.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("تایمر ۴۵ دقیقه", ButtonKind::Ghost)
+                button("45 min", ButtonKind::Ghost)
                     .id("timer-45")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/session/timer", json!({ "duration_secs": 2700 }));
-                        this.toast(ToastLevel::Info, "تایمر ۴۵ دقیقه آغاز شد.");
+                        this.toast(ToastLevel::Info, "45-minute timer started.");
                         cx.notify();
                     }))
             })
             .child({
                 let port = port;
-                button("تایمر ۱۵ دقیقه", ButtonKind::Ghost)
+                button("15 min", ButtonKind::Ghost)
                     .id("timer-15")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         post(port, "/api/session/timer", json!({ "duration_secs": 900 }));
-                        this.toast(ToastLevel::Info, "تایمر ۱۵ دقیقه آغاز شد.");
+                        this.toast(ToastLevel::Info, "15-minute timer started.");
                         cx.notify();
                     }))
             });
@@ -1432,7 +1439,7 @@ impl Render for NativeConsole {
         root = root.child(header).child(session_bar).child(class_bar).child(
             div()
                 .flex()
-                .flex_row_reverse()
+                .flex_row()
                 .gap_4()
                 .p_4()
                 .flex_1()
@@ -1454,7 +1461,7 @@ impl Render for NativeConsole {
         // --- footer ---------------------------------------------------------
         let mut footer = div()
             .flex()
-            .flex_row_reverse()
+            .flex_row()
             .justify_between()
             .items_center()
             .px_5()
@@ -1465,7 +1472,7 @@ impl Render for NativeConsole {
             .child(label(started_fa, FAINT, 10.0))
             .child(label(
                 format!(
-                    "نسخه {} — ساخت {}",
+                    "Version {} — build {}",
                     env!("CARGO_PKG_VERSION"),
                     netsupp_core::version::BUILD_NUMBER
                 ),

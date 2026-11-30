@@ -54,6 +54,24 @@ pub fn format_bytes_fa(bytes: u64) -> String {
     to_persian_digits(&text).replace('.', "٫")
 }
 
+/// `2h 05m`, `12m 30s`, `45s` — the same span as `format_duration_fa`, for the
+/// English interface.
+pub fn format_duration_en(total_seconds: u64) -> String {
+    let days = total_seconds / 86_400;
+    let hours = (total_seconds % 86_400) / 3_600;
+    let minutes = (total_seconds % 3_600) / 60;
+    let seconds = total_seconds % 60;
+    if days > 0 {
+        format!("{days}d {:02}h", hours)
+    } else if hours > 0 {
+        format!("{hours}h {:02}m", minutes)
+    } else if minutes > 0 {
+        format!("{minutes}m {:02}s", seconds)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 /// `۲ ساعت و ۵ دقیقه`
 pub fn format_duration_fa(total_seconds: u64) -> String {
     let days = total_seconds / 86_400;

@@ -46,7 +46,7 @@ use crate::trust::ConsoleTrust;
 
 /// Title of the console window. Starting the program twice focuses this window
 /// instead of failing to bind the local port and disappearing.
-pub const WINDOW_TITLE: &str = "نت‌ساپ کلاس — سامانه مدیریت کلاس درس";
+pub const WINDOW_TITLE: &str = "NetSupp Classroom — Classroom management";
 
 #[derive(Parser)]
 #[command(
