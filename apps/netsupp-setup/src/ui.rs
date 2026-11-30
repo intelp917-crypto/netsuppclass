@@ -287,6 +287,9 @@ unsafe fn text(
     if value.is_empty() || w <= 0.0 || h <= 0.0 {
         return;
     }
+    // Persian below 12px reads as noise at Windows DPI; nothing in this window
+    // may ask for it. Titles are well above the floor, so only captions move.
+    let size = size.max(12.0);
     unsafe {
         let mut family: *mut GpFontFamily = std::ptr::null_mut();
         let family_name = w!("Segoe UI");
@@ -450,25 +453,7 @@ fn fa_digits(input: &str) -> String {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Palette — the same blue/neutral system as the console window, so the two
-// programs read as one product.
-// ---------------------------------------------------------------------------
-
-const BG: u32 = 0xFFFF_FFFF;
-const BAND: u32 = 0xFFF7_F9FC;
-const INK: u32 = 0xFF0F_2238;
-const MUTED: u32 = 0xFF5A_6B80;
-const FAINT: u32 = 0xFF85_93A6;
-const LINE: u32 = 0xFFE3_EAF3;
-const BORDER: u32 = 0xFFD8_E2EF;
-const BLUE: u32 = 0xFF1E_5FB4;
-const BLUE_DARK: u32 = 0xFF15_4A8C;
-const BLUE_SOFT: u32 = 0xFFED_F4FD;
-const TRACK: u32 = 0xFFE9_EFF7;
-const GREEN: u32 = 0xFF14_946B;
-const RED: u32 = 0xFFC9_483F;
-const RADIO_OFF: u32 = 0xFFC3_CFDE;
+use crate::theme::*;
 
 // One layout, shared by painting and hit testing, so a click can never land on
 // something other than what is drawn there.
@@ -544,7 +529,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         text(g, title, k(20.0), true, INK, k(236.0), k(22.0), k(456.0), k(30.0), Align::Right, true);
         text(
             g,
-            "دانشگاه ملی مهارت — سامانه مدیریت کلاس درس",
+            "دانشگاه ملی مهارت، سامانهٔ مدیریت کلاس درس",
             k(11.0),
             false,
             MUTED,
@@ -555,7 +540,6 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
             Align::Right,
             true,
         );
-        rounded(g, k(24.0), k(31.0), k(128.0), k(26.0), k(13.0), Some(BG), Some((BORDER, k(1.0))));
         text(
             g,
             &fa_digits(&format!("نسخه {VERSION}")),
@@ -598,7 +582,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                 let current = step <= active;
                 let dot_x = RAIL_X + RAIL_W - 24.0;
                 if current {
-                    circle(g, k(dot_x), k(y), k(22.0), BLUE);
+                    circle(g, k(dot_x), k(y), k(22.0), ACCENT_INK);
                 } else {
                     rounded(
                         g,
@@ -616,7 +600,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                     &fa_digits(&step.to_string()),
                     k(10.5),
                     true,
-                    if current { 0xFFFF_FFFF } else { FAINT },
+                    if current { WHITE } else { FAINT },
                     k(dot_x),
                     k(y + 4.0),
                     k(22.0),
@@ -710,8 +694,8 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                     k(CONTENT_W),
                     k(104.0),
                     k(12.0),
-                    Some(BLUE_SOFT),
-                    None,
+                    Some(BG),
+                    Some((BORDER, k(1.0))),
                 );
                 text(
                     g,
@@ -765,7 +749,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                 &fa_digits(&format!("{}٪", ui.percent)),
                 k(10.5),
                 true,
-                BLUE,
+                ACCENT_INK,
                 k(CONTENT_X + CONTENT_W - 76.0),
                 k(454.0),
                 k(76.0),
@@ -775,7 +759,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
             );
             rounded(g, k(CONTENT_X), k(478.0), k(CONTENT_W), k(8.0), k(4.0), Some(TRACK), None);
             let filled = (CONTENT_W * (ui.percent as f32 / 100.0)).max(8.0);
-            rounded(g, k(CONTENT_X), k(478.0), k(filled), k(8.0), k(4.0), Some(BLUE), None);
+            rounded(g, k(CONTENT_X), k(478.0), k(filled), k(8.0), k(4.0), Some(ACCENT_INK), None);
         }
 
         draw_footer(g, k, ui);
@@ -807,7 +791,7 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(CANCEL.2),
             k(CANCEL.3),
             k(10.0),
-            Some(if cancel_hover { 0xFFF1_F6FC } else { BG }),
+            Some(if cancel_hover { HOVER_FILL } else { BG }),
             Some((BORDER, k(1.0))),
         );
         text(
@@ -826,13 +810,13 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
 
         let uninstall = ui.mode == Mode::Uninstall;
         let fill = if !enabled {
-            0xFFE4_EAF2
+            DISABLED_FILL
         } else if hovered {
-            if uninstall { 0xFFA9_342C } else { BLUE_DARK }
+            if uninstall { DANGER_HOVER } else { INK_HOVER }
         } else if uninstall {
             RED
         } else {
-            BLUE
+            ACCENT_INK
         };
         rounded(
             g,
@@ -856,7 +840,7 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             label,
             k(13.0),
             true,
-            if enabled || working { 0xFFFF_FFFF } else { 0xFF93_A0B2 },
+            if enabled || working { WHITE } else { DISABLED_INK },
             k(PRIMARY.0),
             k(PRIMARY.1 + 11.0),
             k(PRIMARY.2),
@@ -901,14 +885,14 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
             Role::Teacher => Hit::TeacherCard,
             Role::Student => Hit::StudentCard,
         });
-    let fill = if selected {
-        BLUE_SOFT
+    let fill = BG;
+    let stroke = if selected {
+        ACCENT_INK
     } else if hovered {
-        0xFFFB_FCFE
+        HOVER_LINE
     } else {
-        BG
+        BORDER
     };
-    let stroke = if selected { BLUE } else { BORDER };
     unsafe {
         rounded(
             g,
@@ -918,7 +902,7 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
             k(CARD_H),
             k(12.0),
             Some(fill),
-            Some((stroke, k(if selected { 1.8 } else { 1.0 }))),
+            Some((stroke, k(if selected { 1.5 } else { 1.0 }))),
         );
 
         // Selection indicator on the visual right, where an RTL reader looks first.
@@ -926,9 +910,9 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
         let dot_x = CONTENT_X + CONTENT_W - 22.0 - dot;
         let dot_y = y + 20.0;
         if selected {
-            circle(g, k(dot_x), k(dot_y), k(dot), BLUE);
-            line(g, k(dot_x + 5.0), k(dot_y + 10.0), k(dot_x + 9.0), k(dot_y + 14.0), k(2.0), 0xFFFF_FFFF);
-            line(g, k(dot_x + 9.0), k(dot_y + 14.0), k(dot_x + 15.0), k(dot_y + 7.0), k(2.0), 0xFFFF_FFFF);
+            circle(g, k(dot_x), k(dot_y), k(dot), ACCENT_INK);
+            line(g, k(dot_x + 5.0), k(dot_y + 10.0), k(dot_x + 9.0), k(dot_y + 14.0), k(2.0), WHITE);
+            line(g, k(dot_x + 9.0), k(dot_y + 14.0), k(dot_x + 15.0), k(dot_y + 7.0), k(2.0), WHITE);
         } else {
             rounded(
                 g,
@@ -995,10 +979,10 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(CONTENT_X),
             k(144.0),
             k(CONTENT_W),
-            k(150.0),
+            k(118.0),
             k(12.0),
-            Some(0xFFFD_F4F3),
-            Some((0xFFF3_D4D1, k(1.0))),
+            Some(BG),
+            Some((DANGER_LINE, k(1.0))),
         );
         text(
             g,
@@ -1009,7 +993,7 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(CONTENT_X + 18.0),
             k(164.0),
             k(CONTENT_W - 36.0),
-            k(40.0),
+            k(34.0),
             Align::Right,
             true,
         );
@@ -1024,9 +1008,9 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             false,
             MUTED,
             k(CONTENT_X + 18.0),
-            k(208.0),
+            k(200.0),
             k(CONTENT_W - 36.0),
-            k(40.0),
+            k(34.0),
             Align::Right,
             true,
         );
@@ -1039,8 +1023,8 @@ unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         let d = 84.0;
         let uninstall = ui.mode == Mode::Uninstall;
         circle(g, k(cx - d / 2.0), k(150.0), k(d), if uninstall { RED } else { GREEN });
-        line(g, k(cx - 16.0), k(190.0), k(cx - 4.0), k(202.0), k(5.0), 0xFFFF_FFFF);
-        line(g, k(cx - 4.0), k(202.0), k(cx + 18.0), k(178.0), k(5.0), 0xFFFF_FFFF);
+        line(g, k(cx - 16.0), k(190.0), k(cx - 4.0), k(202.0), k(5.0), WHITE);
+        line(g, k(cx - 4.0), k(202.0), k(cx + 18.0), k(178.0), k(5.0), WHITE);
 
         let title = if uninstall { "حذف کامل شد" } else { "نصب کامل شد" };
         text(g, title, k(22.0), true, INK, k(60.0), k(252.0), k(LOGICAL_W - 120.0), k(34.0), Align::Center, true);
@@ -1073,8 +1057,8 @@ unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
 
         let hovered = ui.hover == Some(Hit::Finish);
         let bx = cx - PRIMARY.2 / 2.0;
-        rounded(g, k(bx), k(PRIMARY.1), k(PRIMARY.2), k(PRIMARY.3), k(10.0), Some(if hovered { BLUE_DARK } else { BLUE }), None);
-        text(g, "پایان", k(13.0), true, 0xFFFF_FFFF, k(bx), k(PRIMARY.1 + 11.0), k(PRIMARY.2), k(20.0), Align::Center, true);
+        rounded(g, k(bx), k(PRIMARY.1), k(PRIMARY.2), k(PRIMARY.3), k(10.0), Some(if hovered { INK_HOVER } else { ACCENT_INK }), None);
+        text(g, "پایان", k(13.0), true, WHITE, k(bx), k(PRIMARY.1 + 11.0), k(PRIMARY.2), k(20.0), Align::Center, true);
         draw_footer_bare(g, k);
     }
 }
@@ -1085,7 +1069,7 @@ unsafe fn draw_footer_bare(g: *mut GpGraphics, k: impl Fn(f32) -> f32) {
         rounded(g, 0.0, k(FOOTER_Y), k(LOGICAL_W), k(1.0), 0.0, Some(LINE), None);
         text(
             g,
-            "دانشگاه ملی مهارت — سامانه مدیریت کلاس درس",
+            "دانشگاه ملی مهارت، سامانهٔ مدیریت کلاس درس",
             k(10.0),
             false,
             FAINT,

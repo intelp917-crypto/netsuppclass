@@ -98,5 +98,5 @@ cmd اجرا شود، همان‌جا چاپ می‌کند؛ اگر از Explore
 «انصراف» کنارش. پیش‌نمایش هر صفحه بدون باز کردن پنجره:
 
 ```
-netsupp-setup.exe --render-preview ui.png --scene student|teacher|progress|success|uninstall
+netsupp-setup.exe --render-preview ui.png --scene student|teacher|progress|success|uninstall [--scale 2]
 ```

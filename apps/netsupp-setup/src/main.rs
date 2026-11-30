@@ -15,6 +15,7 @@
 
 mod install;
 mod sys;
+mod theme;
 mod ui;
 
 use std::path::{Path, PathBuf};
@@ -241,7 +242,7 @@ fn run_wizard(args: &[String]) -> i32 {
 const PNG_CLSID: windows::core::GUID =
     windows::core::GUID::from_u128(0x557c_f406_1a04_11d3_9a73_0000_f81e_f32e);
 
-fn render_preview(path: &Path, scene: &str) -> Result<(), String> {
+fn render_preview(path: &Path, scene: &str, scale: f32) -> Result<(), String> {
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
         DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
@@ -270,8 +271,8 @@ fn render_preview(path: &Path, scene: &str) -> Result<(), String> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: ui::LOGICAL_W as i32,
-                biHeight: -(ui::LOGICAL_H as i32),
+                biWidth: (ui::LOGICAL_W * scale) as i32,
+                biHeight: -((ui::LOGICAL_H * scale) as i32),
                 biPlanes: 1,
                 biBitCount: 24,
                 biCompression: BI_RGB.0,
@@ -283,7 +284,13 @@ fn render_preview(path: &Path, scene: &str) -> Result<(), String> {
         let dib = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
             .map_err(|err| format!("ساخت تصویر پیش‌نمایش ممکن نشد: {err}"))?;
         let old = SelectObject(memory, dib.into());
-        ui::paint_for_preview(memory, ui::LOGICAL_W as i32, ui::LOGICAL_H as i32, 1.0, &app);
+        ui::paint_for_preview(
+            memory,
+            (ui::LOGICAL_W * scale) as i32,
+            (ui::LOGICAL_H * scale) as i32,
+            scale,
+            &app,
+        );
         let mut bitmap = std::ptr::null_mut();
         if GdipCreateBitmapFromHBITMAP(dib, HPALETTE::default(), &mut bitmap).0 == 0 {
             let bitmap: *mut windows::Win32::Graphics::GdiPlus::GpImage = bitmap.cast();
@@ -357,7 +364,10 @@ fn main() {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("setup-preview.png"));
         let scene = arg_value(&args, "--scene").unwrap_or_else(|| "student".into());
-        if let Err(err) = render_preview(&path, &scene) {
+        let scale = arg_value(&args, "--scale")
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(1.0);
+        if let Err(err) = render_preview(&path, &scene, scale) {
             log_failure(&err);
         }
         return;

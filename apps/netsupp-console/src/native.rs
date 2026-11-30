@@ -58,17 +58,17 @@ impl From<Color> for gpui::Fill {
 
 // A light surface with the university blue, matching the installer wizard: the
 // two programs are one product, so they must not look like two products.
-const BG: Color = Color(0xF4F7FB);
+const BG: Color = Color(0xFAFA_FA);
 const PANEL: Color = Color(0xFFFF_FFFF);
-const PANEL_2: Color = Color(0xEDF3FA);
-const BORDER: Color = Color(0xDDE5F0);
-const INK: Color = Color(0x0F22_38);
-const MUTED: Color = Color(0x5A6B_80);
-const FAINT: Color = Color(0x8593_A6);
-const ACCENT: Color = Color(0x1E5F_B4);
-const GOOD: Color = Color(0x1494_6B);
-const BAD: Color = Color(0xC948_3F);
-const WARN: Color = Color(0xB379_1A);
+const PANEL_2: Color = Color(0xF5F5_F5);
+const BORDER: Color = Color(0xE5E5_E5);
+const INK: Color = Color(0x17_1717);
+const MUTED: Color = Color(0x64_748B);
+const FAINT: Color = Color(0x64_748B);
+const ACCENT: Color = Color(0x17_1717);
+const GOOD: Color = Color(0x15_803D);
+const BAD: Color = Color(0xDC_2626);
+const WARN: Color = Color(0xB4_5309);
 
 /// GPUI lays text out strictly left-to-right in logical order, so Persian has to
 /// be converted to display order before it reaches the painter (see
@@ -409,7 +409,7 @@ fn pill(text: impl Into<SharedString>, color: Color) -> impl IntoElement {
         .bg(PANEL_2)
         .border_1()
         .border_color(BORDER)
-        .text_xs()
+        .text_size(px(12.5))
         .text_color(color)
         .child(fa(text.into().to_string()))
 }
@@ -432,7 +432,7 @@ fn button(label: impl Into<SharedString>, kind: ButtonKind) -> gpui::Div {
         .bg(bg)
         .border_1()
         .border_color(if matches!(kind, ButtonKind::Ghost) { BORDER } else { bg })
-        .text_xs()
+        .text_size(px(12.5))
         .text_color(fg)
         .cursor_pointer()
         .hover(|style| style.opacity(0.85))
@@ -448,8 +448,9 @@ enum ButtonKind {
 }
 
 fn label(text: impl Into<SharedString>, color: Color, size: f32) -> impl IntoElement {
+    // Persian below 12px reads as noise at Windows DPI; the window never asks for it.
     div()
-        .text_size(px(size))
+        .text_size(px(size.max(12.0)))
         .text_color(color)
         .child(fa(text.into().to_string()))
 }
