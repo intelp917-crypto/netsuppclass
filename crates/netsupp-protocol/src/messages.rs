@@ -97,6 +97,11 @@ pub struct HealthReport {
     pub driver_loaded: bool,
     /// Free disk space on the system volume, MB.
     pub disk_free_mb: u32,
+    /// Process name of the window in front, lower-case file stem (`winword`).
+    /// `None` when the desktop is locked or the window cannot be queried.
+    pub foreground_process: Option<String>,
+    /// Title of that window, whitespace-collapsed and capped at 80 characters.
+    pub foreground_title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -609,6 +614,8 @@ mod tests {
             Message::Ping { ts_ms: 10 },
             Message::Pong { ts_ms: 11 },
             Message::Health(HealthReport {
+                foreground_process: Some("winword".into()),
+                foreground_title: Some("Report.docx".into()),
                 ts_unix: 1_764_000_002,
                 uptime_secs: 3600,
                 cpu_percent: 3.5,

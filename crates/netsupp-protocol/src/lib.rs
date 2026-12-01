@@ -36,7 +36,7 @@ pub use messages::*;
 
 /// Increment when a change breaks older peers. Minor additions keep the version
 /// and are tolerated by the decoder.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 /// Minimum version this build can still talk to.
 ///
 /// Version 2 added the interactive input messages (Phase 4); version 3 adds
@@ -44,7 +44,7 @@ pub const PROTOCOL_VERSION: u16 = 4;
 /// quiz, pulse and the class ticker). Older peers are rejected during the
 /// handshake with a clear Persian error, because the frame header and the
 /// handshake version are checked as a window, not by equality.
-pub const MIN_SUPPORTED_VERSION: u16 = 4;
+pub const MIN_SUPPORTED_VERSION: u16 = 5;
 
 pub const MAGIC: [u8; 4] = *b"NSP1";
 pub const HEADER_LEN: usize = 12;

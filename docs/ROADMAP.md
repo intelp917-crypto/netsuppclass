@@ -166,7 +166,8 @@ defects that real use exposed:
 ## Phase 7 — Program monitoring and policy (v0.6.0) ⬜
 | Item | State |
 |---|---|
-| Foreground tracking with `WinEventHook` and a process diff every 1 s | ⬜ |
+| Foreground process and window title in the health report (one sample every 5 s, no history) | ✅ tested end to end (protocol v5) |
+| Foreground tracking with `WinEventHook` and a process diff every 1 s, as an activity timeline | ⬜ |
 | Activity timeline | ⬜ |
 | Allow/deny lists, `TerminateProcess`, reactions | ⬜ |
 | Policy signed with the console key and stored in the agent's SQLite | ⬜ |

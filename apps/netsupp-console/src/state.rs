@@ -221,6 +221,10 @@ impl Default for DeviceRuntime {
 pub struct DeviceView {
     pub id: String,
     pub name: String,
+    /// Process name of the window in front on the student's machine.
+    pub foreground: String,
+    /// Title of that window, already flattened and capped by the agent.
+    pub foreground_title: String,
     pub student: String,
     pub ip: String,
     pub port: u16,
@@ -2489,6 +2493,12 @@ impl Inner {
             user: health
                 .map(|h| h.logged_in_user.clone())
                 .unwrap_or_else(|| "—".into()),
+            foreground: health
+                .and_then(|h| h.foreground_process.clone())
+                .unwrap_or_default(),
+            foreground_title: health
+                .and_then(|h| h.foreground_title.clone())
+                .unwrap_or_default(),
             last_seen_fa: if last_seen > 0 {
                 persian::relative_time_fa(now - last_seen)
             } else {

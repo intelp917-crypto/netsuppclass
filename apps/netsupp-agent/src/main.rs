@@ -794,6 +794,10 @@ async fn send_health(
     let ipv4 = netsupp_discovery::list_interfaces()
         .into_iter()
         .find_map(|i| i.primary_ipv4().map(|ip| ip.to_string()));
+    // One sampling point per health tick; the value is informational, so a
+    // secure desktop or a window this session may not query simply reports
+    // nothing instead of failing the report.
+    let foreground = win::foreground_app();
     let report = HealthReport {
         ts_unix: netsupp_core::jalali::unix_seconds_now(),
         uptime_secs: context.started_at.elapsed().as_secs(),
@@ -809,6 +813,8 @@ async fn send_health(
         active_sessions: sessions,
         driver_loaded: context.capabilities.driver_loaded,
         disk_free_mb: sample.disk_free_mb,
+        foreground_process: foreground.as_ref().map(|f| f.process.clone()),
+        foreground_title: foreground.as_ref().map(|f| f.title.clone()),
     };
     sender.send(Message::Health(report)).await?;
     Ok(())

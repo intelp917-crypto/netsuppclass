@@ -111,6 +111,11 @@ console's key in its configuration. From then on:
 * **No credential collection.** No browser files, cookies, passwords or history are read.
 * The "system inventory" command returns only: computer name, OS version, architecture, session
   user, memory, CPU, resolution, agent version — never file contents.
+* **The foreground window is sampled, not recorded.** One read per health report (every 5 seconds):
+  the process file stem (`winword`, never a path) and the window title, flattened, control characters
+  removed and capped at 80 characters. There is no history, no event stream, no keystroke and no
+  window list. The console keeps only the latest value, never writes it to the audit log, and never
+  makes a decision with it — reacting to a banned program is phase 7 and is not implemented.
 
 ### 6.0 Receiving files (phase 5)
 

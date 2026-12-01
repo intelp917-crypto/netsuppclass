@@ -26,6 +26,7 @@ pub mod actions;
 pub mod capture;
 pub mod caps;
 pub mod dxgi_capture;
+pub mod foreground;
 pub mod input;
 pub mod inventory;
 pub mod metrics;
@@ -35,6 +36,7 @@ pub mod session;
 
 pub use capture::{CaptureError, Thumbnail, capture_primary_thumbnail};
 pub use caps::{Capabilities, CaptureBackend, detect};
+pub use foreground::{ForegroundApp, foreground_app};
 pub use metrics::{CpuSample, SystemSampler};
 pub use os::os_info;
 

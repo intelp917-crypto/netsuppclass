@@ -1133,6 +1133,17 @@ impl Render for NativeConsole {
                     ),
                     FAINT,
                     10.0,
+                ))
+                .child(label(
+                    match (device.foreground.is_empty(), device.foreground_title.is_empty()) {
+                        (true, _) => "In front: —".to_string(),
+                        (false, true) => format!("In front: {}", device.foreground),
+                        (false, false) => {
+                            format!("In front: {} — {}", device.foreground, device.foreground_title)
+                        }
+                    },
+                    FAINT,
+                    10.0,
                 ));
 
             let port = port;

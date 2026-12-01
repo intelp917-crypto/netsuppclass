@@ -42,7 +42,8 @@ beats completeness).
 
 Version 2 messages (`InputBatch`, `InputAck`, `ControlSession`) are described in
 [`PROTOCOL_V2.md`](PROTOCOL_V2.md), version 3 (`FileResume`) in [`PROTOCOL_V3.md`](PROTOCOL_V3.md),
-and version 4 (interaction and ticker) in [`PROTOCOL_V4.md`](PROTOCOL_V4.md).
+version 4 (interaction and ticker) in [`PROTOCOL_V4.md`](PROTOCOL_V4.md), and version 5
+(the foreground window in the health report) in [`PROTOCOL_V5.md`](PROTOCOL_V5.md).
 
 ---
 
@@ -115,6 +116,7 @@ with `c2s` and the frames never authenticated.)
 | Screen | `ScreenFrame(ScreenFrame)` (student → teacher), `Broadcast(BroadcastFrame)` (teacher → all) |
 | Errors | `Error { code, message }` |
 | Interaction (v4) | `Interactive(InteractiveRequest)`, `InteractiveReply(InteractiveReply)`, `Ticker(TickerMessage)` |
+| Foreground app (v5) | no new message: two `Option<String>` fields appended to `HealthReport` |
 
 Example: `CommandRequest { id: u64, command: AgentCommand }` with
 `AgentCommand::{Ping, RequestInventory, ShowMessage{…}, LockSession, Logoff, Shutdown{delay_secs},

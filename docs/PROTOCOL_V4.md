@@ -9,6 +9,10 @@ same ChaCha20-Poly1305, same Ed25519 signatures.
 | `PROTOCOL_VERSION` | `4` |
 | `MIN_SUPPORTED_VERSION` | `4` |
 
+> The current protocol is 5 ([`PROTOCOL_V5.md`](PROTOCOL_V5.md)). Version 4 is documented here
+> because it introduced the interaction messages; a version 4 peer is refused by a 5 console and
+> vice versa.
+
 > Agent and console must both be version 4; version 3 is deliberately not supported so the
 > "missing answer" behaviour of older classes cannot happen. Upgrading is done by installing the new
 > package (reinstalling keeps the data).

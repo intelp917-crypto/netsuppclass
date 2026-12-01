@@ -351,6 +351,14 @@ function renderDetail() {
     ['State', device.presence_fa],
     ['Network address', `${device.ip || '—'}:${device.port}`],
     ['Signed-in user', device.user],
+    [
+      'In front',
+      device.foreground
+        ? device.foreground_title
+          ? `${device.foreground} — ${device.foreground_title}`
+          : device.foreground
+        : '—',
+    ],
     ['OS', device.os],
     ['Architecture', device.arch],
     ['Support level', device.profile_fa],

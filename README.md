@@ -37,6 +37,7 @@ A lightweight, Rust-based Windows classroom management platform with a single En
 | Bulk send and durable offline queue with automatic delivery after reconnect | ✅ tested | `POST /api/group/share`; queue in SQLite; agent restart tested |
 | Transfer resume after a disconnect (protocol v3) | ✅ tested | Checkpoint every 8 chunks in `.parts`; E2E cut a 12 MiB transfer mid-flight and resumed |
 | Management commands: message, lock, sign out, shut down, restart, system inventory | ✅ tested (lock/message/inventory) | No prompt or message on the student device |
+| "In front" on every device — the process and window title the student has focused | ✅ tested | One sample per 5 s health report, title flattened and capped at 80 characters; protocol v5 |
 | Bulk actions: class lock, unlock, mute, view all, shut down/restart all | ✅ tested (class lock) | Multi-select or "every connected device" |
 | Teacher screen broadcast to every device (fan-out) | ✅ tested | Capture and JPEG once, droppable delivery; 8 frames to 1 device in E2E |
 | Full-screen broadcast viewer on the agent (no WebView2) | ✅ built | Win32 + `StretchDIBits` |
