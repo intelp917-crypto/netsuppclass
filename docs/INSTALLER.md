@@ -44,7 +44,39 @@ Get-Content "$env:LOCALAPPDATA\NetSupp\Console\console.log" -Tail 40
 Get-Content "$env:ProgramData\NetSupp\setup.log" -Tail 40
 ```
 
-## 4. No flicker in the installer window
+## 4. The colours were wrong, and why
+
+The off-screen bitmap was created with `CreateCompatibleBitmap`, given the
+**memory DC** as its reference. A memory DC has no colour bitmap selected, so
+Windows returned a one-bit monochrome bitmap: every frame of the wizard was
+drawn in black and white, with anti-aliased text coming out as dithering. The
+preview PNG (`--render-preview`, which always used a real DIB section) looked
+correct, which is why the bug only showed in the running window.
+
+The surface is now a 32-bit **DIB section** (`CreateDIBSection`, `biBitCount =
+32`), and `the_frame_surface_is_a_colour_bitmap` in `ui.rs` renders a frame into
+it and reads three pixels back, so a monochrome surface cannot come back.
+
+`rounded()` with a radius of 0 built an empty path and drew nothing, so bands and
+hairlines now go through `fill_rect()`, and captions wrap instead of being
+clipped at the edge of their card.
+
+## 5. The wizard layout
+
+One 900×620 window, two halves:
+
+* an indigo brand rail (`#1E1B4B`) with the product mark, the name and the three
+  steps; it replaces the floating "SETUP STEPS" list that used to sit in the
+  middle of the white page;
+* a white work area with the title, two role cards, the class-code field (a real
+  `EDIT` control positioned over a drawn frame) and the action row;
+* the success screen owns the page: no title block, just the check, the message
+  and Finish.
+
+Every rectangle is a `const` used by both the painter and the hit test, so a
+click can never land on something other than what is drawn.
+
+## 6. No flicker in the installer window
 
 The wizard draws with GDI+ but no longer paints **directly onto the window**:
 
@@ -54,7 +86,7 @@ The wizard draws with GDI+ but no longer paints **directly onto the window**:
 * during installation `InvalidateRect` is called only when the percentage or the status line
   changes (previously the whole window was redrawn every 60 ms).
 
-## 5. Building the package
+## 7. Building the package
 
 ```powershell
 .\installers\build-setup.ps1           # folder + ZIP

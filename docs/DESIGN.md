@@ -1,7 +1,8 @@
 # Design tokens — English UI
 
 Both native windows — the installer wizard and the console — draw from one
-palette, defined once per program:
+palette, defined once per program. The installer adds one dark surface (the
+brand rail) and the console keeps the light band tokens:
 
 | Where | File |
 |---|---|
@@ -17,7 +18,7 @@ so no bidi or shaping rules can make a label look mirrored.
 | Token | Value | Use |
 |---|---|---|
 | `BG` | `#FFFFFF` | Window, cards, header, footer — there is no tinted surface |
-| `BAND` | `#FFFFFF` | Header/footer band; only its hairline shows |
+| `BAND` | `#FFFFFF` | Console header/footer band; only its hairline shows |
 | `INK` | `#171717` | Primary text, primary button fill, selection, progress fill |
 | `INK_HOVER` | `#000000` | Hover of the primary button |
 | `MUTED` | `#64748B` | Secondary text — 4.8:1 on white |
@@ -31,6 +32,13 @@ so no bidi or shaping rules can make a label look mirrored.
 | `RED` | `#DC2626` | Destructive action, error |
 | `DANGER_LINE` | `#FCA5A5` | Destructive card outline |
 | `RADIO_OFF` | `#CBD5E1` | Ring of an unselected choice |
+| `SURFACE` | `#FBFBFE` | Card face on the white page |
+| `DANGER_SOFT` | `#FDF6F6` | Background of the uninstall warning |
+| `RAIL` | `#1E1B4B` | Brand rail of the installer — the only dark surface |
+| `RAIL_MARK` | `#312C6E` | The product mark square and the current step |
+| `RAIL_LINE` | `#3B3680` | Hairlines and inactive step rings on the rail |
+| `ON_RAIL` | `#FFFFFF` | Primary text on the rail |
+| `ON_RAIL_MUTED` | `#C7C3F5` | Secondary text on the rail — 7.2:1 against `RAIL` |
 
 ## Rules
 

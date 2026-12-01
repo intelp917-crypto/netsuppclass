@@ -13,10 +13,10 @@ use windows::Win32::Foundation::{
     HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
-    CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DeleteDC, DeleteObject, EndPaint,
-    FF_DONTCARE, HBITMAP, HDC, HGDIOBJ, InvalidateRect, OUT_TT_PRECIS, PAINTSTRUCT, SRCCOPY,
-    SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS,
+    DEFAULT_CHARSET, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE, GetDC, HBITMAP, HDC, HGDIOBJ,
+    InvalidateRect, OUT_TT_PRECIS, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::Graphics::GdiPlus::{
     FillModeAlternate, FontStyleBold, FontStyleRegular, GdiplusStartup, GdiplusStartupInput, GpBrush,
@@ -25,11 +25,11 @@ use windows::Win32::Graphics::GdiPlus::{
     GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipCreateStringFormat,
     GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath,
     GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage, GdipDrawImageRectI, GdipDrawLine,
+    GdipFillRectangle,
     GdipDrawPath, GdipDrawString, GdipFillEllipse, GdipFillPath, GdipGraphicsClear,
     GdipSetInterpolationMode, GdipSetSmoothingMode, GdipSetStringFormatAlign, GdipSetStringFormatFlags,
     GdipSetStringFormatLineAlign, GdipSetTextRenderingHint, InterpolationModeHighQualityBicubic,
     RectF, SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar, StringAlignmentNear,
-    StringFormatFlagsNoWrap,
     TextRenderingHintAntiAliasGridFit, UnitPixel,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -48,8 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::install::{Role, VERSION};
 
-pub const LOGICAL_W: f32 = 780.0;
-pub const LOGICAL_H: f32 = 580.0;
+pub const LOGICAL_W: f32 = 900.0;
+pub const LOGICAL_H: f32 = 620.0;
 const EDIT_ID: usize = 101;
 const TIMER_ID: usize = 1;
 
@@ -98,16 +98,36 @@ impl FrameBuffer {
         if width <= 0 || height <= 0 {
             return None;
         }
+        // The off-screen surface must be a real 32-bit colour bitmap. Asking
+        // `CreateCompatibleBitmap` for one with a *memory* DC as the reference
+        // returns a one-bit monochrome bitmap — every colour collapses to black
+        // and white, which is exactly what the wizard used to show. A DIB
+        // section with an explicit 32-bit header cannot fall into that trap.
         unsafe {
-            let hdc = CreateCompatibleDC(None);
+            let screen = GetDC(None);
+            let hdc = CreateCompatibleDC(Some(screen));
+            let _ = ReleaseDC(None, screen);
             if hdc.is_invalid() {
                 return None;
             }
-            let bitmap = CreateCompatibleBitmap(hdc, width, height);
-            if bitmap.is_invalid() {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let Ok(bitmap) = CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            else {
                 let _ = DeleteDC(hdc);
                 return None;
-            }
+            };
             let previous = SelectObject(hdc, HGDIOBJ(bitmap.0));
             Some(Self {
                 hdc,
@@ -141,7 +161,6 @@ pub struct Ui {
     pub code: String,
     pub install_dir: PathBuf,
     pub payload_dir: PathBuf,
-    pub logo: Option<PathBuf>,
     pub icon: Option<PathBuf>,
     pub dpi: f32,
     pub edit: HWND,
@@ -159,18 +178,6 @@ impl Ui {
         payload_dir: PathBuf,
         purge: bool,
     ) -> Self {
-        let mut logo_candidates: Vec<PathBuf> = ["National_University_of_Skills.png", "logo.png"]
-            .iter()
-            .map(|name| payload_dir.join(name))
-            .collect();
-        if let Ok(cwd) = std::env::current_dir() {
-            logo_candidates.push(cwd.join("National_University_of_Skills.png"));
-        }
-        logo_candidates.push(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../National_University_of_Skills.png"),
-        );
-        let logo = logo_candidates.into_iter().find(|path| path.is_file());
         let icon = payload_dir.join("netsupp.ico");
         Self {
             mode,
@@ -183,7 +190,6 @@ impl Ui {
             code: String::new(),
             install_dir,
             payload_dir,
-            logo,
             icon: icon.is_file().then_some(icon),
             dpi: 96.0,
             edit: HWND::default(),
@@ -304,7 +310,9 @@ unsafe fn text(
         }
         let mut format: *mut GpStringFormat = std::ptr::null_mut();
         let _ = GdipCreateStringFormat(0, 0, &mut format);
-        let _ = GdipSetStringFormatFlags(format, StringFormatFlagsNoWrap.0);
+        // Wrap: a caption that does not fit should take a second line, not lose
+        // its last words at the edge of the card.
+        let _ = GdipSetStringFormatFlags(format, 0);
         let alignment = match align {
             Align::Center => StringAlignmentCenter,
             Align::Right => StringAlignmentFar,
@@ -377,6 +385,19 @@ unsafe fn rounded(
     }
 }
 
+/// A filled rectangle. `rounded` with a zero radius builds an empty path, so
+/// bands and hairlines need a real rectangle call instead.
+unsafe fn fill_rect(g: *mut GpGraphics, x: f32, y: f32, w: f32, h: f32, color: u32) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    unsafe {
+        let b = brush(color);
+        let _ = GdipFillRectangle(g, b, x, y, w, h);
+        delete_brush(b);
+    }
+}
+
 unsafe fn circle(g: *mut GpGraphics, x: f32, y: f32, d: f32, fill: u32) {
     unsafe {
         let b = brush(fill);
@@ -403,22 +424,6 @@ unsafe fn line(
     }
 }
 
-unsafe fn logo_at(g: *mut GpGraphics, path: &std::path::Path, x: i32, y: i32, w: i32, h: i32) {
-    unsafe {
-        let wide_path: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut image = std::ptr::null_mut();
-        if GdipCreateBitmapFromFile(PCWSTR(wide_path.as_ptr()), &mut image).0 != 0 {
-            return;
-        }
-        let image: *mut GpImage = image.cast();
-        let _ = GdipDrawImageRectI(g, image, x, y, w, h);
-        let _ = GdipDisposeImage(image);
-    }
-}
 
 use std::os::windows::ffi::OsStrExt;
 
@@ -426,59 +431,42 @@ use std::os::windows::ffi::OsStrExt;
 // Scene
 // ---------------------------------------------------------------------------
 
-fn fa_digits(input: &str) -> String {
-    // Latin digits everywhere: the interface is English, and a mixed numeral
-    // system is exactly what made the old screens look inconsistent.
-    input.to_string()
-}
-
 use crate::theme::*;
 
-// One layout, shared by painting and hit testing, so a click can never land on
-// something other than what is drawn there.
-const HEADER_H: f32 = 88.0;
-const RAIL_X: f32 = 552.0;
-const RAIL_W: f32 = 204.0;
-const CONTENT_X: f32 = 24.0;
-const CONTENT_W: f32 = 500.0;
-const CARD_H: f32 = 86.0;
-const TEACHER_Y: f32 = 144.0;
-const STUDENT_Y: f32 = 242.0;
-const FIELD_Y: f32 = 360.0;
-const FIELD_H: f32 = 50.0;
-const FOOTER_Y: f32 = 500.0;
-const BTN_Y: f32 = 518.0;
-const PRIMARY: (f32, f32, f32, f32) = (588.0, BTN_Y, 168.0, 42.0);
-const CANCEL: (f32, f32, f32, f32) = (412.0, BTN_Y, 160.0, 42.0);
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+//
+// One design, two halves: a deep indigo rail that names the product and the
+// steps, and a white work area where the only accent is the selection and the
+// primary button. Every rectangle below is shared by the painter and the hit
+// test, so a click can never land somewhere other than what is drawn.
 
-/// Draw the product icon in the header, straight from the `.ico` file. It is the
-/// same image Explorer shows for the shortcut, so the window and the item on the
-/// desktop visibly belong together.
-unsafe fn app_icon(hdc: HDC, path: &std::path::Path, x: i32, y: i32, size: i32) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DI_NORMAL, DrawIconEx, DestroyIcon, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW,
-    };
-    unsafe {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let Ok(icon) = LoadImageW(
-            None,
-            PCWSTR(wide.as_ptr()),
-            IMAGE_ICON,
-            size,
-            size,
-            LR_LOADFROMFILE,
-        ) else {
-            return;
-        };
-        let icon = windows::Win32::UI::WindowsAndMessaging::HICON(icon.0);
-        let _ = DrawIconEx(hdc, x, y, icon, size, size, 0, None, DI_NORMAL);
-        let _ = DestroyIcon(icon);
-    }
-}
+/// Width of the brand rail on the visual left.
+const RAIL_W: f32 = 280.0;
+/// Padding inside the work area.
+const GUTTER: f32 = 36.0;
+const CONTENT_X: f32 = RAIL_W + GUTTER;
+const CONTENT_W: f32 = LOGICAL_W - CONTENT_X - GUTTER;
+
+const CARD_H: f32 = 96.0;
+const TEACHER_Y: f32 = 176.0;
+const STUDENT_Y: f32 = 286.0;
+const CODE_LABEL_Y: f32 = 396.0;
+const FIELD_Y: f32 = 418.0;
+const FIELD_H: f32 = 52.0;
+const HINT_Y: f32 = 478.0;
+const STATUS_Y: f32 = 496.0;
+const BAR_Y: f32 = 516.0;
+const FOOTER_LINE_Y: f32 = 540.0;
+const BTN_Y: f32 = 560.0;
+const BTN_H: f32 = 44.0;
+const PRIMARY: (f32, f32, f32, f32) = (LOGICAL_W - GUTTER - 170.0, BTN_Y, 170.0, BTN_H);
+const CANCEL: (f32, f32, f32, f32) = (PRIMARY.0 - 12.0 - 140.0, BTN_Y, 140.0, BTN_H);
+/// Horizontal centre of the work area, for the success screen.
+pub const WORK_CENTER: f32 = RAIL_W + (LOGICAL_W - RAIL_W) / 2.0;
+/// Button row of the success screen.
+const DONE_BTN: (f32, f32, f32, f32) = (WORK_CENTER - 85.0, 372.0, 170.0, BTN_H);
 
 unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
     let k = |v: f32| v * scale;
@@ -490,48 +478,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         set_quality(g);
         let _ = GdipGraphicsClear(g, BG);
 
-        // --- header ---------------------------------------------------------
-        rounded(g, 0.0, 0.0, k(LOGICAL_W), k(HEADER_H), 0.0, Some(BAND), None);
-        rounded(g, 0.0, k(HEADER_H), k(LOGICAL_W), k(1.0), 0.0, Some(LINE), None);
-
-        if let Some(icon) = &ui.icon {
-            app_icon(hdc, icon, k(28.0) as i32, k(22.0) as i32, k(40.0) as i32);
-        } else if let Some(logo) = &ui.logo {
-            logo_at(g, logo, k(28.0) as i32, k(24.0) as i32, k(40.0) as i32, k(44.0) as i32);
-        }
-
-        let title = if ui.mode == Mode::Uninstall {
-            "Uninstall NetSupp Classroom"
-        } else {
-            "Install NetSupp Classroom"
-        };
-        text(g, title, k(20.0), true, INK, k(84.0), k(18.0), k(520.0), k(30.0), Align::Left, false);
-        text(
-            g,
-            "National University of Skills · Classroom management",
-            k(11.0),
-            false,
-            MUTED,
-            k(84.0),
-            k(48.0),
-            k(520.0),
-            k(20.0),
-            Align::Left,
-            true,
-        );
-        text(
-            g,
-            &fa_digits(&format!("Version {VERSION}")),
-            k(10.0),
-            false,
-            FAINT,
-            k(628.0),
-            k(40.0),
-            k(128.0),
-            k(16.0),
-            Align::Center,
-            true,
-        );
+        draw_rail(g, k, ui);
 
         if ui.phase == Phase::Done {
             draw_done(g, k, ui);
@@ -539,84 +486,47 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
             return;
         }
 
-        // --- step rail ------------------------------------------------------
-        if ui.mode == Mode::Install {
-            text(
-                g,
-                "SETUP STEPS",
-                k(10.5),
-                false,
-                FAINT,
-                k(RAIL_X),
-                k(114.0),
-                k(RAIL_W),
-                k(18.0),
-                Align::Left,
-                true,
-            );
-            let active = if ui.role.is_student() { 2 } else { 1 };
-            for (index, label) in ["Computer role", "Class code", "Install & finish"].iter().enumerate() {
-                let step = index as u32 + 1;
-                let y = 140.0 + index as f32 * 46.0;
-                let current = step <= active;
-                let dot_x = RAIL_X;
-                if current {
-                    circle(g, k(dot_x), k(y), k(22.0), ACCENT);
-                } else {
-                    rounded(
-                        g,
-                        k(dot_x),
-                        k(y),
-                        k(22.0),
-                        k(22.0),
-                        k(11.0),
-                        Some(BG),
-                        Some((BORDER, k(1.2))),
-                    );
-                }
-                text(
-                    g,
-                    &fa_digits(&step.to_string()),
-                    k(10.5),
-                    true,
-                    if current { WHITE } else { FAINT },
-                    k(dot_x),
-                    k(y + 4.0),
-                    k(22.0),
-                    k(16.0),
-                    Align::Center,
-                    false,
-                );
-                text(
-                    g,
-                    label,
-                    k(11.5),
-                    current,
-                    if current { INK } else { MUTED },
-                    k(RAIL_X + 34.0),
-                    k(y + 3.0),
-                    k(RAIL_W - 34.0),
-                    k(18.0),
-                    Align::Left,
-                    true,
-                );
-            }
-        }
+        // --- work area: title block -----------------------------------------
+        let uninstall = ui.mode == Mode::Uninstall;
+        let title = if uninstall {
+            "Uninstall NetSupp Classroom"
+        } else {
+            "Install NetSupp Classroom"
+        };
+        text(g, title, k(23.0), true, INK, k(CONTENT_X), k(52.0), k(CONTENT_W - 96.0), k(32.0), Align::Left, true);
+        let subtitle = if uninstall {
+            "Removes the program and the shortcuts from this computer."
+        } else {
+            "Choose what this computer does, then press Install."
+        };
+        text(g, subtitle, k(12.0), false, MUTED, k(CONTENT_X), k(92.0), k(CONTENT_W - 96.0), k(20.0), Align::Left, true);
+        text(
+            g,
+            &format!("v{VERSION}"),
+            k(10.5),
+            false,
+            FAINT,
+            k(LOGICAL_W - GUTTER - 80.0),
+            k(58.0),
+            k(80.0),
+            k(16.0),
+            Align::Right,
+            false,
+        );
 
-        // --- content --------------------------------------------------------
-        if ui.mode == Mode::Uninstall {
+        if uninstall {
             draw_uninstall(g, k, ui);
         } else {
             text(
                 g,
                 "WHAT DOES THIS COMPUTER DO?",
-                k(11.5),
-                false,
+                k(11.0),
+                true,
                 MUTED,
                 k(CONTENT_X),
-                k(116.0),
+                k(148.0),
                 k(CONTENT_W),
-                k(18.0),
+                k(16.0),
                 Align::Left,
                 true,
             );
@@ -624,81 +534,41 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
             draw_card(g, k, ui, Role::Student, STUDENT_Y);
 
             if ui.role.is_student() {
-                text(
-                    g,
-                    "CLASS CODE",
-                    k(11.5),
-                    false,
-                    MUTED,
-                    k(CONTENT_X),
-                    k(338.0),
-                    k(CONTENT_W),
-                    k(18.0),
-                    Align::Left,
-                    true,
-                );
-                let invalid = !ui.code.is_empty() && !ui.code_valid();
-                rounded(
-                    g,
-                    k(CONTENT_X),
-                    k(FIELD_Y),
-                    k(CONTENT_W),
-                    k(FIELD_H),
-                    k(10.0),
-                    Some(BG),
-                    Some((if invalid { RED } else { BORDER }, k(1.0))),
-                );
-                text(
-                    g,
-                    if invalid {
-                        "The code must be exactly six English characters."
-                    } else {
-                        "Six characters. Copy it from the teacher console."
-                    },
-                    k(10.5),
-                    false,
-                    if invalid { RED } else { FAINT },
-                    k(CONTENT_X),
-                    k(416.0),
-                    k(CONTENT_W),
-                    k(18.0),
-                    Align::Left,
-                    true,
-                );
+                draw_code_field(g, k, ui);
             } else {
                 rounded(
                     g,
                     k(CONTENT_X),
-                    k(338.0),
+                    k(CODE_LABEL_Y - 10.0),
                     k(CONTENT_W),
-                    k(104.0),
+                    k(118.0),
                     k(12.0),
-                    Some(BG),
+                    Some(SURFACE),
                     Some((BORDER, k(1.0))),
                 );
                 text(
                     g,
-                    "The class console is installed on this computer.",
+                    "The teacher console runs on this computer.",
                     k(12.5),
                     true,
                     INK,
                     k(CONTENT_X + 18.0),
-                    k(356.0),
+                    k(CODE_LABEL_Y + 4.0),
                     k(CONTENT_W - 36.0),
-                    k(22.0),
+                    k(20.0),
                     Align::Left,
                     true,
                 );
                 text(
                     g,
-                    "Student computers are discovered automatically. Screen broadcast, class lock, interaction and attendance are available from the console.",
+                    "Student computers are discovered automatically: screen broadcast, class lock, interaction and attendance are all in the console.",
                     k(11.0),
                     false,
                     MUTED,
                     k(CONTENT_X + 18.0),
-                    k(382.0),
+                    k(CODE_LABEL_Y + 28.0),
                     k(CONTENT_W - 36.0),
-                    k(44.0),
+                    k(56.0),
                     Align::Left,
                     true,
                 );
@@ -711,12 +581,12 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
             text(
                 g,
                 &status,
-                k(10.5),
+                k(11.0),
                 false,
                 if ui.error.is_some() { RED } else { MUTED },
                 k(CONTENT_X),
-                k(454.0),
-                k(CONTENT_W - 90.0),
+                k(STATUS_Y),
+                k(CONTENT_W - 70.0),
                 k(18.0),
                 Align::Left,
                 true,
@@ -725,23 +595,23 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         if ui.phase == Phase::Working {
             text(
                 g,
-                &fa_digits(&format!("{}%", ui.percent)),
-                k(10.5),
+                &format!("{}%", ui.percent),
+                k(11.0),
                 true,
                 ACCENT,
-                k(CONTENT_X + CONTENT_W - 76.0),
-                k(454.0),
-                k(76.0),
+                k(CONTENT_X + CONTENT_W - 70.0),
+                k(STATUS_Y),
+                k(70.0),
                 k(18.0),
-                Align::Left,
-                true,
+                Align::Right,
+                false,
             );
-            rounded(g, k(CONTENT_X), k(478.0), k(CONTENT_W), k(8.0), k(4.0), Some(TRACK), None);
-            let filled = (CONTENT_W * (ui.percent as f32 / 100.0)).max(8.0);
-            rounded(g, k(CONTENT_X), k(478.0), k(filled), k(8.0), k(4.0), Some(ACCENT), None);
+            rounded(g, k(CONTENT_X), k(BAR_Y), k(CONTENT_W), k(6.0), k(3.0), Some(TRACK), None);
+            let filled = (CONTENT_W * (ui.percent as f32 / 100.0)).max(6.0);
+            rounded(g, k(CONTENT_X), k(BAR_Y), k(filled), k(6.0), k(3.0), Some(ACCENT), None);
         }
 
-        draw_footer(g, k, ui);
+        draw_actions(g, k, ui);
         let _ = GdipDeleteGraphics(g);
     }
 }
@@ -751,17 +621,196 @@ pub fn paint_for_preview(hdc: HDC, width: i32, height: i32, scale: f32, ui: &Ui)
     unsafe { paint(hdc, width, height, scale, ui) }
 }
 
-unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
+/// The indigo rail: product mark, name, and the three steps.
+unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
     unsafe {
-        rounded(g, 0.0, k(FOOTER_Y), k(LOGICAL_W), k(1.0), 0.0, Some(LINE), None);
-        rounded(g, 0.0, k(FOOTER_Y + 1.0), k(LOGICAL_W), k(LOGICAL_H - FOOTER_Y), 0.0, Some(BAND), None);
+        fill_rect(g, 0.0, 0.0, k(RAIL_W), k(LOGICAL_H), RAIL);
+
+        // The product mark: a monitor glyph, drawn rather than loaded, so the
+        // rail never depends on a payload file being present.
+        rounded(g, k(36.0), k(36.0), k(48.0), k(48.0), k(12.0), Some(RAIL_MARK), None);
+        rounded(g, k(47.0), k(48.0), k(26.0), k(18.0), k(3.0), None, Some((RAIL, k(1.8))));
+        rounded(g, k(57.0), k(68.0), k(6.0), k(4.0), k(1.0), Some(RAIL), None);
+        rounded(g, k(52.0), k(71.0), k(16.0), k(2.0), k(1.0), Some(RAIL), None);
+
+        text(g, "NetSupp", k(20.0), true, ON_RAIL, k(100.0), k(38.0), k(150.0), k(26.0), Align::Left, false);
+        text(g, "Classroom", k(12.0), false, ON_RAIL_MUTED, k(100.0), k(64.0), k(150.0), k(18.0), Align::Left, false);
+
+        fill_rect(g, k(36.0), k(120.0), k(RAIL_W - 72.0), k(1.0), RAIL_LINE);
+
+        let uninstall = ui.mode == Mode::Uninstall;
+        text(
+            g,
+            if uninstall { "REMOVAL" } else { "SETUP STEPS" },
+            k(10.5),
+            true,
+            ON_RAIL_MUTED,
+            k(36.0),
+            k(148.0),
+            k(RAIL_W - 72.0),
+            k(16.0),
+            Align::Left,
+            false,
+        );
+
+        let steps: [&str; 3] = if uninstall {
+            ["Review", "Remove", "Finish"]
+        } else {
+            ["Computer role", "Class code", "Install & finish"]
+        };
+        let active = if uninstall {
+            3
+        } else if ui.role.is_student() {
+            2
+        } else {
+            1
+        };
+        for (index, label) in steps.iter().enumerate() {
+            let step = index as u32 + 1;
+            let y = 184.0 + index as f32 * 46.0;
+            let reached = step <= active;
+            let current = step == active;
+            if reached {
+                circle(g, k(36.0), k(y), k(22.0), if current { RAIL_MARK } else { ACCENT });
+            } else {
+                rounded(
+                    g,
+                    k(36.0) + k(0.9),
+                    k(y) + k(0.9),
+                    k(20.2),
+                    k(20.2),
+                    k(10.1),
+                    Some(RAIL),
+                    Some((RAIL_LINE, k(1.2))),
+                );
+            }
+            text(
+                g,
+                &step.to_string(),
+                k(10.5),
+                true,
+                if reached { WHITE } else { ON_RAIL_MUTED },
+                k(36.0),
+                k(y + 4.0),
+                k(22.0),
+                k(16.0),
+                Align::Center,
+                false,
+            );
+            text(
+                g,
+                label,
+                k(12.0),
+                current,
+                if reached { ON_RAIL } else { ON_RAIL_MUTED },
+                k(70.0),
+                k(y + 3.0),
+                k(RAIL_W - 106.0),
+                k(18.0),
+                Align::Left,
+                false,
+            );
+        }
+
+        fill_rect(g, k(36.0), k(504.0), k(RAIL_W - 72.0), k(1.0), RAIL_LINE);
+        text(
+            g,
+            "National University of Skills",
+            k(10.5),
+            false,
+            ON_RAIL,
+            k(36.0),
+            k(522.0),
+            k(RAIL_W - 72.0),
+            k(16.0),
+            Align::Left,
+            false,
+        );
+        text(
+            g,
+            "Local network only",
+            k(10.5),
+            false,
+            ON_RAIL_MUTED,
+            k(36.0),
+            k(544.0),
+            k(RAIL_W - 72.0),
+            k(16.0),
+            Align::Left,
+            false,
+        );
+        text(
+            g,
+            "No internet connection is used.",
+            k(10.5),
+            false,
+            ON_RAIL_MUTED,
+            k(36.0),
+            k(562.0),
+            k(RAIL_W - 72.0),
+            k(16.0),
+            Align::Left,
+            false,
+        );
+    }
+}
+
+/// The class-code field: a rounded frame plus the real `EDIT` control on top.
+unsafe fn draw_code_field(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
+    unsafe {
+        text(
+            g,
+            "CLASS CODE",
+            k(11.0),
+            true,
+            MUTED,
+            k(CONTENT_X),
+            k(CODE_LABEL_Y),
+            k(CONTENT_W),
+            k(16.0),
+            Align::Left,
+            true,
+        );
+        let invalid = !ui.code.is_empty() && !ui.code_valid();
+        rounded(
+            g,
+            k(CONTENT_X),
+            k(FIELD_Y),
+            k(CONTENT_W),
+            k(FIELD_H),
+            k(12.0),
+            Some(BG),
+            Some((if invalid { RED } else { BORDER }, k(1.4))),
+        );
+        text(
+            g,
+            if invalid {
+                "The code must be exactly six English characters."
+            } else {
+                "Six characters, copied from the teacher console."
+            },
+            k(11.0),
+            false,
+            if invalid { RED } else { FAINT },
+            k(CONTENT_X),
+            k(HINT_Y),
+            k(CONTENT_W),
+            k(18.0),
+            Align::Left,
+            true,
+        );
+    }
+}
+
+/// Footer hairline, Cancel and the primary button.
+unsafe fn draw_actions(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
+    unsafe {
+        fill_rect(g, k(RAIL_W), k(FOOTER_LINE_Y), k(LOGICAL_W - RAIL_W), k(1.0), LINE);
 
         let working = ui.phase == Phase::Working;
         let enabled = ui.can_install() && !working;
-        let hovered = ui.hover == Some(Hit::Install);
+        let uninstall = ui.mode == Mode::Uninstall;
 
-        // Secondary action first, then the primary one at the outer edge — the
-        // order every Windows installer uses.
         let cancel_hover = ui.hover == Some(Hit::Cancel);
         rounded(
             g,
@@ -769,29 +818,31 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(CANCEL.1),
             k(CANCEL.2),
             k(CANCEL.3),
-            k(10.0),
+            k(11.0),
             Some(if cancel_hover { HOVER_FILL } else { BG }),
-            Some((BORDER, k(1.0))),
+            Some((if cancel_hover { HOVER_LINE } else { BORDER }, k(1.2))),
         );
         text(
             g,
             "Cancel",
             k(12.5),
             false,
-            MUTED,
+            INK,
             k(CANCEL.0),
-            k(CANCEL.1 + 11.0),
+            k(CANCEL.1 + 12.0),
             k(CANCEL.2),
             k(20.0),
             Align::Center,
             true,
         );
 
-        let uninstall = ui.mode == Mode::Uninstall;
-        let fill = if !enabled {
+        let hovered = ui.hover == Some(Hit::Install);
+        let fill = if working {
+            ACCENT
+        } else if !enabled {
             DISABLED_FILL
         } else if hovered {
-            if uninstall { DANGER_HOVER } else { INK_HOVER }
+            if uninstall { DANGER_HOVER } else { ACCENT_HOVER }
         } else if uninstall {
             RED
         } else {
@@ -803,7 +854,7 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(PRIMARY.1),
             k(PRIMARY.2),
             k(PRIMARY.3),
-            k(10.0),
+            k(11.0),
             Some(fill),
             None,
         );
@@ -821,37 +872,10 @@ unsafe fn draw_footer(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             true,
             if enabled || working { WHITE } else { DISABLED_INK },
             k(PRIMARY.0),
-            k(PRIMARY.1 + 11.0),
+            k(PRIMARY.1 + 12.0),
             k(PRIMARY.2),
             k(20.0),
             Align::Center,
-            true,
-        );
-
-        text(
-            g,
-            "National University of Skills",
-            k(10.0),
-            false,
-            FAINT,
-            k(CONTENT_X),
-            k(520.0),
-            k(260.0),
-            k(16.0),
-            Align::Left,
-            true,
-        );
-        text(
-            g,
-            "Local network only. No internet required.",
-            k(10.0),
-            false,
-            FAINT,
-            k(CONTENT_X),
-            k(538.0),
-            k(300.0),
-            k(16.0),
-            Align::Left,
             true,
         );
     }
@@ -864,7 +888,7 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
             Role::Teacher => Hit::TeacherCard,
             Role::Student => Hit::StudentCard,
         });
-    let fill = if selected { ACCENT_SOFT } else { BG };
+    let fill = if selected { ACCENT_SOFT } else { SURFACE };
     let stroke = if selected {
         ACCENT
     } else if hovered {
@@ -879,100 +903,84 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
             k(y),
             k(CONTENT_W),
             k(CARD_H),
-            k(10.0),
+            k(12.0),
             Some(fill),
-            Some((stroke, k(if selected { 1.5 } else { 1.0 }))),
+            Some((stroke, k(if selected { 1.6 } else { 1.0 }))),
         );
 
-        // Selection indicator on the visual right, where an RTL reader looks first.
-        let dot = 20.0;
-        let dot_x = CONTENT_X + 20.0;
-        let dot_y = y + 20.0;
+        // The choice marker sits on the visual left, on the text baseline.
+        let dot = 22.0;
+        let dot_x = CONTENT_X + 22.0;
+        let dot_y = y + CARD_H / 2.0 - dot / 2.0;
         if selected {
             circle(g, k(dot_x), k(dot_y), k(dot), ACCENT);
-            line(g, k(dot_x + 5.0), k(dot_y + 10.0), k(dot_x + 9.0), k(dot_y + 14.0), k(2.0), WHITE);
-            line(g, k(dot_x + 9.0), k(dot_y + 14.0), k(dot_x + 15.0), k(dot_y + 7.0), k(2.0), WHITE);
+            line(g, k(dot_x + 6.0), k(dot_y + 11.0), k(dot_x + 10.0), k(dot_y + 15.0), k(2.0), WHITE);
+            line(g, k(dot_x + 10.0), k(dot_y + 15.0), k(dot_x + 16.0), k(dot_y + 7.0), k(2.0), WHITE);
         } else {
             rounded(
                 g,
-                k(dot_x),
-                k(dot_y),
-                k(dot),
-                k(dot),
-                k(dot / 2.0),
-                Some(BG),
+                k(dot_x) + k(0.8),
+                k(dot_y) + k(0.8),
+                k(dot - 1.6),
+                k(dot - 1.6),
+                k((dot - 1.6) / 2.0),
+                Some(SURFACE),
                 Some((RADIO_OFF, k(1.4))),
             );
         }
 
         let (title, desc) = match role {
-            Role::Teacher => ("Teacher", "Class console, device monitoring, screen broadcast"),
-            Role::Student => ("Student", "Background agent in the system tray. No window."),
+            Role::Teacher => (
+                "Teacher",
+                "Runs the class console: live grid, screen broadcast, class lock, attendance.",
+            ),
+            Role::Student => (
+                "Student",
+                "Runs the agent in the system tray. No window, no menus, no tray pop-ups.",
+            ),
         };
-        text(
-            g,
-            title,
-            k(14.0),
-            true,
-            INK,
-            k(CONTENT_X + 56.0),
-            k(y + 16.0),
-            k(CONTENT_W - 76.0),
-            k(24.0),
-            Align::Left,
-            true,
-        );
-        text(
-            g,
-            desc,
-            k(11.0),
-            false,
-            MUTED,
-            k(CONTENT_X + 56.0),
-            k(y + 46.0),
-            k(CONTENT_W - 76.0),
-            k(20.0),
-            Align::Left,
-            true,
-        );
+        let text_x = CONTENT_X + 60.0;
+        let text_w = CONTENT_W - 84.0;
+        text(g, title, k(15.0), true, INK, k(text_x), k(y + 20.0), k(text_w), k(22.0), Align::Left, true);
+        text(g, desc, k(11.5), false, MUTED, k(text_x), k(y + 48.0), k(text_w), k(34.0), Align::Left, true);
     }
 }
 
 unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
     unsafe {
-        text(
-            g,
-            "This program will be removed from this computer.",
-            k(11.5),
-            false,
-            MUTED,
-            k(CONTENT_X),
-            k(116.0),
-            k(CONTENT_W),
-            k(18.0),
-            Align::Left,
-            true,
-        );
         rounded(
             g,
             k(CONTENT_X),
-            k(144.0),
+            k(148.0),
             k(CONTENT_W),
-            k(118.0),
+            k(148.0),
             k(12.0),
-            Some(BG),
+            Some(DANGER_SOFT),
             Some((DANGER_LINE, k(1.0))),
         );
         text(
             g,
-            "The system guard, desktop and Start menu shortcuts, and firewall rules are removed.",
-            k(12.0),
-            false,
+            "This program will be removed from this computer.",
+            k(12.5),
+            true,
             INK,
-            k(CONTENT_X + 18.0),
-            k(164.0),
-            k(CONTENT_W - 36.0),
-            k(34.0),
+            k(CONTENT_X + 20.0),
+            k(172.0),
+            k(CONTENT_W - 40.0),
+            k(22.0),
+            Align::Left,
+            true,
+        );
+        text(
+            g,
+            "The agent, the console, the shortcuts and the firewall rules go with it.",
+            k(11.5),
+            false,
+            MUTED,
+            k(CONTENT_X + 20.0),
+            k(204.0),
+            k(CONTENT_W - 40.0),
+            k(40.0),
             Align::Left,
             true,
         );
@@ -983,13 +991,13 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             } else {
                 "Class data and reports stay in ProgramData\\NetSupp."
             },
-            k(11.0),
+            k(11.5),
             false,
             MUTED,
-            k(CONTENT_X + 18.0),
-            k(200.0),
-            k(CONTENT_W - 36.0),
-            k(34.0),
+            k(CONTENT_X + 20.0),
+            k(256.0),
+            k(CONTENT_W - 40.0),
+            k(24.0),
             Align::Left,
             true,
         );
@@ -998,67 +1006,60 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
 
 unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
     unsafe {
-        let cx = LOGICAL_W / 2.0;
-        let d = 84.0;
+        let cx = WORK_CENTER;
+        let d = 88.0;
         let uninstall = ui.mode == Mode::Uninstall;
-        circle(g, k(cx - d / 2.0), k(150.0), k(d), if uninstall { RED } else { GREEN });
-        line(g, k(cx - 16.0), k(190.0), k(cx - 4.0), k(202.0), k(5.0), WHITE);
-        line(g, k(cx - 4.0), k(202.0), k(cx + 18.0), k(178.0), k(5.0), WHITE);
+        circle(g, k(cx - d / 2.0), k(152.0), k(d), if uninstall { RED } else { GREEN });
+        line(g, k(cx - 17.0), k(194.0), k(cx - 5.0), k(206.0), k(5.0), WHITE);
+        line(g, k(cx - 5.0), k(206.0), k(cx + 19.0), k(182.0), k(5.0), WHITE);
 
-        let title = if uninstall { "Uninstall complete" } else { "Installation complete" };
-        text(g, title, k(24.0), true, INK, k(60.0), k(250.0), k(LOGICAL_W - 120.0), k(38.0), Align::Center, false);
+        let title = if uninstall {
+            "Uninstall complete"
+        } else {
+            "Installation complete"
+        };
+        text(g, title, k(23.0), true, INK, k(RAIL_W + 24.0), k(266.0), k(LOGICAL_W - RAIL_W - 48.0), k(34.0), Align::Center, false);
 
         let body = match (ui.mode, ui.role) {
             (Mode::Uninstall, _) => {
                 "Removed. Data you chose to keep is still in ProgramData\\NetSupp.".to_string()
             }
             (_, Role::Teacher) => {
-                "Teacher console installed. Start “NetSupp Classroom” from the desktop.".to_string()
+                "The teacher console is installed. Start “NetSupp Classroom” from the desktop.".to_string()
             }
             (_, Role::Student) => {
-                "The student agent is installed and running. It lives in the system tray.".to_string()
+                "The student agent is installed and running in the system tray.".to_string()
             }
         };
-        text(g, &body, k(12.0), false, MUTED, k(70.0), k(296.0), k(LOGICAL_W - 140.0), k(44.0), Align::Center, false);
+        text(g, &body, k(12.0), false, MUTED, k(RAIL_W + 48.0), k(310.0), k(LOGICAL_W - RAIL_W - 96.0), k(44.0), Align::Center, true);
         text(
             g,
             "Press Finish to close this window.",
-            k(10.5),
+            k(11.0),
             false,
             FAINT,
-            k(70.0),
-            k(344.0),
-            k(LOGICAL_W - 140.0),
+            k(RAIL_W + 48.0),
+            k(334.0),
+            k(LOGICAL_W - RAIL_W - 96.0),
             k(20.0),
             Align::Center,
             true,
         );
 
         let hovered = ui.hover == Some(Hit::Finish);
-        let bx = cx - PRIMARY.2 / 2.0;
-        rounded(g, k(bx), k(PRIMARY.1), k(PRIMARY.2), k(PRIMARY.3), k(10.0), Some(if hovered { ACCENT_HOVER } else { ACCENT }), None);
-        text(g, "Finish", k(13.0), true, WHITE, k(bx), k(PRIMARY.1 + 11.0), k(PRIMARY.2), k(20.0), Align::Center, false);
-        draw_footer_bare(g, k);
-    }
-}
-
-/// The success screen has its own button row, so only the brand line is kept.
-unsafe fn draw_footer_bare(g: *mut GpGraphics, k: impl Fn(f32) -> f32) {
-    unsafe {
-        rounded(g, 0.0, k(FOOTER_Y), k(LOGICAL_W), k(1.0), 0.0, Some(LINE), None);
-        text(
+        rounded(
             g,
-            "National University of Skills · Classroom management",
-            k(10.0),
-            false,
-            FAINT,
-            k(CONTENT_X),
-            k(524.0),
-            k(400.0),
-            k(16.0),
-            Align::Left,
-            true,
+            k(DONE_BTN.0),
+            k(DONE_BTN.1),
+            k(DONE_BTN.2),
+            k(DONE_BTN.3),
+            k(11.0),
+            Some(if hovered { ACCENT_HOVER } else { ACCENT }),
+            None,
         );
+        text(g, "Finish", k(13.0), true, WHITE, k(DONE_BTN.0), k(DONE_BTN.1 + 12.0), k(DONE_BTN.2), k(20.0), Align::Center, false);
+
+        fill_rect(g, k(RAIL_W), k(FOOTER_LINE_Y), k(LOGICAL_W - RAIL_W), k(1.0), LINE);
     }
 }
 
@@ -1071,8 +1072,7 @@ fn hit_at(ui: &Ui, x: f32, y: f32) -> Option<Hit> {
         return None;
     }
     if ui.phase == Phase::Done {
-        let bx = LOGICAL_W / 2.0 - PRIMARY.2 / 2.0;
-        return if inside(x, y, bx, PRIMARY.1, PRIMARY.2, PRIMARY.3) {
+        return if inside(x, y, DONE_BTN.0, DONE_BTN.1, DONE_BTN.2, DONE_BTN.3) {
             Some(Hit::Finish)
         } else {
             None
@@ -1127,10 +1127,10 @@ unsafe fn sync_edit(ui: &mut Ui, hwnd: HWND) {
         let _ = ShowWindow(ui.edit, if visible { SW_SHOW } else { SW_HIDE });
         if visible {
             let rect = (
-                (26.0 * scale) as i32,
-                (362.0 * scale) as i32,
-                (504.0 * scale) as i32,
-                (46.0 * scale) as i32,
+                ((CONTENT_X + 14.0) * scale) as i32,
+                ((FIELD_Y + 12.0) * scale) as i32,
+                ((CONTENT_W - 28.0) * scale) as i32,
+                ((FIELD_H - 22.0) * scale) as i32,
             );
             let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 ui.edit,
@@ -1227,7 +1227,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let scale = app.dpi / 96.0;
                 let instance = GetModuleHandleW(None).unwrap();
                 let font = CreateFontW(
-                    -((21.0 * scale) as i32),
+                    -((19.0 * scale) as i32),
                     0,
                     0,
                     0,
@@ -1649,6 +1649,39 @@ pub fn gdiplus_start() -> Option<usize> {
             Some(token)
         } else {
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::GetPixel;
+    use windows::Win32::Graphics::GdiPlus::GdiplusShutdown;
+
+    /// The window used to draw every frame into a one-bit bitmap, so the whole
+    /// wizard came out black and white with dithered text. This renders a real
+    /// frame into the off-screen surface and reads pixels back: a monochrome
+    /// surface can only return black or white and would fail both assertions.
+    #[test]
+    fn the_frame_surface_is_a_colour_bitmap() {
+        unsafe {
+            let token = gdiplus_start();
+            let ui = Ui::preview(Mode::Install, Role::Student, Phase::Idle, 0);
+            let frame = FrameBuffer::new(LOGICAL_W as i32, LOGICAL_H as i32)
+                .expect("an off-screen frame buffer");
+            paint(frame.hdc, LOGICAL_W as i32, LOGICAL_H as i32, 1.0, &ui);
+            // COLORREF is 0x00BBGGRR.
+            let rail = GetPixel(frame.hdc, 130, 300).0;
+            let sheet = GetPixel(frame.hdc, 700, 460).0;
+            let accent = GetPixel(frame.hdc, CONTENT_X as i32 + 33, 332).0;
+            assert_eq!(rail, 0x004B_1B1E, "rail pixel came back {rail:06X}");
+            assert_eq!(sheet, 0x00FF_FFFF, "sheet pixel came back {sheet:06X}");
+            assert_eq!(accent, 0x00CA_3843, "accent pixel came back {accent:06X}");
+            drop(frame);
+            if let Some(token) = token {
+                GdiplusShutdown(token);
+            }
         }
     }
 }

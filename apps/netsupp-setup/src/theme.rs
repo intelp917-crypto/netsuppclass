@@ -10,14 +10,10 @@
 /// Window background. There is no second tinted surface: cards are white too and
 /// are separated by a hairline.
 pub const BG: u32 = 0xFFFF_FFFF;
-/// Header and footer sit on white as well; only their hairline shows.
-pub const BAND: u32 = 0xFFFF_FFFF;
 pub const WHITE: u32 = 0xFFFF_FFFF;
 
 /// Primary text.
 pub const INK: u32 = 0xFF17_1717;
-/// Hover of the primary control.
-pub const INK_HOVER: u32 = 0xFF00_0000;
 /// Secondary text. 4.8:1 on white.
 pub const MUTED: u32 = 0xFF64_748B;
 /// Captions use the same value as MUTED; a lighter grey would fail contrast.
@@ -47,6 +43,23 @@ pub const DANGER_LINE: u32 = 0xFFFC_A5A5;
 
 /// Ring of an unselected choice.
 pub const RADIO_OFF: u32 = 0xFFCB_D5E1;
+
+/// The brand rail on the left of the installer: the one dark surface in the
+/// product, so the wizard reads as its own thing instead of a grey dialog.
+pub const RAIL: u32 = 0xFF1E_1B4B;
+/// Hairline and inactive rings on the rail.
+pub const RAIL_LINE: u32 = 0xFF3B_3680;
+/// The small square the product mark sits on.
+pub const RAIL_MARK: u32 = 0xFF31_2C6E;
+pub const ON_RAIL: u32 = 0xFFFF_FFFF;
+/// Secondary text on the rail. 7.2:1 against RAIL.
+pub const ON_RAIL_MUTED: u32 = 0xFFC7_C3F5;
+
+/// Card and note surface: a white sheet on white needs a hint of tone or the
+/// border alone does not read as a card.
+pub const SURFACE: u32 = 0xFFFB_FBFE;
+/// Background of the uninstall warning.
+pub const DANGER_SOFT: u32 = 0xFFFD_F6F6;
 
 #[cfg(test)]
 mod tests {
