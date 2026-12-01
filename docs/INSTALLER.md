@@ -63,6 +63,9 @@ clipped at the edge of their card.
 
 ## 5. The wizard layout
 
+Every screen is in the gallery in [`../README.md`](../README.md) §0.1; the images are rendered by
+`--render-preview` from the source, not hand-made.
+
 One 900×620 window, two halves:
 
 * an indigo brand rail (`#1E1B4B`) with the product mark, the name and the three

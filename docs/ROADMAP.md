@@ -203,7 +203,7 @@ defects that real use exposed:
 | One shared palette for wizard and console, with a guard test over `ui.rs` | ✅ built ([`DESIGN.md`](DESIGN.md)) |
 | English, left-to-right interface with Segoe UI and one design scale | ✅ built and reviewed with renders and screenshots |
 | English agent, tray, audit log, HTTP API, CSV and install guide | ✅ built; E2E runs green in English |
-| English web dashboard (markup, client strings, LTR layout) | ✅ built; served by the console |
+| English web dashboard (markup, client strings, LTR layout) | 🟡 markup and client strings ✅; the values it prints still come from the Persian helpers (`presence_fa`, `cpu_fa`, `last_seen_fa`, Jalali audit times, `profile_fa`), so those cells are not English yet |
 
 ---
 
@@ -220,3 +220,6 @@ defects that real use exposed:
 5. **Privileged SYSTEM helper** and then program/internet policy (phase 7).
 6. **Real input lock** in a signed driver; today there is only the full-screen overlay and
    software-level control.
+7. **English values in the web dashboard** — add the `_en` variants next to the existing `_fa`
+   fields in `/api/state` and `/api/audit`, then switch `assets/app.js` to them, so the
+   dashboard matches the English-only rule the rest of the product already follows.

@@ -1,15 +1,21 @@
 # NetSupp Classroom
 
+<p align="center">
+  <img src="National_University_of_Skills.png" alt="National University of Skills, Karaj (Shahid Beheshti)" width="128">
+  <br>
+  <sub><b>National University of Skills</b> — Karaj (Shahid Beheshti)</sub>
+</p>
+
 A classroom management, monitoring and remote-control platform for Windows teaching labs.
 
 A lightweight, Rust-based Windows classroom management platform with a single English (left-to-right) interface.
 
-> **Status:** release `1.5.0` — the console window is **native GPUI** (no WebView2), the
+> **Status:** release `1.8.1` — the console window is **native GPUI** (no WebView2), the
 > whole product — installer, console, agent, tray menu, audit log, HTTP API and reports —
 > draws English text only, and both windows share one design scale (indigo accent, Segoe UI,
 > nothing below 12.5 px). No cmd window opens behind the program (GUI subsystem + attach to
 > the parent console), the application icon is embedded in the executables, and the installer
-> uses a standard-wizard layout. Phase 6A (class interaction) was already built on protocol v4
+> draws a two-panel wizard (brand rail + work area, five screens — see §0.1). Phase 6A (class interaction) was already built on protocol v4
 > (hand, got it / not yet, poll, ticker) and is exercised by `tools/e2e.ps1`. The end-to-end path
 > "automatic discovery → enrollment with a code → automatic approval → health report → live
 > thumbnail → remote control → file transfer → teacher screen broadcast → class lock and bulk
@@ -18,6 +24,38 @@ A lightweight, Rust-based Windows classroom management platform with a single En
 > no window, no exit button, no prompt for teacher actions; a system watchdog restarts it.
 > The real boundaries of that protection (and what needs a signed driver) are in
 > [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md).
+
+---
+
+## 0. Screenshot tour
+
+Every image below was produced by the program itself, not drawn by hand: the wizard with
+`netsupp-setup.exe --render-preview` (2× scale) and the console from the dashboard it serves,
+on the `1.8.1` build. The student device in the console shots is a real agent on this machine,
+enrolled with the class code and reporting over the same protocol the classroom uses.
+
+### 0.1 Installer — `netsupp-setup.exe`
+
+| | |
+|---|---|
+| ![Computer role: student](docs/screenshots/setup-student.png)<br>**Computer role** — student selected, the class-code field and its hint are ready | ![Computer role: teacher](docs/screenshots/setup-teacher.png)<br>**Computer role** — teacher selected, the card explains what the console does |
+| ![Install progress](docs/screenshots/setup-progress.png)<br>**Install** — real percentage in the status line and a progress bar; the primary button locks to “Working…” | ![Installation complete](docs/screenshots/setup-success.png)<br>**Finish** — the success screen owns the page: check, message, Finish |
+| ![Uninstall](docs/screenshots/setup-uninstall.png)<br>**Uninstall** — what leaves the computer and what stays in `ProgramData\NetSupp` | |
+
+### 0.2 Teacher console
+
+The console's default shell is the native GPUI window; these are the views of the dashboard the
+same executable serves (all of them driven by the live state, audit chain and discovery engine).
+
+| | |
+|---|---|
+| ![Dashboard](docs/screenshots/console-dashboard.png)<br>**Dashboard** — class code, discovery state, counters, bulk actions and one card per student device | ![Devices](docs/screenshots/console-devices.png)<br>**Devices** — every discovered device as a row: student, address, OS, state, CPU, memory, last seen |
+| ![Classes](docs/screenshots/console-classes.png)<br>**Classes** — defined classes beside the create form | ![Events](docs/screenshots/console-events.png)<br>**Events** — the tamper-evident audit log with its chain status |
+| ![About](docs/screenshots/console-about.png)<br>**About** — credits, version and build, and what is supported on this computer | |
+
+> A few values in the dashboard still come out of the Persian formatting helpers (presence,
+> percentages, Jalali dates, the support level) — the `_fa` fields the API publishes. Converting
+> them to the English catalogue is tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
