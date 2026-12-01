@@ -59,7 +59,9 @@ enum TransferError {
 
 /// Thumbnail settings for the grid (low rate, low quality) and for a device the
 /// teacher has opened (higher rate, better quality). The agent never sends more
-/// than the requested rate, and the grid never asks for more than 2 fps.
+/// than the requested rate, and it caps itself at 6 fps when GDI is the backend
+/// doing the capture, so a machine without Desktop Duplication cannot be asked
+/// to pay for more than it can afford.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchSettings {
     pub width: u16,
@@ -74,9 +76,9 @@ impl WatchSettings {
         quality: 45,
     };
     pub const FOCUS: WatchSettings = WatchSettings {
-        width: 1280,
-        fps: 6,
-        quality: 70,
+        width: 960,
+        fps: 10,
+        quality: 65,
     };
 }
 

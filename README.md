@@ -30,8 +30,8 @@ A lightweight, Rust-based Windows classroom management platform with a single En
 | One-time enrollment with a six-character code, key pinned | ✅ tested | Reconnects without a code, even after a console restart |
 | Automatic approval of student devices (code = permission) | ✅ tested | No approval click; the approval is written to the audit log |
 | Live device list, connection state, health (CPU/memory/user/resolution) | ✅ tested | Event-driven updates over SSE |
-| Live screen thumbnail (1 fps, 400 px) | ✅ tested | GDI + JPEG, ~11 KB per frame in the test |
-| Higher-quality live view of one device (6 fps, 1280 px) | ✅ built | Through "Live view" in the device panel |
+| Live screen thumbnail (1 fps, 400 px) | ✅ tested | DXGI Desktop Duplication with a GDI fallback; ~11 KB per frame, 0.9 ms average per grab here |
+| Higher-quality live view of one device (10 fps, 960 px) | ✅ built | "Live view"; the agent keeps 10 fps only while Desktop Duplication is the backend and caps itself at 6 fps on GDI |
 | Remote mouse/keyboard control (scan codes, three modes, instant stop, 60 s timeout) | 🟡 E2E with test mode | Protocol v2; real injection on a LAN/desktop is untested; UIPI limits documented |
 | File transfer with 256 KiB chunks, per-chunk CRC and whole-file SHA-256, extension/size policy | ✅ tested | Console share folder; 700 KiB in 3 chunks with matching hashes; `.exe` refused |
 | Bulk send and durable offline queue with automatic delivery after reconnect | ✅ tested | `POST /api/group/share`; queue in SQLite; agent restart tested |
@@ -121,7 +121,7 @@ netsupp/
 │   ├── netsupp-network        # TCP handshake, prioritised session, heartbeat, reconnect
 │   ├── netsupp-storage        # SQLite (rusqlite bundled, WAL)
 │   ├── netsupp-audit          # tamper-evident hash chain
-│   ├── netsupp-windows-compat # OS/capability detection, GDI capture, metrics, SCM, WTS
+│   ├── netsupp-windows-compat # detection, DXGI/GDI capture, metrics, SCM, WTS
 │   └── netsupp-localization   # UI catalogue, Persian formatting helpers kept for reports
 ├── apps/
 │   ├── netsupp-console        # teacher console (axum on 127.0.0.1 + native GPUI window)

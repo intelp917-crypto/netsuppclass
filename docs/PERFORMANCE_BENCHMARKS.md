@@ -69,8 +69,31 @@ top of the OS's Direct3D 11.
 
 | Mode | Sent resolution | Rate | Quality | Observed frame size |
 |---|---|---|---|---|
-| Network thumbnail | 400 px | 1 fps | 45 | **~11 KB** (source 1920×1080) |
-| Detailed view | 1280 px | 6 fps | 70 | not measured |
+| Network thumbnail | 400 px | 1 fps | 45 | **~11 KB** (source 2560×1440) |
+| Detailed view | 960 px | 10 fps | 65 | **~62 KB** (≈620 KB/s for the one watched device) |
+
+### 2.3.1 Capture backend: Desktop Duplication against GDI (30 November 2026)
+
+Same machine, **release** build, `cargo test --release -p netsupp-windows-compat -- --ignored --nocapture`,
+ten grabs per row; each row is the whole path (grab → downscale → pointer → JPEG):
+
+| Target | DXGI average | DXGI best | GDI average | GDI best | Frame size (DXGI / GDI) |
+|---|---|---|---|---|---|
+| 1280 px, q70 | 59.4 ms | 30.5 ms | 52.8 ms | 47.6 ms | 133 KB / 165 KB |
+| 960 px, q65 | **21.7 ms** | 20.7 ms | 40.5 ms | 38.3 ms | 63 KB / 75 KB |
+| 640 px, q60 | **12.9 ms** | 12.6 ms | 39.7 ms | 33.8 ms | 31 KB / 36 KB |
+| 400 px, q45 | **0.9 ms** | 0.01 ms | 32.5 ms | 26.2 ms | 12 KB / 13 KB |
+
+Read it carefully:
+
+* At 1280 the accelerated path is **not** faster: the JPEG encoder dominates, and GDI's driver-side
+  `StretchBlt` is cheaper than the box filter in our code. That is why the detailed view is 960 px
+  rather than 1280 — 21.7 ms there is 22 % of one core at 10 fps, against 32 % for GDI at 6 fps.
+* At 960 and below DXGI wins clearly (1.9× to 2.9×); at 400 px the average is dominated by cache hits
+  on an unchanged desktop (0.01 ms best), which is the real steady state of a quiet classroom.
+* The best-case 30 ms at 1280 is the GPU-only cost; the average includes the encoder.
+* These are single-machine numbers on one 2560×1440 laptop; a lab desktop at 1920×1080 is cheaper to
+  read and encode. Nothing here is a claim about a field machine.
 
 ⇒ 30 devices at thumbnail rate is roughly **330 KB/s** in total — tolerable on 100 Mbit Ethernet or
 ordinary Wi-Fi, which is exactly why thumbnails are small and slow and quality is raised only for
@@ -112,7 +135,10 @@ agent" that opens n connections (⬜).
 | zero polling while idle | the agent only has an announce timer (15 s) and a heartbeat (15 s); the console is event-driven |
 | 400 px / 1 fps thumbnails instead of video | 30 video streams would make the network unusable |
 | droppable screen queue | control latency never queues behind stale frames |
-| GDI `StretchBlt` directly to the target size | downscaling in GDI is cheaper than capturing full frames and scaling on the CPU |
+| GDI `StretchBlt` kept as the fallback | it downscales in the driver and works without WDDM, RDP or on the Basic Display Adapter |
+| DXGI first, box-filter downscale on the CPU | the composited frame costs one GPU copy; the box average keeps thin text readable |
+| Detailed view at 960 px, not 1280 | at 1280 the JPEG encoder dominates and the accelerated path stops winning |
+| Last encoded frame reused while nothing changes | a static screen costs no capture and no encode at all |
 | JPEG instead of PNG | better ratio and speed for desktop images with text |
 | `postcard` + 12-byte header | near-zero message overhead; a `Ping` is two bytes |
 | one SQLite connection behind a `Mutex` | removes lock contention and pooling; the data set is small |

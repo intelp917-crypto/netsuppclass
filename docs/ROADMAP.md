@@ -66,6 +66,9 @@ console restart and automatic reconnect with no code.
 | Releasing every key/button at session end and on disconnect | ✅ |
 | Batched acknowledgement (`InputAck`) and round-trip latency | ✅ (loopback ≈ 0 ms) |
 | p95 < 50 ms on a real LAN with 30 devices | ⬜ field test needed |
+| DXGI Desktop Duplication as the first capture backend, GDI fallback, automatic re-create after access loss | ✅ tested on this machine (real frames, pointer, JPEG verified by eye) |
+| Dirty/move rectangles and DXGI frame reuse for lower CPU | ⬜ the whole frame is sent; see `PERFORMANCE_BENCHMARKS.md` for the measured cost |
+| Detailed view raised to 10 fps on the accelerated path (6 fps cap on GDI) | ✅ built; E2E green, a real 30-device field test is still missing |
 | Controlling an elevated window / the UAC screen | ❌ UIPI limitation; documented |
 | `Ctrl+Alt+Del` | ❌ cannot be injected; only `LockWorkStation` |
 | Shared clipboard (4.4) | ⬜ |
@@ -207,8 +210,9 @@ defects that real use exposed:
 
 1. **Field-test control** on two real computers on a LAN: typing, dragging, reconnect mid-type,
    and a p95 measurement with 30 devices. Then the clipboard (4.4).
-2. **DXGI Desktop Duplication** with automatic GDI fallback and dirty rectangles, to lift the
-   control frame rate above 6 fps.
+2. **DXGI dirty rectangles** — the backend landed in 1.6.0 and sends whole frames; tracking
+   `GetFrameDirtyRects` and re-encoding only the changed screen area is the next saving, and its
+   value depends on the field measurement above.
 3. **Finish phase 5:** resume after disconnect, bulk send, assignment collection and a 500 MB
    test across 20 real devices.
 4. **6B session management polish**, then 6C/6D.

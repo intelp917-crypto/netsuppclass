@@ -1169,12 +1169,17 @@ impl ScreenWatch {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let handle = tokio::spawn(async move {
-            let interval = Duration::from_millis(
-                (1000u64 / settings.fps.max(1) as u64).max(settings.min_interval_ms),
-            );
             let mut seq = 0u32;
             let mut failures = 0u32;
+            // Desktop Duplication can sustain a far higher rate than a GDI
+            // resample of the whole desktop, so the requested rate is honoured
+            // only while the accelerated backend is the one running. On GDI the
+            // rate is held at 6 fps, which is what a lab machine can pay for.
+            let mut accelerated = false;
             while !flag.load(Ordering::Relaxed) {
+                let rate = settings.fps.max(1).min(if accelerated { 15 } else { 6 });
+                let interval =
+                    Duration::from_millis((1000u64 / rate as u64).max(settings.min_interval_ms));
                 let width = settings.max_width;
                 let quality = settings.quality;
                 let shot =
@@ -1183,6 +1188,7 @@ impl ScreenWatch {
                 match shot {
                     Ok(Ok(thumb)) => {
                         failures = 0;
+                        accelerated = thumb.backend == "dxgi";
                         seq = seq.wrapping_add(1);
                         let frame = ScreenFrame {
                             seq,

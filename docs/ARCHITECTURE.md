@@ -13,7 +13,7 @@ built is marked ⬜.
 | One interface, English and left to right | plain text layout everywhere: the native console paints with GPUI, the fallback dashboard with the system font |
 | Local network without internet | local UDP discovery, no DNS or cloud service, no public PKI |
 | Remote control with high privilege | cryptographic identity, explicit teacher action, audit log |
-| Compatibility with older Windows | runtime detection + GDI fallback for screen capture |
+| Compatibility with older Windows | runtime detection + Desktop Duplication with a GDI fallback for screen capture |
 | Secure Boot must not be disabled | optional signed driver, no undocumented hooks; its absence never breaks the program |
 
 ---
@@ -63,7 +63,7 @@ FFI, and `windows-compat` compiles to an empty `cfg` on non-Windows so the logic
 | `netsupp-network` | TCP handshake, two-way session, priority queue, heartbeat, reconnect policy | message content |
 | `netsupp-storage` | SQLite schema, devices/classes/sessions/settings | domain logic |
 | `netsupp-audit` | SHA-256 chained records, chain verification | deciding what gets recorded |
-| `netsupp-windows-compat` | OS/capability detection, GDI capture, metrics, SCM, WTS, power commands | access policy |
+| `netsupp-windows-compat` | detection, DXGI Desktop Duplication with a GDI fallback, metrics, SCM, WTS, power commands | access policy |
 | `netsupp-localization` | UI catalogue, Jalali/Persian formatting helpers for reports | layout |
 
 ---
@@ -184,13 +184,34 @@ on both sides + an X25519 ephemeral key for forward secrecy + directional counte
 * Logical channels over one TCP connection, prioritised in the writer layer (TCP already
   head-of-line blocks, so one connection per channel was more expensive).
 
-### 5.4 Screen capture: GDI `StretchBlt` + JPEG
+### 5.4 Screen capture: Desktop Duplication first, GDI as the floor
 
-* Works from Windows 7 to 11, does not depend on Desktop Composition, and is cheap for a
-  400-pixel thumbnail.
-* DXGI Desktop Duplication and WGC are **detected** and reported in the compatibility report, but
-  the high-rate capture path is not built yet (phase 4). The code and docs keep that distinction
-  explicit: "detected" is not "used".
+Two backends, one output type (`Thumbnail`), so callers never learn which ran:
+
+* **DXGI Desktop Duplication** (`dxgi_capture.rs`) — the compositor hands over the finished frame;
+  the grab is one `CopyResource` into a staging texture plus one `Map`. The frame is downscaled with
+  a box filter (an average over the source rectangle, which keeps thin text from disappearing) and
+  encoded to JPEG. Used on Windows 8+ with a WDDM driver.
+* **GDI `StretchBlt`** — the compatibility floor: Windows 7 to 11, no desktop composition needed, any
+  driver including the Microsoft Basic Display Adapter, and RDP sessions. It downscales in the
+  driver, which at 960 px is actually slower end to end than a duplication grab, but it always works.
+
+Rules that keep this safe in a classroom:
+
+1. Any DXGI failure falls through to GDI for that frame; after three consecutive failures the
+   accelerated backend is left off for the life of the process.
+2. `DXGI_ERROR_ACCESS_LOST` (resolution change, secure desktop, driver reset) drops the duplicator so
+   the next frame builds a fresh one; it does not count as a failure.
+3. A frame whose `LastPresentTime` is zero carries only pointer metadata, so it is treated as "no new
+   frame" — copying it yields a black image.
+4. The agent reuses the last encoded frame while the desktop is unchanged (same width and quality),
+   which is what makes a static screen free. The pointer is drawn into the scaled frame by a shared
+   helper, so both backends show it.
+5. The frame's own `backend` field — not the startup detection list — is what the UI can trust;
+   "detected" is not "used".
+
+Windows.Graphics.Capture is still only **detected** and reported, not used: it captures a window
+rather than the desktop and needs a frame pool that this pipeline does not have yet.
 
 ### 5.5 Storage: SQLite with a single connection
 

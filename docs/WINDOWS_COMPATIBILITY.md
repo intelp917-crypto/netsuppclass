@@ -46,7 +46,7 @@ plus `CurrentBuildNumber` from the registry. Display names come from `os_name_fo
 | Capability | Detection | Used today |
 |---|---|---|
 | `gdi_screen_capture` | always present | ✅ **used** (the main capture path) |
-| `dxgi_desktop_duplication` | `dxgi.dll` + version check | ⬜ detected/reported only |
+| `dxgi_desktop_duplication` | `dxgi.dll` + version check | ✅ **used** (first capture backend, GDI fallback) |
 | `wgc_screen_capture` | `Windows.Graphics.Capture` check | ⬜ detected only |
 | `hardware_video_encode` | `mfplat.dll`/`msmpeg2vdec` check | ⬜ detected only |
 | `audio_playback` | `audioses.dll` check | ⬜ detected only |
@@ -55,8 +55,9 @@ plus `CurrentBuildNumber` from the registry. Display names come from `os_name_fo
 | `ipv6` | IPv6 stack present | 🟡 detected; IPv6 discovery not implemented |
 | `wake_on_lan` | Ethernet adapter present | ⬜ detected; magic packet not implemented |
 
-**This table is the most important part of this document:** "detected" is not "used". The UI
-disables impossible actions based on detected capabilities, but never claims DXGI is in use.
+**This table is the most important part of this document:** "detected" is not "used". The startup
+chain says what this machine *can* do; the `backend` field on every captured frame says what actually
+ran. Desktop Duplication is in use since 1.6.0, with an automatic fallback to GDI.
 
 ---
 
@@ -68,7 +69,7 @@ Every device in the UI, and both programs through `GET /api/diagnostics` and
 ```text
 OS              : Windows 11 (x86_64, build 26300)
 Support level   : Fully supported
-Screen capture  : GDI active; DXGI detected (not used)
+Screen capture  : DXGI active (grab 0.9 ms); GDI fallback available
 Hardware encode : detected (not used)
 Input injection : supported (implemented)
 Network discovery: on (UDP 47823 / TCP 47824)

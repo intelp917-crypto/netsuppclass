@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// How long a capture is allowed to take before we report failure instead of
 /// blocking the session task. Hanging inside `GetDC` happens with a wedged
 /// display driver; the agent must survive it.
-const CAPTURE_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
@@ -37,6 +37,21 @@ pub enum CaptureError {
     Encode(String),
     #[error("Screen capture took too long")]
     Timeout,
+    /// A backend refused to start or failed mid-flight. The message is for the
+    /// log; callers only need to know that they should fall back.
+    #[error("Capture backend unavailable: {0}")]
+    Backend(String),
+    /// Desktop Duplication has no new frame yet. Not an error for the caller:
+    /// the last sent frame is still valid, so the loop simply waits.
+    #[error("No new frame")]
+    NoNewFrame,
+    /// The duplicated desktop went away (resolution change, secure desktop,
+    /// driver reset). The next attempt builds a new duplicator.
+    #[error("Desktop duplication access lost")]
+    AccessLost,
+    /// The platform has no capture path at all (non-Windows builds).
+    #[error("Screen capture is not available on this platform")]
+    Unsupported,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +106,24 @@ pub fn capture_primary_thumbnail(max_width: u16, quality: u8) -> Result<Thumbnai
     }
 
     let (thumb_w, thumb_h) = scale_down(screen_w, screen_h, max_width);
+
+    // Desktop Duplication first: one GPU copy instead of a full-desktop CPU
+    // resample. Any failure (no WDDM device, an RDP session, a driver reset)
+    // drops through to GDI, which is why the product still works everywhere.
+    #[cfg(windows)]
+    if crate::dxgi_capture::enabled() && caps_say_dxgi() {
+        match crate::dxgi_capture::capture_primary_thumbnail(max_width as u16, quality) {
+            Ok(shot) => return Ok(shot),
+            Err(CaptureError::NoNewFrame) => {
+                // Nothing changed and no cached frame matched this size/quality;
+                // GDI still has to produce one.
+                tracing::trace!("no new desktop frame, falling back to GDI");
+            }
+            Err(err) => {
+                tracing::debug!(%err, "desktop duplication failed, using GDI");
+            }
+        }
+    }
 
     #[cfg(windows)]
     let pixels = grab_rgb_gdi(thumb_w, thumb_h)?;
@@ -238,6 +271,63 @@ fn grab_rgb_gdi(thumb_w: i32, thumb_h: i32) -> Result<Vec<u8>, CaptureError> {
     }
 }
 
+/// Draw the pointer into an already-scaled BGRA buffer, for backends that hand
+/// back raw pixels instead of a device context (Desktop Duplication).
+///
+/// The buffer is wrapped in a top-down 32-bit DIB section so the same
+/// `DrawIconEx` call as the GDI path draws the cursor; the pixels are written
+/// directly into the caller's slice.
+#[cfg(windows)]
+pub(crate) fn draw_cursor_into(bgra: &mut [u8], tw: i32, th: i32, sw: u32, sh: u32) {
+    use windows::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+    };
+
+    if bgra.len() < (tw * th * 4) as usize {
+        return;
+    }
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: tw,
+        biHeight: -th,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: 0,
+        biSizeImage: (tw * th * 4) as u32,
+        ..Default::default()
+    };
+
+    unsafe {
+        let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            return;
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            return;
+        }
+        let memory = CreateCompatibleDC(None);
+        if memory.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            return;
+        }
+        let previous: HGDIOBJ = SelectObject(memory, HGDIOBJ(bitmap.0));
+        // A DIB section starts out black and points at `bits`, not at our slice,
+        // so the image has to be copied in first, the cursor drawn on top, and
+        // the result copied back. (Copying after the draw alone throws the image
+        // away and leaves a black thumbnail with a pointer on it.)
+        let len = (tw * th * 4) as usize;
+        core::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, len);
+        draw_cursor(memory, sw as i32, sh as i32, tw, th);
+        core::ptr::copy_nonoverlapping(bits as *const u8, bgra.as_mut_ptr(), len);
+        SelectObject(memory, previous);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(memory);
+    }
+}
+
 /// Draw the mouse pointer into the thumbnail. GDI capture excludes the cursor,
 /// and a classroom thumbnail without a pointer looks broken to a teacher trying
 /// to see what a student is doing.
@@ -287,7 +377,25 @@ unsafe fn draw_cursor(
     };
 }
 
-fn encode_jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, CaptureError> {
+/// Whether this machine advertised Desktop Duplication at startup. Cached, so a
+/// capture never pays for a registry read.
+#[cfg(windows)]
+fn caps_say_dxgi() -> bool {
+    use std::sync::OnceLock;
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        crate::caps::detect()
+            .capture_chain
+            .contains(&crate::caps::CaptureBackend::Dxgi)
+    })
+}
+
+pub(crate) fn encode_jpeg(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+) -> Result<Vec<u8>, CaptureError> {
     use image::ImageEncoder;
     use image::codecs::jpeg::JpegEncoder;
 
@@ -320,7 +428,12 @@ mod tests {
         assert!(shot.jpeg.len() > 200, "jpeg too small: {}", shot.jpeg.len());
         // JPEG SOI marker.
         assert_eq!(&shot.jpeg[..2], &[0xff, 0xd8]);
-        assert_eq!(shot.backend, "gdi");
+        // Either backend is valid output; which one ran depends on the machine.
+        assert!(
+            shot.backend == "dxgi" || shot.backend == "gdi",
+            "unexpected backend: {}",
+            shot.backend
+        );
     }
 
     #[test]

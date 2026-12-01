@@ -19,7 +19,7 @@ members = [
 exclude = ["drivers/netsupp-driver"]
 
 [workspace.package]
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Siamak Roitvand Ghiasvand"]
