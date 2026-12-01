@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/device/{id}/command", post(device_command))
         .route("/api/group/command", post(group_command))
         .route("/api/attendance.csv", get(attendance_csv))
+        .route("/api/snapshot", post(class_snapshot))
         .route("/api/share", get(list_shared_files))
         .route("/api/device/{id}/share", post(send_shared_file))
         .route("/api/group/share", post(group_shared_file))
@@ -415,6 +416,17 @@ async fn device_watch(
     };
     state.request_watch(&device, settings).await;
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+/// Take a fresh frame from every connected device and write the folder.
+///
+/// Synchronous on purpose: the caller gets the report, the folder path and how
+/// many devices did not answer, instead of an acknowledgement and a hope.
+async fn class_snapshot(State(state): State<AppState>) -> Response {
+    match crate::snapshot::capture_class(&state).await {
+        Ok(report) => Json(report).into_response(),
+        Err(message) => bad_request(&message),
+    }
 }
 
 async fn device_thumbnail(

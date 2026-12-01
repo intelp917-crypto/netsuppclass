@@ -21,6 +21,7 @@
 mod api;
 mod broadcast;
 mod native;
+mod snapshot;
 mod state;
 mod trust;
 

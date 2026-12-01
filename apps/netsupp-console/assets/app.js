@@ -1081,6 +1081,26 @@ function bindUi() {
   $('#attendance').addEventListener('click', () => {
     window.location.href = '/api/attendance.csv';
   });
+  $('#class-snapshot').addEventListener('click', async () => {
+    const button = $('#class-snapshot');
+    button.disabled = true;
+    const label = button.textContent;
+    button.textContent = 'Snapshotting…';
+    try {
+      const report = await api('/api/snapshot', {});
+      toast(
+        'success',
+        report.missing
+          ? `Snapshot: ${report.captured} saved, ${report.missing} did not answer — ${report.folder}`
+          : `Snapshot: ${report.captured} device(s) saved — ${report.folder}`,
+      );
+    } catch {
+      // api() already showed the server's message.
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  });
   $('#lock-class').addEventListener('click', () =>
     groupCommand('overlay', {}, [
       'Class lock',

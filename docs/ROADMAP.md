@@ -160,7 +160,7 @@ defects that real use exposed:
 | Thumbnail grid and detailed view | ✅ |
 | Priority mosaic and Focus Mode | ⬜ |
 | Activity light and pHash duplicate-screen detection | ⬜ |
-| Simultaneous snapshot | ⬜ |
+| Simultaneous snapshot: fresh frame from every connected device, saved with a JSON index | ✅ tested on one device ([`SNAPSHOT.md`](SNAPSHOT.md)) |
 | Simple quiz and Exam Lock (overlay + process end + policy) | 🟡 full-screen overlay ✅; the rest ⬜ |
 
 ## Phase 7 — Program monitoring and policy (v0.6.0) ⬜

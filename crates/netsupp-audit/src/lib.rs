@@ -82,6 +82,7 @@ pub enum AuditAction {
     InteractiveRequested,
     InteractiveReplied,
     TickerUpdated,
+    SnapshotSaved,
 }
 
 impl AuditAction {
@@ -122,6 +123,7 @@ impl AuditAction {
             AuditAction::InteractiveRequested => "interactive_requested",
             AuditAction::InteractiveReplied => "interactive_replied",
             AuditAction::TickerUpdated => "ticker_updated",
+            AuditAction::SnapshotSaved => "snapshot_saved",
         }
     }
 
@@ -162,6 +164,7 @@ impl AuditAction {
             AuditAction::InteractiveRequested => "class interaction requested",
             AuditAction::InteractiveReplied => "student replied to the interaction",
             AuditAction::TickerUpdated => "class ticker updated",
+            AuditAction::SnapshotSaved => "class snapshot saved",
         }
     }
 }

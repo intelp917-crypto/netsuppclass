@@ -63,7 +63,8 @@ FFI, and `windows-compat` compiles to an empty `cfg` on non-Windows so the logic
 | `netsupp-network` | TCP handshake, two-way session, priority queue, heartbeat, reconnect policy | message content |
 | `netsupp-storage` | SQLite schema, devices/classes/sessions/settings | domain logic |
 | `netsupp-audit` | SHA-256 chained records, chain verification | deciding what gets recorded |
-| `netsupp-windows-compat` | detection, DXGI Desktop Duplication with a GDI fallback, metrics, SCM, WTS, power commands | access policy |
+| `netsupp-windows-compat` | detection, DXGI Desktop Duplication with a GDI fallback, foreground window, metrics, SCM, WTS, power commands | access policy |
+| `netsupp-console::snapshot` | class snapshot: fresh frames, folder plus index, restore of watch settings | writes student screens to disk |
 | `netsupp-localization` | UI catalogue, Jalali/Persian formatting helpers for reports | layout |
 
 ---

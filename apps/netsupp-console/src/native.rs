@@ -665,6 +665,18 @@ impl Render for NativeConsole {
             })
             .child({
                 let port = port;
+                button("Snapshot", ButtonKind::Ghost)
+                    .id("class-snapshot")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The request waits for the slowest device, so it runs on
+                        // its own thread; the result arrives as a toast event.
+                        post(port, "/api/snapshot", json!({}));
+                        this.toast(ToastLevel::Info, "Taking a class snapshot…");
+                        cx.notify();
+                    }))
+            })
+            .child({
+                let port = port;
                 button("Group message", ButtonKind::Outline)
                     .id("group-message")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1523,7 +1535,7 @@ impl Act {
             Act::Watch => post(
                 port,
                 &format!("/api/device/{id}/watch"),
-                json!({ "width": 1280, "fps": 6, "quality": 70 }),
+                json!({ "width": 960, "fps": 10, "quality": 65 }),
             ),
             Act::Unwatch => post(port, &format!("/api/device/{id}/watch"), json!({ "stop": true })),
             Act::Authorize => post(
