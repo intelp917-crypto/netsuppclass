@@ -2067,6 +2067,7 @@ dependencies = [
  "netsupp-protocol",
  "netsupp-store",
  "netsupp-win",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -70,6 +70,21 @@ The live picture is captured by the student with GDI in
 `Thumbnail` frame; the console keeps the newest one per device in memory and
 the window paints it on a canvas. Nothing writes the picture to disk.
 
+One session has one write queue. The read loop takes health, pictures, the
+answer to a command and the answer to a file; the writer thread sends
+health, pictures and commands through the same queue, so two frames never
+interleave on the wire. `ConsoleHandle` keeps a sender per device, which is
+how the window's `device_command` and `send_file_to_online` reach a student
+without owning the socket.
+
+A file is sent by `netsupp-classroom::transfer` as one offer (name, size,
+SHA-256), many 48 KiB chunks and one `FileDone`. The student writes into
+`.part` under its own `received/` folder (`apps/netsupp/src/incoming.rs`),
+checks the size and the hash after the last chunk, and renames the file. A
+chunk out of order, a wrong hash or a name that would escape the folder
+refuses the file and leaves no part behind. The same `Incoming` rules are
+what a test with a temporary folder covers.
+
 ## Windows rules
 
 - The release binary is a GUI-subsystem executable, so no command window opens

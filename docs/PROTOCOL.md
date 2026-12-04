@@ -37,6 +37,12 @@ Version 2 so far:
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 | 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
+| 20 | `Command { id, kind, text }` | `u8 kind`, `u64 id`, `u8 kind length` + kind (<=32), `u8 text length` + text (<=255) |
+| 21 | `CommandResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 22 | `FileOffer { id, name, size, sha256 }` | `u8 kind`, `u64 id`, `u8 name length` + name (<=128), `u64 size`, `u8 hash length` + hex hash (64) |
+| 23 | `FileChunk { id, offset, data }` | `u8 kind`, `u64 id`, `u64 offset`, `u16 length`, data (<=48 KiB) |
+| 24 | `FileDone { id }` | `u8 kind`, `u64 id` |
+| 25 | `FileResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 
 The hello carries the class code only on the first join. A student whose
 computer is already in the console's database sends an empty code, and the
@@ -48,6 +54,19 @@ bytes) and sends it once a second. The size is implied by the two dimensions,
 so a thumbnail whose byte count disagrees with its own header is refused. A
 JPEG encoder is a bandwidth decision for the local-network milestone, where
 more than one student is on the wire.
+
+A file is one offer, many chunks and one `FileDone`, and the student answers
+exactly once with `FileResult`. The offer's `size` and `sha256` are the
+promise: the student writes into `.part` under its own `received/` folder,
+checks the size and the SHA-256 after the last chunk, and only then renames
+the file. A chunk over 48 KiB, a chunk out of order or a hash that does not
+match refuses the file and leaves no part behind. The limit is 64 MB per file;
+a larger offer is refused before anything is written.
+
+The `Command` id lets the answer be matched to the order, and `ok=false`
+carries the reason as text the teacher reads on the device card. In this
+milestone the only command is `info`; a lock, a message overlay and a policy
+are later commands with their own window work.
 
 Every later message (command, file chunk, policy, lesson) is added
 with its own test and its own row in this table, in the milestone that builds

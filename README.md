@@ -10,7 +10,7 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2) and the teacher's live window (M3, first part).**
+> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2) and the teacher's live window with commands and files (M3).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
@@ -91,11 +91,11 @@ signed yet.
 
 ---
 
-## 0.2 The teacher's console window (M3, first part)
+## 0.2 The teacher's console window (M3)
 
 | | |
 |---|---|
-| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `ZUP3QU`, one student online, and the student's screen as it is, one frame a second | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
+| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `YZWKPC`, the student online with its live screen, the answer to the `info` command and `lesson.txt` marked **رسید** | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
 
 The screenshot above is not a mock-up: `tools/console-shot.sh` starts the real
 window as the teacher, reads the code the window made, starts a real student
@@ -108,9 +108,17 @@ window start the same console, so there is no second implementation to drift.
 The picture is 160 pixels wide and plain RGB (43,200 bytes), which fits one
 protocol frame without bundling a JPEG encoder.
 
-Not here yet, and said so in `docs/STATUS.md`: control commands, file
-transfer, lessons and policy — the rest of M3. A lock belongs with the
-student's overlay in M4.
+`tools/console-shot.sh` also does what the buttons do: it asks the student
+`info` through the window command and sends `lesson.txt` through the same
+command. The checks are on what arrived: the console logged
+`command result … ok=true`, the student saved both bytes under
+`received/lesson.txt` after checking the SHA-256, and the script compared
+the files itself. A wrong hash, an out-of-order chunk, a chunk over 48 KiB
+or a name that would escape `received/` is refused by tests, not by hope.
+
+Not here yet, and said so in `docs/STATUS.md`: lock, message overlay,
+lessons and policy. A lock or an overlay belongs with the student's window
+in M4.
 
 ---
 
@@ -149,7 +157,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 87 tests, plus the 800-line guard
+cargo test --workspace         # 101 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -191,7 +199,7 @@ bash tools/console-shot.sh .tmp/m3ui
 | M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ measured |
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
-| M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices and 1 fps live view measured; control and files next |
+| M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | ⬜ |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |

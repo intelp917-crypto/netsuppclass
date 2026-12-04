@@ -1,20 +1,25 @@
 //! The student's agent, without a tray icon: it announces itself, joins the
-//! teacher, reports health and reconnects without the code once enrolled.
+//! teacher, reports health, answers commands, receives files and reconnects
+//! without the code once enrolled.
 //!
-//! The tray icon, the watchdog and the offline queue arrive in M4; this agent
-//! is what that icon will start and stop.
+//! One writer queue per session carries health, pictures and answers, so two
+//! frames never interleave on the wire while the read loop is free to take
+//! commands and file chunks.
 
 use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use netsupp_classroom::wire;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, Announcer, DISCOVERY_PORT};
 use netsupp_protocol::{Message, VERSION};
 use tracing::{info, warn};
 
-use netsupp_classroom::wire;
+use crate::incoming::Incoming;
 
 /// How often the agent says it is alive while the session lasts.
 pub const HEALTH_EVERY: Duration = Duration::from_secs(2);
@@ -105,39 +110,186 @@ fn join(
     println!("joined the class");
     info!(device = %identity.device_id(), "joined the class");
 
-    let started = Instant::now();
-    let mut next_health = Instant::now();
-    let mut next_shot = Instant::now();
-    let mut warned = false;
-    loop {
-        let now = Instant::now();
-        if now >= next_health {
-            let health = Message::Health {
-                uptime_secs: started.elapsed().as_secs(),
-                user: settings.display_name.clone(),
+    session(stream, settings, Instant::now())
+}
+
+fn session(mut stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::Result<()> {
+    let mut reader = stream
+        .try_clone()
+        .context("the teacher connection could not be shared")?;
+    let mut writer = stream
+        .try_clone()
+        .context("the teacher connection could not be shared")?;
+    let (tx, rx) = mpsc::channel::<Message>();
+    std::thread::spawn(move || {
+        for message in rx {
+            let Ok(frame) = message.to_frame() else {
+                break;
             };
-            wire::write(&mut stream, &health.to_frame()?)?;
-            next_health = now + HEALTH_EVERY;
+            if wire::write(&mut writer, &frame).is_err() {
+                break;
+            }
         }
-        if now >= next_shot {
-            match netsupp_win::screen::grab(SHOT_WIDTH) {
-                Ok(frame) => {
-                    let thumbnail = Message::Thumbnail {
-                        width: frame.width as u16,
-                        height: frame.height as u16,
-                        rgb: frame.rgb,
-                    };
-                    wire::write(&mut stream, &thumbnail.to_frame()?)?;
+    });
+
+    let reporter = tx.clone();
+    let reporter_name = settings.display_name.clone();
+    std::thread::spawn(move || {
+        let mut next_health = Instant::now();
+        let mut next_shot = Instant::now();
+        let mut warned = false;
+        loop {
+            let now = Instant::now();
+            if now >= next_health {
+                let health = Message::Health {
+                    uptime_secs: started.elapsed().as_secs(),
+                    user: reporter_name.clone(),
+                };
+                if reporter.send(health).is_err() {
+                    break;
                 }
-                Err(err) => {
-                    if !warned {
-                        warn!(%err, "the screen cannot be captured");
-                        warned = true;
+                next_health = now + HEALTH_EVERY;
+            }
+            if now >= next_shot {
+                match netsupp_win::screen::grab(SHOT_WIDTH) {
+                    Ok(frame) => {
+                        let thumbnail = Message::Thumbnail {
+                            width: frame.width as u16,
+                            height: frame.height as u16,
+                            rgb: frame.rgb,
+                        };
+                        if reporter.send(thumbnail).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        if !warned {
+                            warn!(%err, "the screen cannot be captured");
+                            warned = true;
+                        }
+                    }
+                }
+                next_shot = now + SHOT_EVERY;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+
+    let received = settings.data_dir.join("received");
+    let mut incoming: Option<Incoming> = None;
+    loop {
+        let frame = wire::read(&mut reader)?;
+        match Message::from_frame(&frame)? {
+            Message::Command { id, kind, .. } => {
+                let (ok, detail) = run_command(&kind, started, settings);
+                let _ = tx.send(Message::CommandResult { id, ok, detail });
+            }
+            Message::FileOffer {
+                id,
+                name,
+                size,
+                sha256,
+            } => match Incoming::begin(id, &name, size, &sha256, &received) {
+                Ok(file) => {
+                    info!(name = %name, size, "receiving a file");
+                    incoming = Some(file);
+                }
+                Err(reason) => {
+                    let _ = tx.send(Message::FileResult {
+                        id,
+                        ok: false,
+                        detail: reason,
+                    });
+                }
+            },
+            Message::FileChunk { id, offset, data } => {
+                let Some(file) = incoming.as_mut() else {
+                    continue;
+                };
+                if file.id() != id {
+                    continue;
+                }
+                if let Err(reason) = file.write_chunk(offset, &data) {
+                    incoming = None;
+                    let _ = tx.send(Message::FileResult {
+                        id,
+                        ok: false,
+                        detail: reason,
+                    });
+                }
+            }
+            Message::FileDone { id } => {
+                let Some(file) = incoming.take() else {
+                    continue;
+                };
+                if file.id() != id {
+                    continue;
+                }
+                match file.finish() {
+                    Ok(name) => {
+                        info!(name = %name, "file received");
+                        let _ = tx.send(Message::FileResult {
+                            id,
+                            ok: true,
+                            detail: format!("saved to received/{name}"),
+                        });
+                    }
+                    Err(reason) => {
+                        warn!(%reason, "a file was refused");
+                        let _ = tx.send(Message::FileResult {
+                            id,
+                            ok: false,
+                            detail: reason,
+                        });
                     }
                 }
             }
-            next_shot = now + SHOT_EVERY;
+            _ => {}
         }
-        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn run_command(kind: &str, started: Instant, settings: &Settings) -> (bool, String) {
+    match kind {
+        "info" => (
+            true,
+            format!(
+                "name={} uptime_secs={} user={}",
+                settings.display_name,
+                started.elapsed().as_secs(),
+                settings.display_name
+            ),
+        ),
+        other => (false, format!("unknown command {other}")),
+    }
+}
+
+/// Where a received file lands, for a caller that wants to show the folder.
+pub fn received_dir(settings: &Settings) -> PathBuf {
+    settings.data_dir.join("received")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> Settings {
+        Settings::at(std::env::temp_dir().join("netsupp-agent-tests"))
+    }
+
+    #[test]
+    fn an_info_command_answers_with_this_computer() {
+        let settings = settings();
+        let (ok, detail) = run_command("info", Instant::now(), &settings);
+        assert!(ok);
+        assert!(detail.contains("uptime_secs="));
+        assert!(detail.contains(&settings.display_name));
+    }
+
+    #[test]
+    fn an_unknown_command_is_refused() {
+        let (ok, detail) = run_command("format", Instant::now(), &settings());
+        assert!(!ok);
+        assert!(detail.contains("format"));
     }
 }

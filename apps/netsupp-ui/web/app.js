@@ -35,6 +35,9 @@ const elements = {
   consoleCode: $('#class-code-view'),
   devices: $('#devices'),
   devicesEmpty: $('#devices-empty'),
+  filePath: $('#file-path'),
+  sendFile: $('#send-file'),
+  sendStatus: $('#send-status'),
 };
 
 const state = {
@@ -199,8 +202,28 @@ function createCard() {
   const stateText = document.createElement('span');
   stateLabel.append(dot, stateText);
   meta.append(name, stateLabel);
-  el.append(shot, meta);
-  return { el, canvas, empty, name, stateText };
+
+  const actions = document.createElement('div');
+  actions.className = 'device-actions';
+  const info = document.createElement('button');
+  info.type = 'button';
+  info.className = 'btn small';
+  info.textContent = 'اطلاعات';
+  actions.append(info);
+  const commandLine = document.createElement('p');
+  commandLine.className = 'command-result';
+  const transfer = document.createElement('div');
+  transfer.className = 'transfer';
+  transfer.hidden = true;
+  const bar = document.createElement('div');
+  bar.className = 'transfer-bar';
+  const fill = document.createElement('span');
+  bar.append(fill);
+  const transferText = document.createElement('p');
+  transferText.className = 'transfer-text';
+  transfer.append(bar, transferText);
+  el.append(shot, meta, actions, commandLine, transfer);
+  return { el, canvas, empty, name, stateText, info, commandLine, transfer, fill, transferText };
 }
 
 function draw(canvas, device) {
@@ -236,6 +259,38 @@ function render(view) {
     if (device.rgb && device.width > 0 && device.height > 0) {
       draw(card.canvas, device);
       card.empty.hidden = true;
+    }
+    card.commandLine.textContent = device.command
+      ? device.command.ok
+        ? `پاسخ: ${device.command.detail}`
+        : `خطا: ${device.command.detail}`
+      : '';
+    card.transfer.hidden = !device.transfer;
+    card.el.dataset.transfer = device.transfer ? device.transfer.state : '';
+    if (device.transfer) {
+      const percent = device.transfer.total === 0
+        ? 0
+        : Math.round((device.transfer.sent * 100) / device.transfer.total);
+      card.fill.style.width = `${percent}%`;
+      card.transferText.textContent = device.transfer.state === 'sending'
+        ? `${device.transfer.name} — ${percent.toLocaleString('fa-IR')}٪`
+        : device.transfer.state === 'done'
+          ? `${device.transfer.name} — رسید`
+          : `${device.transfer.name} — ناموفق: ${device.transfer.detail}`;
+    }
+    if (!card.bound) {
+      card.bound = true;
+      card.info.addEventListener('click', async () => {
+        const invoke = tauriInvoke();
+        if (!invoke) {
+          return;
+        }
+        try {
+          await invoke('device_command', { device: device.id, kind: 'info' });
+        } catch (error) {
+          showError(`فرمان نرفت: ${error}`);
+        }
+      });
     }
   }
 }
@@ -335,6 +390,26 @@ elements.next.addEventListener('click', () => {
 });
 elements.change.addEventListener('click', () => {
   reset();
+});
+
+elements.sendFile.addEventListener('click', async () => {
+  const invoke = tauriInvoke();
+  const path = elements.filePath.value.trim();
+  if (!invoke) {
+    return;
+  }
+  if (!path) {
+    elements.sendStatus.textContent = 'اول مسیر فایل را بنویسید.';
+    return;
+  }
+  elements.sendStatus.textContent = 'در حال فرستادن…';
+  try {
+    const count = await invoke('send_file_to_online', { path });
+    elements.sendStatus.textContent = `به ${count.toLocaleString('fa-IR')} دستگاه فرستاده شد.`;
+    await refresh();
+  } catch (error) {
+    elements.sendStatus.textContent = `نفرستاد: ${error}`;
+  }
 });
 
 async function bootstrap() {

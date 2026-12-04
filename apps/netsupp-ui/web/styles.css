@@ -447,6 +447,86 @@ body {
   padding: var(--space-s) var(--space-m);
 }
 
+.console-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+  padding: var(--space-m);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.console-tools .field {
+  flex: 1 1 240px;
+  text-align: left;
+}
+
+.console-tools .help {
+  flex-basis: 100%;
+}
+
+.btn.small {
+  min-height: 36px;
+  padding: 0 var(--space-m);
+  font-size: var(--font-caption);
+}
+
+.device-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  padding: 0 var(--space-m) var(--space-s);
+}
+
+.command-result {
+  margin: 0;
+  padding: 0 var(--space-m) var(--space-s);
+  color: var(--muted);
+  font-size: var(--font-caption);
+}
+
+.command-result:empty {
+  display: none;
+}
+
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: 0 var(--space-m) var(--space-m);
+}
+
+.transfer-bar {
+  height: 6px;
+  background: var(--field);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+
+.transfer-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width var(--motion-fast) ease;
+}
+
+.device[data-transfer="done"] .transfer-bar span {
+  background: var(--success);
+}
+
+.device[data-transfer="failed"] .transfer-bar span {
+  background: var(--danger);
+}
+
+.transfer-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-caption);
+}
+
 .device-name {
   font-size: var(--font-body);
   overflow: hidden;

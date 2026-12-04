@@ -7,9 +7,11 @@
 //! implementations that disagree.
 
 pub mod console;
+pub mod files;
 pub mod identity;
 pub mod state;
+pub mod transfer;
 pub mod wire;
 
 pub use console::{ConsoleHandle, start};
-pub use state::{ClassroomState, DeviceView, Thumbnail};
+pub use state::{ClassroomState, CommandView, DeviceView, Thumbnail, Transfer, TransferState};

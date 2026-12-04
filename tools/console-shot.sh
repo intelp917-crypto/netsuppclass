@@ -101,6 +101,33 @@ for _ in $(seq 1 100); do
 done
 
 node tools/screenshot.mjs --port "$PORT" --out "$LIGHT" --wait 1500
+
+# One command and one file, through the same window commands the buttons
+# call, against the real student; the checks are on what arrived.
+device=$("$CLI" --data-dir "$DIR/teacher" devices | head -1 | cut -d' ' -f1)
+[ -n "$device" ] || { echo "console-shot: FAILED: no device in the database" >&2; exit 1; }
+printf 'درس نمونه — نتساپ کلاس ۲.۰.۰\n' > "$DIR/lesson.txt"
+
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/command.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('device_command', { device: '$device', kind: 'info' })"
+wait_for "$DIR/teacher/console.log" "command result device=$device"
+echo "console-shot: the console got an answer to a command"
+
+# The path reaches the Rust side, which is a Windows program: a Git Bash
+# `/c/...` path is not a file Windows can read, so the Windows form is sent.
+lesson="$(pwd -W)/$DIR/lesson.txt"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/file.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('send_file_to_online', { path: '$lesson' })"
+wait_for "$DIR/teacher/console.log" "file delivered device=$device"
+cmp -s "$DIR/lesson.txt" "$DIR/agent/received/lesson.txt" || {
+    echo "console-shot: FAILED: the received file differs" >&2
+    ls -la "$DIR/agent/received" >&2 || true
+    cat "$DIR/agent/agent.log" >&2 || true
+    exit 1
+}
+echo "console-shot: the student received the same bytes"
+
+node tools/screenshot.mjs --port "$PORT" --out "$LIGHT" --wait 1500
 node tools/screenshot.mjs --port "$PORT" --out "$DARK" --scheme dark --wait 1200
 
 stop "$agent_pid"

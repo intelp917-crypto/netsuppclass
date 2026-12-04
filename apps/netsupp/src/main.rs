@@ -26,6 +26,7 @@ use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
 
 mod agent;
+mod incoming;
 mod logging;
 mod pid;
 

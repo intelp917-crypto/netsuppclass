@@ -23,6 +23,22 @@ fn lock_slot() -> Result<MutexGuard<'static, Option<Arc<ConsoleHandle>>>, String
 }
 
 #[derive(Debug, Serialize)]
+pub struct TransferView {
+    name: String,
+    sent: u64,
+    total: u64,
+    state: String,
+    detail: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommandViewJson {
+    ok: bool,
+    detail: String,
+    at_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceView {
     id: String,
     name: String,
@@ -32,6 +48,8 @@ pub struct DeviceView {
     height: u16,
     /// Raw RGB, absent until the first picture arrives.
     rgb: Option<Vec<u8>>,
+    transfer: Option<TransferView>,
+    command: Option<CommandViewJson>,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +103,23 @@ pub fn console_state() -> Result<ConsoleView, String> {
                 width,
                 height,
                 rgb,
+                transfer: device.transfer.map(|transfer| TransferView {
+                    name: transfer.name,
+                    sent: transfer.sent,
+                    total: transfer.total,
+                    state: match transfer.state {
+                        netsupp_classroom::TransferState::Sending => "sending",
+                        netsupp_classroom::TransferState::Done => "done",
+                        netsupp_classroom::TransferState::Failed => "failed",
+                    }
+                    .to_string(),
+                    detail: transfer.detail,
+                }),
+                command: device.command.map(|command| CommandViewJson {
+                    ok: command.ok,
+                    detail: command.detail,
+                    at_ms: command.at_ms,
+                }),
             }
         })
         .collect();
@@ -92,4 +127,57 @@ pub fn console_state() -> Result<ConsoleView, String> {
         class_code: handle.class_code.clone(),
         devices,
     })
+}
+
+fn with_console<T>(action: impl FnOnce(&ConsoleHandle) -> Result<T, String>) -> Result<T, String> {
+    let held = lock_slot()?;
+    let handle = held
+        .as_ref()
+        .ok_or_else(|| "the console is not running".to_string())?;
+    action(handle)
+}
+
+/// Ask one connected student one question; the answer arrives in the state
+/// and is drawn on that device's card, never in a dialog of its own.
+#[tauri::command]
+pub fn device_command(device: String, kind: String) -> Result<(), String> {
+    with_console(|handle| {
+        handle
+            .send_command(&device, &kind)
+            .map_err(|err| err.to_string())
+    })
+}
+
+/// Send one file to every student that is online right now. Returns how
+/// many students it went to, so the window can say it in Persian.
+#[tauri::command]
+pub fn send_file_to_online(path: String) -> Result<usize, String> {
+    let path = std::path::PathBuf::from(path);
+    let online: Vec<String> = with_console(|handle| {
+        Ok(handle
+            .state
+            .lock()
+            .map_err(|_| "the classroom state is damaged".to_string())?
+            .snapshot()
+            .into_iter()
+            .filter(|device| device.online)
+            .map(|device| device.id)
+            .collect())
+    })?;
+    if online.is_empty() {
+        return Err("no student is online".to_string());
+    }
+    let mut sent = 0;
+    with_console(|handle| {
+        for device in &online {
+            if handle.send_file_to(device, &path).is_ok() {
+                sent += 1;
+            }
+        }
+        Ok(())
+    })?;
+    if sent == 0 {
+        return Err("the file could not be sent to anyone".to_string());
+    }
+    Ok(sent)
 }

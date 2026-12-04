@@ -5,9 +5,12 @@
 //! the window starts the same runtime and reads [`ClassroomState`]. Neither
 //! owns a second copy of the logic.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +22,7 @@ use netsupp_protocol::Message;
 use netsupp_store::{DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
-use crate::state::{ClassroomState, Thumbnail};
+use crate::state::{ClassroomState, CommandView, Thumbnail};
 use crate::wire;
 
 /// The console binds loopback until the firewall rule of the local-network
@@ -31,15 +34,79 @@ const DISCOVERY_AT: [u8; 4] = [127, 0, 0, 1];
 /// A student that stops sending for this long is offline.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
+static NEXT_COMMAND: AtomicU64 = AtomicU64::new(1);
+
 pub struct ConsoleHandle {
     pub state: Arc<Mutex<ClassroomState>>,
     pub class_code: String,
     pub control_port: u16,
+    senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
+    data_dir: PathBuf,
+}
+
+impl ConsoleHandle {
+    /// Send one command to one connected student. The answer arrives later,
+    /// on the session's read loop, and lands in the state as [`CommandView`].
+    pub fn send_command(&self, device: &str, kind: &str) -> anyhow::Result<()> {
+        let sender = self.sender(device)?;
+        let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
+        sender
+            .send(Message::Command {
+                id,
+                kind: kind.to_string(),
+                text: String::new(),
+            })
+            .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
+        log_line(
+            &self.data_dir,
+            &format!("command sent device={device} kind={kind}"),
+        );
+        Ok(())
+    }
+
+    /// Send one file to one connected student. The read runs on a thread of
+    /// its own, so a large file never freezes the window.
+    pub fn send_file_to(&self, device: &str, path: &Path) -> anyhow::Result<()> {
+        let sender = self.sender(device)?;
+        let state = Arc::clone(&self.state);
+        let data_dir = self.data_dir.clone();
+        let device = device.to_string();
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            if let Err(err) = crate::transfer::send(&device, &path, &sender, &state, &data_dir) {
+                {
+                    let mut state = state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.finish_transfer(&device, false, err.to_string());
+                }
+                log_line(&data_dir, &format!("file failed device={device} {err}"));
+            }
+        });
+        Ok(())
+    }
+
+    fn sender(&self, device: &str) -> anyhow::Result<mpsc::Sender<Message>> {
+        let senders = self
+            .senders
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        senders
+            .get(device)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("this student is not connected"))
+    }
 }
 
 pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     std::fs::create_dir_all(&settings.data_dir)
         .with_context(|| format!("could not create {}", settings.data_dir.display()))?;
+    // `$!` in a shell is not always this program's own id, so the console
+    // writes the id that actually owns the ports for a script to stop.
+    let _ = std::fs::write(
+        settings.data_dir.join("netsupp.pid"),
+        std::process::id().to_string(),
+    );
     let store = Arc::new(
         SqliteStore::open(&settings.data_dir.join("console.db"))
             .context("the console database could not be opened")?,
@@ -121,6 +188,9 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     let accept_store = Arc::clone(&store);
     let accept_state = Arc::clone(&state);
     let accept_code = class_code.clone();
+    let senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let accept_senders = Arc::clone(&senders);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let stream = match stream {
@@ -132,11 +202,12 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
             };
             let store = Arc::clone(&accept_store);
             let state = Arc::clone(&accept_state);
-            let class_code = accept_code.clone();
-            let data_dir = accept_dir.clone();
+            let code = accept_code.clone();
+            let dir = accept_dir.clone();
+            let senders = Arc::clone(&accept_senders);
             std::thread::spawn(move || {
-                if let Err(err) = session(stream, &store, &state, &class_code, &data_dir) {
-                    log_line(&data_dir, &format!("a session ended with an error: {err}"));
+                if let Err(err) = session(stream, &store, &state, &code, &dir, &senders) {
+                    log_line(&dir, &format!("a session ended with an error: {err}"));
                 }
             });
         }
@@ -146,6 +217,8 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         state,
         class_code,
         control_port: settings.control_port,
+        senders,
+        data_dir: settings.data_dir.clone(),
     })
 }
 
@@ -155,6 +228,7 @@ fn session(
     state: &Arc<Mutex<ClassroomState>>,
     class_code: &str,
     data_dir: &Path,
+    senders: &Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
 ) -> anyhow::Result<()> {
     let (device, name, given_code) = match Message::from_frame(&wire::read(&mut stream)?)? {
         Message::Hello {
@@ -193,9 +267,10 @@ fn session(
         return Ok(());
     }
 
+    let key = device.to_hex();
     let at = now_ms();
     store.upsert_device(&DeviceRecord {
-        device_id: device.to_hex(),
+        device_id: key.clone(),
         name: name.clone(),
         role: Role::Student.as_str().to_string(),
         authorized: true,
@@ -203,7 +278,7 @@ fn session(
     })?;
     {
         let mut state = lock(state);
-        state.upsert(&device.to_hex(), &name, true, at);
+        state.upsert(&key, &name, true, at);
     }
     if given_code.is_some() {
         log_line(
@@ -217,17 +292,56 @@ fn session(
         );
     }
 
+    // One writer thread per session: health, pictures and the teacher's
+    // commands all leave through the same queue, so two frames never
+    // interleave on the wire.
+    let mut writer = stream
+        .try_clone()
+        .context("the student connection could not be shared")?;
+    let (tx, rx) = mpsc::channel::<Message>();
+    std::thread::spawn(move || {
+        for message in rx {
+            let Ok(frame) = message.to_frame() else {
+                break;
+            };
+            if wire::write(&mut writer, &frame).is_err() {
+                break;
+            }
+        }
+    });
+    senders
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key.clone(), tx.clone());
+
+    let outcome = read_session(&mut stream, store, state, &key, &name, &device, data_dir);
+    senders
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&key);
+    outcome
+}
+
+fn read_session(
+    stream: &mut TcpStream,
+    store: &SqliteStore,
+    state: &Arc<Mutex<ClassroomState>>,
+    key: &str,
+    name: &str,
+    device: &netsupp_core::DeviceId,
+    data_dir: &Path,
+) -> anyhow::Result<()> {
     let mut last_log = Instant::now();
     let mut first_frame = true;
     loop {
-        let frame = match wire::read_with(&mut stream, HEALTH_TIMEOUT) {
+        let frame = match wire::read_with(stream, HEALTH_TIMEOUT) {
             Ok(frame) => frame,
             Err(_) => {
                 {
                     let mut state = lock(state);
-                    state.set_online(&device.to_hex(), false);
+                    state.set_online(key, false);
                 }
-                let _ = store.touch(&device.to_hex(), now_ms());
+                let _ = store.touch(key, now_ms());
                 log_line(
                     data_dir,
                     &format!("device offline device={device} name={name}"),
@@ -238,10 +352,10 @@ fn session(
         match Message::from_frame(&frame)? {
             Message::Health { uptime_secs, user } => {
                 let at = now_ms();
-                store.touch(&device.to_hex(), at)?;
+                store.touch(key, at)?;
                 {
                     let mut state = lock(state);
-                    state.touch(&device.to_hex(), at);
+                    state.touch(key, at);
                 }
                 if last_log.elapsed() >= Duration::from_secs(5) {
                     log_line(
@@ -261,7 +375,7 @@ fn session(
                 }
                 {
                     let mut state = lock(state);
-                    state.set_thumbnail(&device.to_hex(), Thumbnail { width, height, rgb });
+                    state.set_thumbnail(key, Thumbnail { width, height, rgb });
                 }
                 if first_frame {
                     log_line(
@@ -269,6 +383,40 @@ fn session(
                         &format!("thumbnail device={device} {width}x{height}"),
                     );
                     first_frame = false;
+                }
+            }
+            Message::CommandResult { id, ok, detail } => {
+                {
+                    let mut state = lock(state);
+                    state.set_command(
+                        key,
+                        CommandView {
+                            ok,
+                            detail: detail.clone(),
+                            at_ms: now_ms(),
+                        },
+                    );
+                }
+                log_line(
+                    data_dir,
+                    &format!("command result device={device} id={id} ok={ok} {detail}"),
+                );
+            }
+            Message::FileResult { id, ok, detail } => {
+                {
+                    let mut state = lock(state);
+                    state.finish_transfer(key, ok, detail.clone());
+                }
+                if ok {
+                    log_line(
+                        data_dir,
+                        &format!("file delivered device={device} id={id} {detail}"),
+                    );
+                } else {
+                    log_line(
+                        data_dir,
+                        &format!("file failed device={device} id={id} {detail}"),
+                    );
                 }
             }
             _ => {}

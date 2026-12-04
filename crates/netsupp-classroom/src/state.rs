@@ -15,6 +15,30 @@ pub struct Thumbnail {
     pub rgb: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferState {
+    Sending,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub name: String,
+    pub sent: u64,
+    pub total: u64,
+    pub state: TransferState,
+    pub detail: String,
+}
+
+/// The last command this device answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandView {
+    pub ok: bool,
+    pub detail: String,
+    pub at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceView {
     pub id: String,
@@ -22,6 +46,8 @@ pub struct DeviceView {
     pub online: bool,
     pub last_seen_ms: i64,
     pub thumbnail: Option<Thumbnail>,
+    pub transfer: Option<Transfer>,
+    pub command: Option<CommandView>,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +56,8 @@ struct DeviceEntry {
     online: bool,
     last_seen_ms: i64,
     thumbnail: Option<Thumbnail>,
+    transfer: Option<Transfer>,
+    command: Option<CommandView>,
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +78,8 @@ impl ClassroomState {
             online,
             last_seen_ms,
             thumbnail: None,
+            transfer: None,
+            command: None,
         });
         entry.name = name.to_string();
         entry.online = online;
@@ -74,6 +104,41 @@ impl ClassroomState {
         }
     }
 
+    pub fn set_transfer(&mut self, id: &str, transfer: Transfer) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.transfer = Some(transfer);
+        }
+    }
+
+    /// Move the progress bar without copying the whole transfer.
+    pub fn transfer_progress(&mut self, id: &str, sent: u64) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            if let Some(transfer) = entry.transfer.as_mut() {
+                transfer.sent = sent;
+            }
+        }
+    }
+
+    pub fn finish_transfer(&mut self, id: &str, ok: bool, detail: String) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            if let Some(transfer) = entry.transfer.as_mut() {
+                transfer.sent = transfer.total;
+                transfer.state = if ok {
+                    TransferState::Done
+                } else {
+                    TransferState::Failed
+                };
+                transfer.detail = detail;
+            }
+        }
+    }
+
+    pub fn set_command(&mut self, id: &str, command: CommandView) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.command = Some(command);
+        }
+    }
+
     /// The devices, sorted the way the window draws them: by name, then id,
     /// so two refreshes never swap two cards for no reason.
     pub fn snapshot(&self) -> Vec<DeviceView> {
@@ -86,6 +151,8 @@ impl ClassroomState {
                 online: entry.online,
                 last_seen_ms: entry.last_seen_ms,
                 thumbnail: entry.thumbnail.clone(),
+                transfer: entry.transfer.clone(),
+                command: entry.command.clone(),
             })
             .collect();
         devices.sort_by(|left, right| {
@@ -148,6 +215,57 @@ mod tests {
         let devices = state.snapshot();
         assert_eq!(devices[0].thumbnail, Some(picture()));
         assert_eq!(devices[1].thumbnail, None);
+    }
+
+    #[test]
+    fn a_transfer_moves_from_sending_to_done() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.set_transfer(
+            "aa",
+            Transfer {
+                name: "درس.pdf".to_string(),
+                sent: 0,
+                total: 10,
+                state: TransferState::Sending,
+                detail: String::new(),
+            },
+        );
+        state.transfer_progress("aa", 4);
+        assert_eq!(
+            state.snapshot()[0]
+                .transfer
+                .as_ref()
+                .expect("a transfer")
+                .sent,
+            4
+        );
+        state.finish_transfer("aa", true, "the hash matches".to_string());
+        let transfer = state.snapshot()[0].transfer.clone().expect("a transfer");
+        assert_eq!(transfer.state, TransferState::Done);
+        assert_eq!(transfer.sent, 10);
+    }
+
+    #[test]
+    fn a_command_answer_stays_with_its_device() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.set_command(
+            "aa",
+            CommandView {
+                ok: true,
+                detail: "uptime=3".to_string(),
+                at_ms: 5,
+            },
+        );
+        assert_eq!(
+            state.snapshot()[0]
+                .command
+                .as_ref()
+                .expect("an answer")
+                .detail,
+            "uptime=3"
+        );
     }
 
     #[test]

@@ -15,6 +15,12 @@ const KIND_HELLO: u8 = 10;
 const KIND_WELCOME: u8 = 11;
 const KIND_HEALTH: u8 = 12;
 const KIND_THUMBNAIL: u8 = 13;
+const KIND_COMMAND: u8 = 20;
+const KIND_COMMAND_RESULT: u8 = 21;
+const KIND_FILE_OFFER: u8 = 22;
+const KIND_FILE_CHUNK: u8 = 23;
+const KIND_FILE_DONE: u8 = 24;
+const KIND_FILE_RESULT: u8 = 25;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -24,6 +30,16 @@ const CODE_LEN: usize = 6;
 /// The largest raw picture one frame may carry: 200 × 105 × 3 = 63,000 bytes,
 /// under the frame's 64 KiB body limit.
 pub const MAX_THUMBNAIL: usize = 63_000;
+
+/// A file name in one offer, and the SHA-256 text next to it.
+pub const MAX_FILE_NAME: usize = 128;
+pub const MAX_HASH: usize = 64;
+pub const MAX_KIND: usize = 32;
+pub const MAX_TEXT: usize = 255;
+pub const MAX_DETAIL: usize = 255;
+
+/// One chunk stays well inside the 64 KiB frame body.
+pub const MAX_CHUNK: usize = 48 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -58,6 +74,41 @@ pub enum Message {
         width: u16,
         height: u16,
         rgb: Vec<u8>,
+    },
+    /// One order from the teacher to one student, with an id so the answer
+    /// can be matched to it.
+    Command {
+        id: u64,
+        kind: String,
+        text: String,
+    },
+    /// What the student did with one command.
+    CommandResult {
+        id: u64,
+        ok: bool,
+        detail: String,
+    },
+    /// A file the teacher is about to send: name, size and the SHA-256 the
+    /// student must find after the last chunk.
+    FileOffer {
+        id: u64,
+        name: String,
+        size: u64,
+        sha256: String,
+    },
+    FileChunk {
+        id: u64,
+        offset: u64,
+        data: Vec<u8>,
+    },
+    FileDone {
+        id: u64,
+    },
+    /// The student's answer: accepted, written under `received/`, or refused.
+    FileResult {
+        id: u64,
+        ok: bool,
+        detail: String,
     },
 }
 
@@ -103,6 +154,47 @@ impl Message {
                 out.extend_from_slice(&width.to_be_bytes());
                 out.extend_from_slice(&height.to_be_bytes());
                 out.extend_from_slice(rgb);
+            }
+            Message::Command { id, kind, text } => {
+                out.push(KIND_COMMAND);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_str(&mut out, kind);
+                put_str(&mut out, text);
+            }
+            Message::CommandResult { id, ok, detail } => {
+                out.push(KIND_COMMAND_RESULT);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.push(u8::from(*ok));
+                put_str(&mut out, detail);
+            }
+            Message::FileOffer {
+                id,
+                name,
+                size,
+                sha256,
+            } => {
+                out.push(KIND_FILE_OFFER);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_str(&mut out, name);
+                out.extend_from_slice(&size.to_be_bytes());
+                put_str(&mut out, sha256);
+            }
+            Message::FileChunk { id, offset, data } => {
+                out.push(KIND_FILE_CHUNK);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.extend_from_slice(&offset.to_be_bytes());
+                out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+                out.extend_from_slice(data);
+            }
+            Message::FileDone { id } => {
+                out.push(KIND_FILE_DONE);
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+            Message::FileResult { id, ok, detail } => {
+                out.push(KIND_FILE_RESULT);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.push(u8::from(*ok));
+                put_str(&mut out, detail);
             }
         }
         out
@@ -165,6 +257,48 @@ impl Message {
                 at = end;
                 Message::Thumbnail { width, height, rgb }
             }
+            KIND_COMMAND => Message::Command {
+                id: number(rest, &mut at)?,
+                kind: string(rest, &mut at, MAX_KIND)?,
+                text: string(rest, &mut at, MAX_TEXT)?,
+            },
+            KIND_COMMAND_RESULT => Message::CommandResult {
+                id: number(rest, &mut at)?,
+                ok: byte(rest, &mut at)? != 0,
+                detail: string(rest, &mut at, MAX_DETAIL)?,
+            },
+            KIND_FILE_OFFER => Message::FileOffer {
+                id: number(rest, &mut at)?,
+                name: string(rest, &mut at, MAX_FILE_NAME)?,
+                size: number(rest, &mut at)?,
+                sha256: string(rest, &mut at, MAX_HASH)?,
+            },
+            KIND_FILE_CHUNK => {
+                let id = number(rest, &mut at)?;
+                let offset = number(rest, &mut at)?;
+                let length =
+                    u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]) as usize;
+                if length > MAX_CHUNK {
+                    return Err(ProtocolError::Message("the file chunk is over its limit"));
+                }
+                let end = at + length;
+                let data = rest
+                    .get(at..end)
+                    .ok_or(ProtocolError::Message(
+                        "the file chunk is shorter than it says",
+                    ))?
+                    .to_vec();
+                at = end;
+                Message::FileChunk { id, offset, data }
+            }
+            KIND_FILE_DONE => Message::FileDone {
+                id: number(rest, &mut at)?,
+            },
+            KIND_FILE_RESULT => Message::FileResult {
+                id: number(rest, &mut at)?,
+                ok: byte(rest, &mut at)? != 0,
+                detail: string(rest, &mut at, MAX_DETAIL)?,
+            },
             _ => return Err(ProtocolError::Message("the message kind is unknown")),
         };
         if at != rest.len() {
@@ -259,6 +393,47 @@ mod tests {
             height: 1,
             rgb: vec![1, 2, 3, 4, 5, 6],
         });
+        round_trip(Message::Command {
+            id: 7,
+            kind: "info".to_string(),
+            text: String::new(),
+        });
+        round_trip(Message::CommandResult {
+            id: 7,
+            ok: true,
+            detail: "uptime=3".to_string(),
+        });
+        round_trip(Message::FileOffer {
+            id: 8,
+            name: "درس.pdf".to_string(),
+            size: 9,
+            sha256: "a".repeat(64),
+        });
+        round_trip(Message::FileChunk {
+            id: 8,
+            offset: 0,
+            data: vec![7; MAX_CHUNK],
+        });
+        round_trip(Message::FileDone { id: 8 });
+        round_trip(Message::FileResult {
+            id: 8,
+            ok: false,
+            detail: "the hash does not match".to_string(),
+        });
+    }
+
+    #[test]
+    fn a_chunk_over_the_limit_is_refused() {
+        let large = vec![0u8; MAX_CHUNK + 1];
+        let mut bytes = vec![KIND_FILE_CHUNK];
+        bytes.extend_from_slice(&1u64.to_be_bytes());
+        bytes.extend_from_slice(&0u64.to_be_bytes());
+        bytes.extend_from_slice(&(large.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(&large);
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(ProtocolError::Message("the file chunk is over its limit"))
+        );
     }
 
     #[test]
