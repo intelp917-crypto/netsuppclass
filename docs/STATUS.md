@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every unit test passes | ✅ | `cargo test --workspace` |
+| Every unit test passes | ✅ | `cargo test --workspace`: 56 tests in 10 binaries, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program starts and reports its state | ✅ | `cargo run -p netsupp -- run`; `doctor` prints version and folder |
 | `settings.json` is read and written | ✅ | round-trip test in `netsupp-core` |
