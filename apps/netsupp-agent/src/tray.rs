@@ -35,10 +35,14 @@ const MENU_STATUS: usize = 1;
 const MENU_ABOUT: usize = 2;
 const MENU_FOLDER: usize = 3;
 const MENU_HAND: usize = 4;
+const MENU_HAND_IN: usize = 5;
 
 static SESSIONS: AtomicU32 = AtomicU32::new(0);
 static BROADCASTING: AtomicBool = AtomicBool::new(false);
 static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Title of the open assignment run, or `None` when the teacher has not started
+/// one. Drives the «تکلیف را تمام کردم» item, which only exists while a run is open.
+static ASSIGNMENT: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn set_sessions(count: u32) {
     SESSIONS.store(count, Ordering::Relaxed);
@@ -46,6 +50,10 @@ pub fn set_sessions(count: u32) {
 
 pub fn set_broadcast(active: bool) {
     BROADCASTING.store(active, Ordering::Relaxed);
+}
+
+pub fn set_assignment(title: Option<String>) {
+    *ASSIGNMENT.lock().expect("tray assignment") = title;
 }
 
 /// Create the tray icon on its own thread. Safe to call once per process.
@@ -230,6 +238,14 @@ unsafe fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("پوشهٔ لاگ"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_HAND, w!("دست بلند کردن"));
+        // The hand-in entry exists only while a run is open, so a student never
+        // presses it outside the exercise window.
+        let assignment = ASSIGNMENT.lock().expect("tray assignment").clone();
+        if let Some(title) = assignment {
+            let mut label = format!("تکلیف را تمام کردم — {title}").encode_utf16().collect::<Vec<u16>>();
+            label.push(0);
+            let _ = AppendMenuW(menu, MF_STRING, MENU_HAND_IN, PCWSTR(label.as_ptr()));
+        }
     }
     let mut point = POINT::default();
     // SAFETY: standard menu tracking; `point` is a stack value.
@@ -264,6 +280,21 @@ unsafe fn show_menu(hwnd: HWND) {
                 );
             }
         }
+        MENU_HAND_IN => match crate::assignment::hand_in() {
+            crate::assignment::HandIn::Sent => balloon(
+                hwnd,
+                "تکلیف تحویل شد",
+                "زمان شما برای معلم ثبت شد.",
+            ),
+            crate::assignment::HandIn::NoRun => {
+                balloon(hwnd, "تکلیفی باز نیست", "معلم هنوز تکلیفی شروع نکرده است.")
+            }
+            crate::assignment::HandIn::NotConnected => balloon(
+                hwnd,
+                "وصل نیست",
+                "هنوز به کلاس وصل نیستید؛ دوباره تلاش کنید.",
+            ),
+        },
         MENU_HAND => {
             if crate::interactive::raise_hand() {
                 balloon(hwnd, "دست بلند شد", "درخواست شما برای معلم فرستاده شد.");

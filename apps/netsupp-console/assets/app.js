@@ -373,6 +373,88 @@ async function loadAssignments(force = false) {
   if (data) renderAssignments(data.files);
 }
 
+// -- class assignment timer (Phase 9B) --------------------------------
+// The console owns the run; this card only shows the snapshot it receives and
+// counts the seconds down locally, so the clock keeps moving between snapshots.
+const ASSIGNMENT_LANGUAGES = {
+  python: 'پایتون',
+  gcc: 'سی (GCC)',
+  gpp: 'سی++ (G++)',
+  clang: 'Clang',
+  msvc: 'Visual C++',
+  java: 'جاوا',
+  dotnet: 'دات‌نت',
+  node: 'نود.جی‌اس',
+  go: 'گو',
+  rust: 'راست',
+  pascal: 'پاسکال',
+  other: 'زبان دیگر',
+};
+let assignmentDeadline = 0;
+
+function faDigits(value) {
+  return String(value).replace(/[0-9]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
+}
+
+function renderAssignment(assignment) {
+  const panel = $('#assignment-panel');
+  if (!panel) return;
+  const badge = $('#assignment-state');
+  const badgeText = $('#assignment-state-text');
+  const box = $('#assignment-timer');
+  const start = $('#assignment-start');
+  const close = $('#assignment-close');
+  if (!assignment) {
+    badge.className = 'pill is-off';
+    badgeText.textContent = 'شروع نشده';
+    box.hidden = true;
+    start.hidden = false;
+    close.hidden = true;
+    assignmentDeadline = 0;
+    return;
+  }
+  const language = ASSIGNMENT_LANGUAGES[assignment.language] || assignment.language;
+  box.hidden = false;
+  start.hidden = assignment.open;
+  close.hidden = !assignment.open;
+  badge.className = `pill ${assignment.open ? 'is-on' : 'is-off'}`;
+  badgeText.textContent = `${language} — ${assignment.open ? 'باز' : 'بسته'}`;
+  $('#assignment-summary').textContent = `${assignment.title} — ${faDigits(assignment.submitted)} تحویل، مدت ${assignment.duration_fa}`;
+  $('#assignment-remaining').textContent = assignment.remaining_fa;
+  $('#assignment-progress').style.width = `${assignment.open ? 100 - assignment.progress_percent : 100}%`;
+  assignmentDeadline = assignment.open ? Date.now() + assignment.remaining_secs * 1000 : 0;
+  const list = $('#assignment-ranking');
+  if (assignment.ranking.length === 0) {
+    list.replaceChildren(
+      el('li', {
+        class: 'muted',
+        text: assignment.open ? 'هنوز کسی تحویل نداده است.' : 'در این تکلیف کسی تحویل نداد.',
+      }),
+    );
+    return;
+  }
+  list.replaceChildren(
+    ...assignment.ranking.map((row) =>
+      el(
+        'li',
+        {},
+        el('span', { class: 'share-name', text: `${faDigits(row.rank)}. ${row.name}` }),
+        el('span', { class: 'muted small', text: row.finished_fa }),
+      ),
+    ),
+  );
+}
+
+function tickAssignment() {
+  if (!assignmentDeadline) return;
+  const remaining = Math.max(0, Math.round((assignmentDeadline - Date.now()) / 1000));
+  const text = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
+  const clock = $('#assignment-remaining');
+  if (clock) clock.textContent = faDigits(text);
+  if (remaining === 0) assignmentDeadline = 0;
+}
+setInterval(tickAssignment, 1000);
+
 function renderDetail() {
   const detail = $('#detail');
   if (!state.selected) {
@@ -817,6 +899,7 @@ function renderAll() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   });
   renderBroadcast(state.snapshot.broadcast);
+  renderAssignment(state.snapshot.assignment);
   renderTargets();
   loadAssignments();
   const autoPill = $('#auto-pill');
@@ -1207,6 +1290,34 @@ function bindUi() {
     renderTable();
     renderTargets();
   });
+  $('#assignment-start')?.addEventListener('click', async () => {
+    const title = $('#assignment-title').value.trim();
+    if (!title) {
+      toast('error', 'عنوان تکلیف را بنویسید');
+      return;
+    }
+    const minutes = Number($('#assignment-minutes').value || 20);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 120) {
+      toast('error', 'مدت تکلیف باید بین ۱ تا ۱۲۰ دقیقه باشد');
+      return;
+    }
+    const result = await api('/api/assignment/start', {
+      title,
+      language: $('#assignment-language').value,
+      seconds: Math.round(minutes * 60),
+    }).catch(() => null);
+    if (!result) return;
+    toast('success', `تکلیف برای ${result.sent} دستگاه شروع شد`);
+    await refresh();
+  });
+
+  $('#assignment-close')?.addEventListener('click', async () => {
+    const result = await api('/api/assignment/close', {}).catch(() => null);
+    if (!result) return;
+    toast('success', `تکلیف بسته شد (${result.sent} دستگاه خبردار شد)`);
+    await refresh();
+  });
+
   $('#assignments-collect')?.addEventListener('click', async () => {
     const folder = $('#assignments-folder').value.trim();
     if (!folder) {

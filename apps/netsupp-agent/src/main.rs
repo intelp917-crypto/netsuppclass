@@ -14,6 +14,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod broadcast;
+mod assignment;
 mod collect;
 mod files;
 mod interactive;
@@ -495,6 +496,10 @@ async fn handle_session(
     let (student_tx, mut student_rx) =
         tokio::sync::mpsc::unbounded_channel::<interactive::StudentReply>();
     crate::interactive::set_sender(Some(student_tx));
+    // The tray's «تکلیف را تمام کردم» item hands the open run id to this loop,
+    // which owns the wire and stamps the message with the student's clock.
+    let (handin_tx, mut handin_rx) = tokio::sync::mpsc::unbounded_channel::<u64>();
+    crate::assignment::set_sender(Some(handin_tx));
 
     let mut health_tick = tokio::time::interval(Duration::from_secs(5));
     health_tick.tick().await;
@@ -519,6 +524,17 @@ async fn handle_session(
                     &format!("{} — {:?}", message.kind.label_fa(), message.choice),
                 );
                 sender.send(Message::InteractiveReply(message)).await?;
+            }
+            Some(run) = handin_rx.recv() => {
+                let _ = context.audit.append(
+                    "Student",
+                    AuditAction::AssignmentSubmitted,
+                    Some(&context.identity.device_id().to_hex()),
+                    &format!("run {run}"),
+                );
+                sender
+                    .send(Message::AssignmentSubmit { run, ts_ms: now_ms() })
+                    .await?;
             }
             message = session.recv() => {
                 let Some(message) = message else { break };
@@ -994,6 +1010,23 @@ async fn handle_command(
                 Ok(Err(err)) => Err(err),
                 Err(err) => Err(err.to_string()),
             }
+        }
+        AgentCommand::AssignmentStart {
+            run,
+            title,
+            language,
+            seconds,
+        } => {
+            audit_issued(&format!(
+                "class assignment started: run {run}, {language}, {seconds}s"
+            ));
+            crate::assignment::start(run, &title);
+            Ok(format!("Assignment run {run} is open"))
+        }
+        AgentCommand::AssignmentStop { run } => {
+            audit_issued(&format!("class assignment closed: run {run}"));
+            crate::assignment::stop(run);
+            Ok(format!("Assignment run {run} is closed"))
         }
         AgentCommand::CollectAssignments { folder } => {
             audit_issued(&format!("جمع‌آوری تکالیف: {folder}"));

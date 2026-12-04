@@ -18,10 +18,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 /// Current schema. Version 2 adds remote-control session metadata and the file
-/// transfer journal (Phase 5); version 3 adds classroom interactions (Phase 6A).
+/// transfer journal (Phase 5); version 3 adds classroom interactions (Phase 6A);
+/// version 4 adds programming assignment runs and their hand-ins (Phase 9B).
 /// Every step is applied in order so an existing classroom database is upgraded
 /// in place, never recreated.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -34,6 +35,25 @@ pub enum StorageError {
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;
+
+/// One assignment run: the teacher's clock for one exercise (Phase 9B).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssignmentRunRow {
+    pub id: i64,
+    pub title: String,
+    pub language: String,
+    pub duration_secs: u32,
+    pub started_ms: i64,
+    pub closed_ms: Option<i64>,
+}
+
+/// One hand-in with its place in the run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssignmentSubmissionRow {
+    pub device_id: String,
+    pub submitted_ms: i64,
+    pub rank: u32,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceRecord {
@@ -308,6 +328,28 @@ impl Store {
             )?;
         }
 
+        // Step 3 -> 4: programming assignments (Phase 9B).
+        if current < 4 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS assignment_runs (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title         TEXT NOT NULL,
+                    language      TEXT NOT NULL,
+                    duration_secs INTEGER NOT NULL,
+                    started_ms    INTEGER NOT NULL,
+                    closed_ms     INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS assignment_submissions (
+                    run_id       INTEGER NOT NULL REFERENCES assignment_runs(id) ON DELETE CASCADE,
+                    device_id    TEXT NOT NULL,
+                    submitted_ms INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, device_id)
+                );
+                "#,
+            )?;
+        }
+
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -520,6 +562,137 @@ impl Store {
             .query_map(params![device_id], row_to_interaction)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Start one assignment run. The console decides the clock; the store keeps
+    /// it so a restart does not forget which class run is open.
+    pub fn assignment_start(
+        &self,
+        title: &str,
+        language: &str,
+        duration_secs: u32,
+        started_ms: i64,
+    ) -> Result<i64> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO assignment_runs (title, language, duration_secs, started_ms)\n             VALUES (?1, ?2, ?3, ?4)",
+            params![title, language, i64::from(duration_secs), started_ms],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn assignment_close(&self, run_id: i64, closed_ms: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE assignment_runs SET closed_ms = ?2 WHERE id = ?1 AND closed_ms IS NULL",
+            params![run_id, closed_ms],
+        )?;
+        Ok(())
+    }
+
+    /// The most recent run, open or closed.
+    pub fn assignment_latest(&self) -> Result<Option<AssignmentRunRow>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut statement = conn.prepare(
+            "SELECT id, title, language, duration_secs, started_ms, closed_ms\n             FROM assignment_runs ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut rows = statement.query([])?;
+        if let Some(row) = rows.next()? {
+            return Ok(Some(AssignmentRunRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                language: row.get(2)?,
+                duration_secs: row.get::<_, i64>(3)?.max(0) as u32,
+                started_ms: row.get(4)?,
+                closed_ms: row.get(5)?,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// Record a hand-in and return its place.
+    ///
+    /// Places are counted from the hand-in times, so two students inside the
+    /// same second share a place and the next one moves to the following number:
+    /// sorting by arrival on the console would hide that tie.
+    pub fn assignment_submit(
+        &self,
+        run_id: i64,
+        device_id: &str,
+        submitted_ms: i64,
+    ) -> std::result::Result<u32, String> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let run = conn
+            .query_row(
+                "SELECT started_ms, duration_secs, closed_ms FROM assignment_runs WHERE id = ?1",
+                params![run_id],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )
+            .map_err(|_| "این تکلیف پیدا نشد".to_string())?;
+        let (started_ms, duration_secs, closed_ms) = run;
+        if closed_ms.is_some() {
+            return Err("این تکلیف بسته شده است".into());
+        }
+        let deadline = started_ms + i64::from(duration_secs) * 1000;
+        if submitted_ms < started_ms {
+            return Err("زمان تحویل پیش از شروع تکلیف است".into());
+        }
+        if submitted_ms > deadline {
+            return Err("زمان تایمر تکلیف تمام شده است".into());
+        }
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO assignment_submissions (run_id, device_id, submitted_ms)\n                 VALUES (?1, ?2, ?3)",
+                params![run_id, device_id, submitted_ms],
+            )
+            .map_err(|err| err.to_string())?;
+        if inserted == 0 {
+            return Err("این دستگاه قبلاً تکلیف را تحویل داده است".into());
+        }
+        // The place comes from the whole ranking, so a hand-in inside the same
+        // second gets the shared place the list shows instead of the next number.
+        let ranking = Self::ranking_of(&conn, run_id).map_err(|err| err.to_string())?;
+        Ok(ranking
+            .iter()
+            .find(|row| row.device_id == device_id)
+            .map(|row| row.rank)
+            .unwrap_or(1))
+    }
+
+    fn ranking_of(conn: &Connection, run_id: i64) -> Result<Vec<AssignmentSubmissionRow>> {
+        let mut statement = conn.prepare(
+            "SELECT device_id, submitted_ms FROM assignment_submissions\n             WHERE run_id = ?1 ORDER BY submitted_ms ASC, device_id ASC",
+        )?;
+        let mut rows = statement.query(params![run_id])?;
+        let mut out: Vec<AssignmentSubmissionRow> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let submitted_ms: i64 = row.get(1)?;
+            let rank = match out.last() {
+                // A tie inside one second shares the place.
+                Some(previous) if (submitted_ms - previous.submitted_ms).abs() < 1000 => {
+                    previous.rank
+                }
+                Some(previous) => previous.rank + 1,
+                None => 1,
+            };
+            out.push(AssignmentSubmissionRow {
+                device_id: row.get(0)?,
+                submitted_ms,
+                rank,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn assignment_ranking(&self, run_id: i64) -> Result<Vec<AssignmentSubmissionRow>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        Self::ranking_of(&conn, run_id)
     }
 
     pub fn record_interaction_response(
@@ -868,6 +1041,42 @@ mod tests {
     }
 
     #[test]
+    fn ranks_assignment_hand_ins_by_time_with_ties() {
+        let store = Store::open_memory().unwrap();
+        let run = store
+            .assignment_start("درس اول", "python", 600, 1_000)
+            .unwrap();
+        assert_eq!(store.assignment_submit(run, "dev-a", 5_000).unwrap(), 1);
+        // Inside the same second: a shared place, not second place.
+        assert_eq!(store.assignment_submit(run, "dev-b", 5_400).unwrap(), 1);
+        assert_eq!(store.assignment_submit(run, "dev-c", 9_000).unwrap(), 2);
+        let ranking = store.assignment_ranking(run).unwrap();
+        assert_eq!(
+            ranking
+                .iter()
+                .map(|row| (row.device_id.as_str(), row.rank))
+                .collect::<Vec<_>>(),
+            vec![("dev-a", 1), ("dev-b", 1), ("dev-c", 2)]
+        );
+    }
+
+    #[test]
+    fn refuses_a_hand_in_outside_the_window_or_twice() {
+        let store = Store::open_memory().unwrap();
+        let run = store
+            .assignment_start("درس دوم", "gcc", 60, 1_000_000)
+            .unwrap();
+        assert!(store.assignment_submit(run, "dev-a", 999_000).is_err());
+        assert!(store.assignment_submit(run, "dev-a", 1_061_000).is_err());
+        assert!(store.assignment_submit(run, "dev-a", 1_010_000).is_ok());
+        assert!(store.assignment_submit(run, "dev-a", 1_020_000).is_err());
+        store.assignment_close(run, 1_030_000).unwrap();
+        assert!(store.assignment_submit(run, "dev-b", 1_025_000).is_err());
+        let latest = store.assignment_latest().unwrap().unwrap();
+        assert_eq!(latest.closed_ms, Some(1_030_000));
+    }
+
+    #[test]
     fn manages_classrooms_and_assignment() {
         let store = Store::open_memory().unwrap();
         let id = "22223333444455556666777788889999";
@@ -1066,9 +1275,11 @@ mod tests {
             .unwrap();
         }
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(store.transfers_for("dev-a", 10).unwrap().len(), 1);
         assert!(store.open_interaction().unwrap().is_none());
+        // The assignment tables arrive with the same step, empty on an upgrade.
+        assert!(store.assignment_latest().unwrap().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -513,6 +513,8 @@ pub struct Snapshot {
     pub now_fa: String,
     pub broadcast: BroadcastView,
     pub interactive: Option<InteractionView>,
+    /// The latest assignment run, open or closed (Phase 9B).
+    pub assignment: Option<AssignmentView>,
     pub ticker: TickerView,
     pub session: SessionView,
     /// True when a freshly enrolled device is admitted without a teacher click.
@@ -525,6 +527,34 @@ pub struct ClassroomView {
     pub name: String,
     pub description: String,
     pub devices: usize,
+}
+
+/// One assignment run as the dashboard shows it: the timer, and who finished
+/// first. Places come from the store's ranking, so the card and the audit log
+/// never disagree about a place.
+#[derive(Debug, Clone, Serialize)]
+pub struct AssignmentView {
+    pub id: i64,
+    pub title: String,
+    pub language: String,
+    pub open: bool,
+    pub duration_fa: String,
+    /// `mm:ss` counting down, or «پایان یافته» when the run is done.
+    pub remaining_fa: String,
+    pub remaining_secs: u64,
+    /// Share of the timer already used, for the card's bar.
+    pub progress_percent: u32,
+    pub submitted: usize,
+    pub ranking: Vec<AssignmentPlaceView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AssignmentPlaceView {
+    pub device: String,
+    pub name: String,
+    pub rank: u32,
+    /// Time between the start and the hand-in, Persian and readable.
+    pub finished_fa: String,
 }
 
 /// Server-sent events consumed by the dashboard.
@@ -1150,6 +1180,9 @@ impl Inner {
                 Message::InteractiveReply(reply) => {
                     self.note_interactive_reply(device, reply);
                 }
+                Message::AssignmentSubmit { run, ts_ms } => {
+                    self.note_assignment_submit(*device, run, ts_ms);
+                }
                 Message::CommandResult(result) => {
                     let detail = result.detail.clone();
                     let ok = result.ok;
@@ -1256,6 +1289,188 @@ impl Inner {
             text: ticker.text.clone(),
             revision: ticker.revision,
         }
+    }
+
+    pub fn assignment_view(&self) -> Option<AssignmentView> {
+        let run = self.store.assignment_latest().ok().flatten()?;
+        let now = now_ms() as i64;
+        let elapsed_ms = (now - run.started_ms).max(0) as u64;
+        let duration_ms = u64::from(run.duration_secs) * 1000;
+        let open = run.closed_ms.is_none() && elapsed_ms < duration_ms;
+        let remaining_secs = if open {
+            (duration_ms - elapsed_ms) / 1000
+        } else {
+            0
+        };
+        let names: HashMap<String, String> = self
+            .store
+            .devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| {
+                let name = device
+                    .student_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(device.display_name);
+                (device.device_id, name)
+            })
+            .collect();
+        let ranking = self
+            .store
+            .assignment_ranking(run.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| AssignmentPlaceView {
+                name: names
+                    .get(&row.device_id)
+                    .cloned()
+                    .unwrap_or_else(|| row.device_id.chars().take(8).collect()),
+                finished_fa: netsupp_core::persian::format_duration_fa(
+                    ((row.submitted_ms - run.started_ms).max(0) / 1000) as u64,
+                ),
+                device: row.device_id,
+                rank: row.rank,
+            })
+            .collect::<Vec<_>>();
+        Some(AssignmentView {
+            id: run.id,
+            title: run.title,
+            language: run.language,
+            open,
+            duration_fa: netsupp_core::persian::format_duration_fa(u64::from(run.duration_secs)),
+            remaining_fa: if open {
+                netsupp_core::persian::to_persian_digits(&format_mmss(remaining_secs))
+            } else {
+                "پایان یافته".to_string()
+            },
+            remaining_secs,
+            progress_percent: if duration_ms == 0 {
+                100
+            } else {
+                ((elapsed_ms * 100) / duration_ms).min(100) as u32
+            },
+            submitted: ranking.len(),
+            ranking,
+        })
+    }
+
+    /// Open a run. One open run at a time: an expired run is left alone and a
+    /// live one has to be closed first, so two timers never share the ranking.
+    pub fn start_assignment(
+        &self,
+        title: &str,
+        language: &str,
+        seconds: u32,
+    ) -> Result<i64, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("عنوان تکلیف را بنویسید".into());
+        }
+        if title.chars().count() > 120 {
+            return Err("عنوان تکلیف از ۱۲۰ نویسه بیشتر است".into());
+        }
+        if !(30..=7200).contains(&seconds) {
+            return Err("مدت تکلیف باید بین ۳۰ ثانیه و ۲ ساعت باشد".into());
+        }
+        if let Ok(Some(run)) = self.store.assignment_latest() {
+            let elapsed = (now_ms() as i64 - run.started_ms).max(0) as u64;
+            if run.closed_ms.is_none() && elapsed < u64::from(run.duration_secs) * 1000 {
+                return Err("یک تکلیف باز است؛ اول آن را ببندید".into());
+            }
+        }
+        let run = self
+            .store
+            .assignment_start(title, language, seconds, now_ms() as i64)
+            .map_err(|err| err.to_string())?;
+        let _ = self.audit.append(
+            "Teacher",
+            AuditAction::AssignmentStarted,
+            None,
+            &format!("{title} — {seconds}s ({language}), run {run}"),
+        );
+        self.broadcast_snapshot();
+        Ok(run)
+    }
+
+    /// Close the open run; `None` when nothing was open. Returns the run id so
+    /// the API can tell the students.
+    pub fn close_assignment(&self) -> Option<i64> {
+        let run = self.store.assignment_latest().ok().flatten()?;
+        if run.closed_ms.is_some() {
+            return None;
+        }
+        if self
+            .store
+            .assignment_close(run.id, now_ms() as i64)
+            .is_err()
+        {
+            return None;
+        }
+        let _ = self.audit.append(
+            "Teacher",
+            AuditAction::AssignmentClosed,
+            None,
+            &format!("run {}", run.id),
+        );
+        self.broadcast_snapshot();
+        Some(run.id)
+    }
+
+    /// A student pressed «تکلیف را تمام کردم».
+    ///
+    /// The timestamp is the student's own clock, so a hand-in far from the
+    /// console's clock is refused instead of silently taking a good place: the two
+    /// machines need one time source before the ranking means anything.
+    pub fn note_assignment_submit(&self, device: DeviceId, run: u64, ts_ms: u64) {
+        let Some(latest) = self.store.assignment_latest().ok().flatten() else {
+            self.refuse_hand_in(device, "هیچ تکلیفی باز نیست");
+            return;
+        };
+        if latest.id as u64 != run {
+            self.refuse_hand_in(device, "این تحویل مربوط به تکلیف باز نیست");
+            return;
+        }
+        let skew = ts_ms as i64 - now_ms() as i64;
+        if skew.abs() > 5 * 60 * 1000 {
+            self.refuse_hand_in(
+                device,
+                &format!(
+                    "ساعت رایانه با کنسول {} اختلاف دارد",
+                    netsupp_core::persian::format_duration_fa((skew.unsigned_abs() / 1000).max(1))
+                ),
+            );
+            return;
+        }
+        match self.store.assignment_submit(run as i64, &device.to_hex(), ts_ms as i64) {
+            Ok(rank) => {
+                let _ = self.audit.append(
+                    "Student",
+                    AuditAction::AssignmentSubmitted,
+                    Some(&device.to_hex()),
+                    &format!("run {run} — place {rank}"),
+                );
+                self.toast(
+                    ToastLevel::Success,
+                    &format!("{}: رتبهٔ {} ثبت شد", device.short_hex(), rank),
+                );
+                self.broadcast_snapshot();
+            }
+            Err(reason) => self.refuse_hand_in(device, &reason),
+        }
+    }
+
+    fn refuse_hand_in(&self, device: DeviceId, reason: &str) {
+        let _ = self.audit.append(
+            "Console",
+            AuditAction::AssignmentRefused,
+            Some(&device.to_hex()),
+            reason,
+        );
+        self.toast(
+            ToastLevel::Error,
+            &format!("تحویل {} رد شد: {reason}", device.short_hex()),
+        );
     }
 
     pub fn interaction_view(&self) -> Option<InteractionView> {
@@ -2797,6 +3012,7 @@ impl Inner {
             now_fa: netsupp_localization::now_fa(),
             broadcast: self.broadcast_view(),
             interactive: self.interaction_view(),
+            assignment: self.assignment_view(),
             ticker: self.ticker_view(),
             session: self.session_view(),
             auto_accept: !self.config.require_approval,
@@ -2903,6 +3119,10 @@ fn interaction_kind(kind: &str) -> InteractiveKind {
         "quiz" => InteractiveKind::Quiz,
         _ => InteractiveKind::Poll,
     }
+}
+
+fn format_mmss(total_seconds: u64) -> String {
+    format!("{:02}:{:02}", total_seconds / 60, total_seconds % 60)
 }
 
 fn now_ms() -> u64 {

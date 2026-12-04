@@ -125,6 +125,40 @@
       </section>
 
       <section class="view" id="view-devices" hidden>
+        <div class="panel" id="assignment-panel">
+          <div class="panel-head">
+            <h2>تکلیف کلاسی — تایمر</h2>
+            <span class="pill is-off" id="assignment-state"><span class="dot"></span><span id="assignment-state-text">شروع نشده</span></span>
+          </div>
+          <p class="muted small">عنوان و مدت را بنویسید و «شروع تکلیف» را بزنید؛ روی رایانهٔ هر دانش‌آموز در منوی تری گزینهٔ «تکلیف را تمام کردم» پیدا می‌شود. رتبه از زمان تحویل خود دانش‌آموز شمرده می‌شود و تحویل‌هایی که بیش از پنج دقیقه با ساعت کنسول اختلاف داشته باشند پذیرفته نمی‌شوند، پس ساعت رایانه‌ها باید هماهنگ باشد.</p>
+          <div class="assignments-actions" id="assignment-form">
+            <label class="grow">عنوان تکلیف<input id="assignment-title" maxlength="120" placeholder="مثلاً تمرین حلقه"></label>
+            <label>زبان
+              <select id="assignment-language">
+                <option value="python">پایتون</option>
+                <option value="gcc">سی (GCC)</option>
+                <option value="gpp">سی++ (G++)</option>
+                <option value="clang">Clang</option>
+                <option value="msvc">Visual C++</option>
+                <option value="java">جاوا</option>
+                <option value="dotnet">دات‌نت</option>
+                <option value="node">نود.جی‌اس</option>
+                <option value="go">گو</option>
+                <option value="rust">راست</option>
+                <option value="pascal">پاسکال</option>
+                <option value="other">زبان دیگر</option>
+              </select>
+            </label>
+            <label>مدت (دقیقه)<input id="assignment-minutes" type="number" min="1" max="120" value="20"></label>
+            <button class="btn btn-primary" id="assignment-start">شروع تکلیف</button>
+            <button class="btn" id="assignment-close" hidden>پایان تکلیف</button>
+          </div>
+          <div class="assignment-timer" id="assignment-timer" hidden>
+            <div class="assignment-clock"><b id="assignment-remaining">—</b><span class="muted small" id="assignment-summary">—</span></div>
+            <div class="timer-bar"><div id="assignment-progress"></div></div>
+            <ol class="share-list" id="assignment-ranking"></ol>
+          </div>
+        </div>
         <div class="panel">
           <div class="panel-head">
             <h2>تکالیف کلاس</h2>

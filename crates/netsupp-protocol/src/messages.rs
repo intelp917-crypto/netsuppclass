@@ -171,6 +171,15 @@ pub enum AgentCommand {
     /// Pack the student's assignment folder and send it back over the `Files`
     /// channel as one ZIP bundle (protocol 5, assignment collection).
     CollectAssignments { folder: String },
+    /// A class assignment run is open (Phase 9B). The agent shows the
+    /// «تکلیف را تمام کردم» tray item until `AssignmentStop` arrives.
+    AssignmentStart {
+        run: u64,
+        title: String,
+        language: String,
+        seconds: u32,
+    },
+    AssignmentStop { run: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,6 +490,11 @@ pub enum Message {
     Interactive(InteractiveRequest),
     InteractiveReply(InteractiveReply),
     Ticker(Ticker),
+
+    // -- protocol 5 (Phase 9B) -- appended, never reordered.
+    /// A student pressed «تکلیف را تمام کردم»; `ts_ms` is the student's own
+    /// clock, checked against the run window on the console.
+    AssignmentSubmit { run: u64, ts_ms: u64 },
 }
 
 impl Message {
@@ -551,6 +565,7 @@ impl Message {
             Message::Interactive(_) => "class interaction request",
             Message::InteractiveReply(_) => "student reply",
             Message::Ticker(_) => "class ticker",
+            Message::AssignmentSubmit { .. } => "assignment hand-in",
             Message::Error { .. } => "error",
         }
     }

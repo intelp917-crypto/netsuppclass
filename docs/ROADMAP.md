@@ -219,14 +219,14 @@ follow-up: they need a process spawn with a timeout for every toolchain at inven
 ### 9B Assignment run: timer and first-to-finish ranking
 | Item | State |
 |---|---|
-| `assignment_runs` (title, language, duration, started_ms, closed_ms) and `assignment_submissions` (run, device, submitted_ms, rank) | ⬜ |
-| `POST /api/assignment/start`, `/close`, `GET /api/assignment` | ⬜ |
-| Agent side: a Persian tray item «تکلیف را تمام کردم» and `AssignmentSubmit { run, ts_ms }` | ⬜ |
-| Ranking: sort by `submitted_ms`, ties inside one second share a place; a submission before `started_ms` or after `closed_ms` is refused and audited | ⬜ |
-| Timer end: submissions refused, the run stays in the list with its final ranking | ⬜ |
-| Dashboard card: title, language, remaining time, the live first three | ⬜ |
+| Schema 4: `assignment_runs` (title, language, duration, started_ms, closed_ms) and `assignment_submissions` (run, device, submitted_ms) | ✅ built; the upgrade from 2 to 4 is tested on an existing database |
+| `POST /api/assignment/start`, `POST /api/assignment/close` (the run is in the state snapshot, so there is no second copy to fetch) | ✅ built; both called against a running console and read back from `/api/state` |
+| Agent side: a Persian tray item «تکلیف را تمام کردم» that only exists while a run is open, and `AssignmentSubmit { run, ts_ms }` | ✅ built; the run state, a late stop and the single hand-in are unit-tested |
+| Ranking: sort by `submitted_ms`, ties inside one second share a place; a submission before `started_ms` or after `closed_ms` is refused and audited | ✅ built; ties, the window edges, a double hand-in and a closed run are unit-tested |
+| Timer end: submissions refused, the run stays in the list with its final ranking | ✅ built (a run past its window is closed for hand-ins and shows «پایان یافته»); the exact expiry instant is not swept by a background job |
+| Dashboard card: title, language, remaining time, the live ranking | ✅ built; rendered at 1800×1240 from a running console with an open run |
 | Toolchains shown on the device card («ابزارهای برنامه‌نویسی»), Persian labels, unknown ids shown as-is | ✅ built |
-| Honest limit: the timestamp comes from the student's own clock and is only bound to the enrolled session; treat it as a classroom signal, not exam-grade proof | ⬜ |
+| Honest limit: the timestamp comes from the student's own clock and is only bound to the enrolled session; treat it as a classroom signal, not exam-grade proof | ⚠️ handled as far as a client clock can be: a hand-in more than five minutes from the console's clock is refused with an audit entry, and the UI says the clocks must match |
 
 ## Appendix — Production hardening 🟡
 | Item | State |
@@ -251,9 +251,9 @@ follow-up: they need a process spawn with a timeout for every toolchain at inven
 
 ## Next work, in order
 
-1. **Phase 9 next slice:** the assignment run itself — timer, a student «تکلیف را تمام کردم»
-   submission, and first-to-finish ranking (9B). Toolchain detection (9A) and the assignment
-   collection card are built.
+1. **Field-test the assignment run** on two real computers: start a run, hand in from the tray,
+   check the place and the timer, then a run that ends by itself. Everything in 9B is built but
+   no student has pressed the tray item on a real machine yet.
 2. **Field-test control** on two real computers on a LAN: typing, dragging, reconnect mid-type,
    and a p95 measurement with 30 devices. Then the clipboard (4.4).
 2. **DXGI dirty rectangles** — the backend landed in 1.6.0 and sends whole frames; tracking

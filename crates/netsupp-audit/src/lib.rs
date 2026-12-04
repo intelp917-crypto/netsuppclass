@@ -83,6 +83,10 @@ pub enum AuditAction {
     InteractiveReplied,
     TickerUpdated,
     SnapshotSaved,
+    AssignmentStarted,
+    AssignmentSubmitted,
+    AssignmentRefused,
+    AssignmentClosed,
 }
 
 impl AuditAction {
@@ -124,6 +128,10 @@ impl AuditAction {
             AuditAction::InteractiveReplied => "interactive_replied",
             AuditAction::TickerUpdated => "ticker_updated",
             AuditAction::SnapshotSaved => "snapshot_saved",
+            AuditAction::AssignmentStarted => "assignment_started",
+            AuditAction::AssignmentSubmitted => "assignment_submitted",
+            AuditAction::AssignmentRefused => "assignment_refused",
+            AuditAction::AssignmentClosed => "assignment_closed",
         }
     }
 
@@ -165,6 +173,10 @@ impl AuditAction {
             AuditAction::InteractiveReplied => "دانش‌آموز به تعامل پاسخ داد",
             AuditAction::TickerUpdated => "نوار اطلاعیهٔ کلاس به‌روز شد",
             AuditAction::SnapshotSaved => "عکس گروهی کلاس ذخیره شد",
+            AuditAction::AssignmentStarted => "تکلیف کلاسی شروع شد",
+            AuditAction::AssignmentSubmitted => "دانش‌آموز تکلیف را تحویل داد",
+            AuditAction::AssignmentRefused => "تحویل تکلیف رد شد",
+            AuditAction::AssignmentClosed => "تکلیف کلاسی بسته شد",
         }
     }
 }

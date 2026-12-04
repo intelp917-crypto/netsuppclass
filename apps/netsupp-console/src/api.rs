@@ -61,6 +61,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/group/share", post(group_shared_file))
         .route("/api/assignments", get(list_assignments))
         .route("/api/assignments.zip", get(assignments_zip))
+        .route("/api/assignment/start", post(assignment_start))
+        .route("/api/assignment/close", post(assignment_close))
         .route("/api/interactive", post(interactive_start))
         .route("/api/interactive/close", post(interactive_close))
         .route("/api/hands/clear", post(clear_hands))
@@ -987,6 +989,97 @@ fn next_id() -> u32 {
 
 /// One place that translates the UI's command names into protocol commands, so
 /// the single-device and group endpoints can never drift apart.
+#[derive(Deserialize)]
+struct AssignmentStartBody {
+    title: Option<String>,
+    /// Free text from the dashboard, checked before it reaches the wire.
+    language: Option<String>,
+    seconds: Option<u32>,
+}
+
+/// Send one command to every authorised, connected device. Used by the
+/// assignment timer, whose command is built once and carries the run id.
+async fn send_to_class(state: &AppState, command: AgentCommand) -> (usize, usize) {
+    let targets: Vec<DeviceId> = state
+        .device_views()
+        .into_iter()
+        .filter(|device| device.authorized && device.connected)
+        .filter_map(|device| DeviceId::from_hex(&device.id).ok())
+        .collect();
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+    for device in &targets {
+        let Some(sender) = state.sender(device) else {
+            failed += 1;
+            continue;
+        };
+        let request = CommandRequest {
+            id: next_id(),
+            command: command.clone(),
+        };
+        if sender.send(Message::Command(request)).await.is_ok() {
+            sent += 1;
+        } else {
+            failed += 1;
+        }
+    }
+    (sent, failed)
+}
+
+async fn assignment_start(
+    State(state): State<AppState>,
+    Json(payload): Json<AssignmentStartBody>,
+) -> Response {
+    let title = payload.title.unwrap_or_default();
+    let asked = payload.language.unwrap_or_else(|| "other".into());
+    // The language is shown on every device's tray menu, so keep it to the ids the
+    // roadmap lists and fall back to `other` for anything unexpected.
+    let language = if !asked.is_empty()
+        && asked.len() <= 24
+        && asked
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+#.-_".contains(c))
+    {
+        asked
+    } else {
+        "other".to_string()
+    };
+    let seconds = payload.seconds.unwrap_or(1800);
+    let run = match state.start_assignment(&title, &language, seconds) {
+        Ok(run) => run,
+        Err(message) => return bad_request(&message),
+    };
+    let command = AgentCommand::AssignmentStart {
+        run: run as u64,
+        title: title.trim().to_string(),
+        language,
+        seconds,
+    };
+    let (sent, failed) = send_to_class(&state, command).await;
+    Json(serde_json::json!({
+        "ok": true,
+        "run": run,
+        "seconds": seconds,
+        "sent": sent,
+        "failed": failed
+    }))
+    .into_response()
+}
+
+async fn assignment_close(State(state): State<AppState>) -> Response {
+    let Some(run) = state.close_assignment() else {
+        return conflict("تکلیف بازی وجود ندارد");
+    };
+    let (sent, failed) = send_to_class(&state, AgentCommand::AssignmentStop { run: run as u64 }).await;
+    Json(serde_json::json!({
+        "ok": true,
+        "run": run,
+        "sent": sent,
+        "failed": failed
+    }))
+    .into_response()
+}
+
 fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, String> {
     let command = match name {
         "message" => AgentCommand::ShowMessage {
