@@ -10,14 +10,15 @@ A classroom management, monitoring and remote-control platform for Windows teach
 
 A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.18.0` — every window opens as a **Persian, right-to-left application**
+> **Status:** release `1.19.0` — every window opens as a **Persian, right-to-left application**
 > in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
 > with no Persian font installed), and the same executable still carries the native GPUI window
 > as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
 > console share one design: dark brand rail, white sheets, hairline borders, one indigo accent,
 > nothing below 12.5 px. A lesson is now one object: start it, see whether the room is ready,
-> work, close it, and hand over the report it wrote (`docs/LESSON.md`). The agent and the class
-> code survive Faronics Deep Freeze: the identity
+> work, close it, and hand over the report it wrote (`docs/LESSON.md`). The class policy has
+> three modes — banned programs only, only these programs, or report-only — and lives in the agent's own
+> database (`docs/POLICY.md`). The agent and the class code survive Faronics Deep Freeze: the identity
 > is derived from the machine, and the code lives next to the executable, so a frozen lab needs no
 > reinstall and no new enrollment after every reboot ([`docs/DEEPFREEZE.md`](docs/DEEPFREEZE.md)).
 > No cmd window opens behind the program (GUI subsystem + attach to

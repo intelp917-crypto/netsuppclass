@@ -145,6 +145,10 @@ pub struct PolicyViolationEntry {
     pub pid: u32,
     /// False when the stop failed (access denied is the usual reason).
     pub terminated: bool,
+    /// True when the policy only reported the program (`allow_preview`): nothing
+    /// was stopped on purpose. Agents older than the field never send it.
+    #[serde(default)]
+    pub preview: bool,
     pub ts_ms: i64,
 }
 
@@ -232,6 +236,15 @@ pub enum AgentCommand {
         issued_ms: i64,
         signature: Vec<u8>,
     },
+    /// The class's process policy with a mode (Phase 7D), signed by the console
+    /// over [`policy_payload_v2`]. `names` means banned programs in `deny` and
+    /// allowed programs in `allow`/`allow_preview`.
+    SetProcessPolicyV2 {
+        mode: String,
+        names: Vec<String>,
+        issued_ms: i64,
+        signature: Vec<u8>,
+    },
 }
 
 /// The exact bytes a policy signature covers: the domain, the issue time and the
@@ -241,9 +254,40 @@ pub fn policy_payload(issued_ms: i64, banned: &[String]) -> Vec<u8> {
     format!("netsupp-policy-v1\n{issued_ms}\n{}", banned.join("\n")).into_bytes()
 }
 
+/// The bytes a v2 policy signature covers: the domain, the mode, the issue time
+/// and the list in order. A signature cannot be moved to another mode or list.
+pub fn policy_payload_v2(mode: &str, issued_ms: i64, names: &[String]) -> Vec<u8> {
+    format!(
+        "netsupp-policy-v2\n{mode}\n{issued_ms}\n{}",
+        names.join("\n")
+    )
+    .into_bytes()
+}
+
 #[cfg(test)]
 mod policy_signature_tests {
     use super::*;
+
+    #[test]
+    fn the_v2_payload_names_the_mode_and_the_time() {
+        let payload = policy_payload_v2("allow", 1_700, &["code".into()]);
+        assert_eq!(
+            String::from_utf8(payload).unwrap(),
+            "netsupp-policy-v2\nallow\n1700\ncode"
+        );
+        assert_ne!(
+            policy_payload_v2("deny", 1_700, &["code".into()]),
+            policy_payload_v2("allow", 1_700, &["code".into()])
+        );
+        assert_ne!(
+            policy_payload_v2("allow", 1_700, &["code".into()]),
+            policy_payload_v2("allow", 1_701, &["code".into()])
+        );
+        assert_ne!(
+            policy_payload_v2("allow", 1_700, &["code".into()]),
+            policy_payload_v2("allow", 1_700, &["code".into(), "steam".into()])
+        );
+    }
 
     #[test]
     fn the_signed_payload_names_the_time_and_the_list() {

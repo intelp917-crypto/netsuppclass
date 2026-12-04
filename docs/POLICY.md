@@ -50,10 +50,40 @@ Every list is signed with the console's Ed25519 key before it leaves:
 - an issue time older than the one already stored is a replay and is refused too, so an old
   `policy.json` cannot be paired with an old signature to bring a lifted list back.
 
-The list is still written to `policy.json` next to the agent's data rather than to SQLite: the
-signature is what makes an edit detectable, and a JSON file needs no migration machinery in the
-agent for one blob. A user with administrator rights can still replace the file — the signature
-means the console would see a mismatch on the next list, not that the file is tamper-proof.
+## Modes
+
+The console sends one policy: a mode and a list.
+
+| Mode | What the agent does |
+|---|---|
+| `off` | nothing; the list is kept but not applied |
+| `deny` | stops every listed program (the original banned list) |
+| `allow_preview` | reports the programs `allow` *would* stop, stops nothing |
+| `allow` | stops every program that is **not** listed |
+
+An allow-list that could reach `explorer` or the agent would take the lab down, so the agent keeps a
+**base list** that no policy can include and every mode always leaves running: Windows' own shell and
+services (`explorer`, `csrss`, `wininit`, `winlogon`, `services`, `lsass`, `svchost`, `dwm`, `smss`,
+`fontdrvhost`, `ctfmon`, `sihost`, `taskhostw`, `runtimebroker`, `searchhost`,
+`startmenuexperiencehost`, `textinputhost`, `shellexperiencehost`, `applicationframehost`,
+`widgetservice`, `systemsettings`, `consent`, `lockapp`, `backgroundtaskhost`, `dllhost`, `taskmgr`,
+`mmc`, `conhost`, `wudfhost`, `lsaiso`, `registry`, `secure system`, `system`, `memcompression`,
+`idle`) and the classroom's own programs (`netsupp-agent`, `netsupp-watchdog`, `netsupp-console`,
+`netsupp-setup`).
+
+Two more rules keep `allow` from breaking a machine: it only considers a process in a **user session**
+(services run in session 0) that owns a **visible window**, and it never targets itself. `deny` still stops
+a listed program whatever its session or window, because a teacher asked for exactly that name.
+
+An **empty `allow` list is refused** by both the console (as a 400 before anything is sent) and the agent
+(as `policy_rejected`), because it would stop everything that is not on the base list.
+
+The mode is part of the signed payload (`netsupp-policy-v2` + mode + issue time + list), so an old `deny`
+signature cannot be replayed to lift a `allow` policy. The policy is stored in the agent's SQLite
+(`agent.db`), so it survives a restart; a `policy.json` from an older version is moved into the database on
+the first start and renamed `policy.json.migrated`. A user with administrator rights can still edit that
+database — the signature means the console would see a mismatch on the next list, not that the database is
+tamper-proof.
 
 ## Limits, stated plainly
 
@@ -67,7 +97,11 @@ means the console would see a mismatch on the next list, not that the file is ta
   The apply click is immediate.
 - **Process names only.** There is no publisher or path check, so a renamed copy of the same
   program is not recognised. Per-program firewall rules and "only these sites" are separate
-  phase 7 rows and are not built.
+  rows and are not built yet (next: internet and USB policy).
+- **`allow` is about windows.** A program that keeps running without a window (a helper, a tray
+  service started in the user session) is outside an allow-list; that is deliberate safety, not a bug.
+- **No input lock, media or kernel driver.** Full mouse/keyboard lock, webcam/audio, USB policy and
+  the signed driver remain phase 8 rows; the only input lock today is the full-screen overlay.
 
 ## Verified
 
@@ -84,3 +118,22 @@ With a temporary data folder on this machine, a headless console and a real agen
 6. with the signature in place the same flow still worked end to end: the console signed the list,
    the agent verified it against the pinned key, stopped the program and replied
    `1 banned, 1 running handled`; the stored file carried `issued_ms` next to the names.
+
+## Verified for the modes
+
+With the modes built, the same temporary console and agent:
+
+1. `POST /api/policy {mode:"allow", banned:[]}` was refused with «فهرست برنامه‌های مجاز نمی‌تواند خالی باشد»
+   and nothing was sent;
+2. `{mode:"allow_preview", banned:["explorer"]}` reached the device (`sent: 1`) and `/api/state` showed
+   `allow_preview | فقط گزارش`; every violation in the panel said «فقط گزارش», and a running `ping.exe`
+   was still running a few seconds later — a preview stops nothing;
+3. `{mode:"deny", banned:["ping"]}` stopped that same `ping.exe` within two seconds and the panel said
+   «بسته شد»;
+4. the agent was restarted with the policy database as its only copy — `policy.json` did not exist — and a fresh
+   `ping.exe` was stopped again with no console action, so the mode and list came back from SQLite;
+5. `{mode:"off", banned:["ping"]}` applied and a fresh `ping.exe` was **not** stopped (`off` really turns the
+   policy off, rather than falling back to the deny list).
+
+The preview list named `firefox`, `freebuff`, `fdm`, `openconnect-gui` and `nvidia overlay` — the windows a
+student can switch to — and not the session's services, driver hosts or the windowless `ping.exe` a script ran.

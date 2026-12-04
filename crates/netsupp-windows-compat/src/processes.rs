@@ -12,6 +12,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 #[cfg(windows)]
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+#[cfg(windows)]
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,12 +21,74 @@ pub struct ProcessInfo {
     /// Lower-case executable name including `.exe` (`telegram.exe`).
     pub name: String,
     pub pid: u32,
+    /// Windows session. 0 is the services session, which an allow-list must not
+    /// fight: stopping `spoolsv` or a driver host breaks the machine rather than a
+    /// student's distraction.
+    pub session: u32,
+    /// True when the process owns a visible top-level window. An allow-list only
+    /// targets windows: a background service or an updater without one is not a
+    /// student's distraction, and stopping it can break the machine.
+    pub window: bool,
+}
+
+/// Pids that own at least one visible top-level window.
+#[cfg(windows)]
+fn visible_window_pids() -> std::collections::HashSet<u32> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::core::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the set created below and outlives the callback.
+        let pids = unsafe { &mut *(lparam.0 as *mut std::collections::HashSet<u32>) };
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            let mut pid = 0u32;
+            let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            if pid != 0 {
+                pids.insert(pid);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut pids = std::collections::HashSet::new();
+    // SAFETY: the set lives past the call; `EnumWindows` keeps no reference.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut pids as *mut _ as isize));
+    }
+    pids
+}
+
+#[cfg(not(windows))]
+fn visible_window_pids() -> std::collections::HashSet<u32> {
+    std::collections::HashSet::new()
+}
+
+/// The session a process runs in; 0 when Windows cannot say.
+#[cfg(windows)]
+fn session_of(pid: u32) -> u32 {
+    // SAFETY: the call only writes the out-parameter.
+    unsafe {
+        let mut session = 0u32;
+        match ProcessIdToSessionId(pid, &mut session) {
+            Ok(()) => session,
+            Err(_) => 0,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn session_of(_pid: u32) -> u32 {
+    0
 }
 
 /// Every process in the session, or an empty list when the snapshot fails.
 #[cfg(windows)]
 pub fn list_processes() -> Vec<ProcessInfo> {
     let mut out = Vec::new();
+    let windows = visible_window_pids();
     // SAFETY: the snapshot handle is closed before returning, and the entry is a
     // stack value the API fills in after `dwSize` is set.
     unsafe {
@@ -43,6 +107,8 @@ pub fn list_processes() -> Vec<ProcessInfo> {
                     out.push(ProcessInfo {
                         name,
                         pid: entry.th32ProcessID,
+                        session: session_of(entry.th32ProcessID),
+                        window: windows.contains(&entry.th32ProcessID),
                     });
                 }
                 if Process32NextW(snapshot, &mut entry).is_err() {

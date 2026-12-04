@@ -1074,22 +1074,30 @@ async fn assignment_start(
 }
 
 async fn policy_view(State(state): State<AppState>) -> Response {
-    Json(serde_json::json!({ "banned": state.process_policy() })).into_response()
+    Json(serde_json::json!({
+        "mode": state.policy_mode(),
+        "mode_fa": state.policy_mode_fa(),
+        "banned": state.process_policy()
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
 struct PolicyBody {
+    /// `deny` when the caller predates modes; the console decides otherwise.
+    #[serde(default)]
+    mode: String,
     #[serde(default)]
     banned: Vec<String>,
 }
 
-/// Save the class's banned-program list and push it to every connected agent.
+/// Save the class's policy (mode and list) and push it to every connected agent.
 /// The list comes back normalised, which is what the agent will enforce.
 async fn policy_set(State(state): State<AppState>, Json(payload): Json<PolicyBody>) -> Response {
     if payload.banned.len() > 64 {
         return bad_request("فهرست برنامه‌ها بیش از حد بلند است");
     }
-    let kept = match state.set_process_policy(&payload.banned) {
+    let kept = match state.set_process_policy(&payload.mode, &payload.banned) {
         Ok(kept) => kept,
         Err(message) => return bad_request(&message),
     };
@@ -1098,6 +1106,7 @@ async fn policy_set(State(state): State<AppState>, Json(payload): Json<PolicyBod
     let (sent, failed) = send_to_class(&state, state.policy_command()).await;
     Json(serde_json::json!({
         "ok": true,
+        "mode": state.policy_mode(),
         "banned": kept,
         "sent": sent,
         "failed": failed

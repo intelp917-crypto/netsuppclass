@@ -535,8 +535,12 @@ pub struct Snapshot {
     pub interactive: Option<InteractionView>,
     /// The latest assignment run, open or closed (Phase 9B).
     pub assignment: Option<AssignmentView>,
-    /// The class's banned-program list (Phase 7B).
+    /// The class's policy list: banned programs in `deny`, allowed programs in
+    /// `allow` (Phase 7B–7D).
     pub policy: Vec<String>,
+    /// `off`, `deny`, `allow_preview` or `allow`.
+    pub policy_mode: String,
+    pub policy_mode_fa: String,
     pub ticker: TickerView,
     pub session: SessionView,
     /// True when a freshly enrolled device is admitted without a teacher click.
@@ -1430,24 +1434,64 @@ impl Inner {
             .unwrap_or_default()
     }
 
-    /// Sign the class's list with the console key. An agent pins that key when it
-    /// enrolls, so only this console can change what a student's machine enforces.
+    /// The mode the class policy is in. A classroom set up before the modes
+    /// existed has a banned list and nothing else, and that list is a deny policy.
+    pub fn policy_mode(&self) -> String {
+        let stored = self
+            .store
+            .setting(POLICY_MODE_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        match stored.as_str() {
+            "off" | "deny" | "allow_preview" | "allow" => stored,
+            _ => {
+                if self.process_policy().is_empty() {
+                    "off".to_string()
+                } else {
+                    "deny".to_string()
+                }
+            }
+        }
+    }
+
+    pub fn policy_mode_fa(&self) -> String {
+        match self.policy_mode().as_str() {
+            "deny" => "ممنوع‌ها بسته می‌شوند",
+            "allow_preview" => "فقط گزارش",
+            "allow" => "فقط برنامه‌های مجاز",
+            _ => "خاموش",
+        }
+        .to_string()
+    }
+
+    /// Sign the class's policy with the console key. An agent pins that key when
+    /// it enrolls, so only this console can change what a student's machine
+    /// enforces. The mode is inside the signature: an agent cannot be pushed from
+    /// `deny` to `allow` by replaying an old list.
     pub fn policy_command(&self) -> AgentCommand {
-        let banned = self.process_policy();
+        let names = self.process_policy();
+        let mode = self.policy_mode();
         let issued_ms = now_ms() as i64;
         let signature = self
             .identity
-            .sign(&netsupp_protocol::policy_payload(issued_ms, &banned))
+            .sign(&netsupp_protocol::policy_payload_v2(&mode, issued_ms, &names))
             .to_vec();
-        AgentCommand::SetProcessPolicy {
-            banned,
+        AgentCommand::SetProcessPolicyV2 {
+            mode,
+            names,
             issued_ms,
             signature,
         }
     }
 
     /// Keep only usable names: lower-case stems, no paths, at most 32.
-    pub fn set_process_policy(&self, names: &[String]) -> Result<Vec<String>, String> {
+    pub fn set_process_policy(&self, mode: &str, names: &[String]) -> Result<Vec<String>, String> {
+        let mode = match mode.trim() {
+            "" => "deny".to_string(),
+            "off" | "deny" | "allow_preview" | "allow" => mode.trim().to_string(),
+            _ => return Err("حالت سیاست شناخته نشد".to_string()),
+        };
         let mut kept: Vec<String> = Vec::new();
         for raw in names {
             let lowered = raw.trim().to_ascii_lowercase();
@@ -1465,17 +1509,29 @@ impl Inner {
             }
             kept.push(lowered);
         }
+        if matches!(mode.as_str(), "allow" | "allow_preview") && kept.is_empty() {
+            // An empty allow-list stops every non-system program on the class;
+            // refusing it here is the only place the teacher can be stopped cheaply.
+            return Err("فهرست برنامه‌های مجاز نمی‌تواند خالی باشد".to_string());
+        }
         let encoded = serde_json::to_string(&kept).map_err(|err| err.to_string())?;
         self.store
             .set_setting(POLICY_KEY, &encoded)
+            .map_err(|err| err.to_string())?;
+        self.store
+            .set_setting(POLICY_MODE_KEY, &mode)
             .map_err(|err| err.to_string())?;
         let _ = self.audit.append(
             "Teacher",
             AuditAction::PolicyUpdated,
             None,
-            &format!("{} banned programs", kept.len()),
+            &format!("{mode}: {} programs", kept.len()),
         );
-        self.note_lesson_event("policy_applied", None, &format!("{} برنامه", kept.len()));
+        self.note_lesson_event(
+            "policy_applied",
+            None,
+            &format!("{mode} — {} برنامه", kept.len()),
+        );
         self.broadcast_snapshot();
         Ok(kept)
     }
@@ -1486,7 +1542,9 @@ impl Inner {
             .entries
             .into_iter()
             .map(|entry| ViolationView {
-                result_fa: if entry.terminated {
+                result_fa: if entry.preview {
+                    "فقط گزارش".to_string()
+                } else if entry.terminated {
                     "بسته شد".to_string()
                 } else {
                     "بسته نشد".to_string()
@@ -1518,7 +1576,7 @@ impl Inner {
         self.note_lesson_event("policy_violation", Some(&device), &summary);
         self.toast(
             ToastLevel::Warning,
-            &format!("{}: برنامهٔ ممنوع بسته شد — {summary}", device.short_hex()),
+            &format!("{}: سیاست کلاس — {summary}", device.short_hex()),
         );
         self.broadcast_device(device);
     }
@@ -3558,6 +3616,8 @@ impl Inner {
             readiness: self.readiness_views(),
             readiness_counts: readiness_counts,
             policy: self.process_policy(),
+            policy_mode: self.policy_mode(),
+            policy_mode_fa: self.policy_mode_fa(),
             ticker: self.ticker_view(),
             session: self.session_view(),
             auto_accept: !self.config.require_approval,
@@ -3667,6 +3727,7 @@ fn interaction_kind(kind: &str) -> InteractiveKind {
 }
 
 const POLICY_KEY: &str = "process_policy";
+const POLICY_MODE_KEY: &str = "process_policy_mode";
 
 fn format_mmss(total_seconds: u64) -> String {
     format!("{:02}:{:02}", total_seconds / 60, total_seconds % 60)

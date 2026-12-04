@@ -398,14 +398,26 @@ function faDigits(value) {
 
 // Phase 7B: the class's banned-program list. The console keeps the list and the
 // agent enforces it, so this card only edits the stored names and pushes them.
-function renderPolicy(banned) {
+const POLICY_MODE_LABELS = {
+  off: 'سیاست خاموش است',
+  deny: 'برنامه‌های ممنوع بسته می‌شوند',
+  allow_preview: 'فقط گزارش — چیزی بسته نمی‌شود',
+  allow: 'فقط برنامه‌های مجاز باز می‌مانند',
+};
+
+function renderPolicy(banned, mode) {
   const input = $('#policy-names');
   const count = $('#policy-count');
+  const select = $('#policy-mode');
   if (!input || !count) return;
   const names = Array.isArray(banned) ? banned : [];
+  const current = POLICY_MODE_LABELS[mode] ? mode : 'off';
   // Do not overwrite what the teacher is typing on every snapshot.
   if (document.activeElement !== input) input.value = names.join('\n');
-  count.textContent = names.length === 0 ? 'سیاست خاموش است' : `${faDigits(names.length)} برنامه ممنوع`;
+  if (select && document.activeElement !== select) select.value = current;
+  const label = POLICY_MODE_LABELS[current];
+  count.textContent =
+    current === 'off' ? label : `${label} — ${faDigits(names.length)} برنامه`;
 }
 
 function renderAssignment(assignment) {
@@ -971,7 +983,7 @@ function renderAll() {
   renderLesson(state.snapshot.lesson);
   renderReadiness(state.snapshot);
   renderAssignment(state.snapshot.assignment);
-  renderPolicy(state.snapshot.policy);
+  renderPolicy(state.snapshot.policy, state.snapshot.policy_mode);
   renderTargets();
   loadAssignments();
   const autoPill = $('#auto-pill');
@@ -1367,7 +1379,8 @@ function bindUi() {
       .value.split(/[\n,;]+/)
       .map((name) => name.trim())
       .filter(Boolean);
-    const result = await api('/api/policy', { banned: names }).catch(() => null);
+    const mode = $('#policy-mode')?.value || 'deny';
+    const result = await api('/api/policy', { mode, banned: names }).catch(() => null);
     if (!result) return;
     toast(
       result.sent > 0 ? 'success' : 'warning',

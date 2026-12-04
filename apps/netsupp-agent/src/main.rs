@@ -272,7 +272,11 @@ struct AgentContext {
     capabilities: Arc<win::Capabilities>,
     sessions: Arc<AtomicU32>,
     started_at: std::time::Instant,
-    /// The class's banned-program list (Phase 7B), enforced by every session.
+    /// The agent's own database: the class policy lives here, so it survives a
+    /// restart and a Deep Freeze wipe of the data folder is the only thing that
+    /// can lose it.
+    store: Arc<netsupp_storage::Store>,
+    /// The class's process policy (Phase 7B–7D), enforced by every session.
     policy: Arc<std::sync::Mutex<crate::policy::Policy>>,
     /// Deep Freeze (or a clone) is running: writes outside the installation
     /// folder disappear on the next reboot.
@@ -330,6 +334,7 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
         // data folder still presents the same device.
         let identity = Arc::new(keystore.load_or_create_stable(&win::machine::fingerprint())?);
         let audit = Arc::new(AuditLog::open(config.data_dir.join("audit.jsonl"))?);
+        let store = Arc::new(netsupp_storage::Store::open(config.data_dir.join("agent.db"))?);
         let trust_store = Arc::new(trust::AgentTrust::load(&config_path, &config));
         let capabilities = Arc::new(win::detect());
 
@@ -425,8 +430,11 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             // Computed once: a frozen image does not start or stop Deep Freeze
             // while the agent runs.
             deep_freeze: win::machine::deep_freeze_active(),
-            // The policy survives a restart next to the agent's own files.
+            store: store.clone(),
+            // The policy survives a restart in the agent's database; a policy.json
+            // left by an older version is moved into it on the first start.
             policy: Arc::new(std::sync::Mutex::new(crate::policy::Policy::load(
+                &store,
                 &config.data_dir,
             ))),
         };
@@ -561,15 +569,13 @@ async fn handle_session(
             _ = policy_tick.tick() => {
                 // Two seconds is enough to catch a program the student starts after
                 // the lesson began, without a process snapshot every second.
-                let (entries, violations) = {
+                let entries = {
                     let policy = context.policy.lock().expect("policy lock");
-                    if policy.banned.is_empty() {
-                        (Vec::new(), 0usize)
+                    if policy.is_off() {
+                        Vec::new()
                     } else {
                         let violations = policy.enforce();
-                        let entries = policy.entries(&violations, now_ms() as i64);
-                        let count = violations.len();
-                        (entries, count)
+                        policy.entries(&violations, now_ms() as i64)
                     }
                 };
                 if !entries.is_empty() {
@@ -578,14 +584,24 @@ async fn handle_session(
                             "Console",
                             AuditAction::PolicyViolation,
                             Some(&context.identity.device_id().to_hex()),
-                            &format!("{} (pid {}) stopped by policy", entry.app, entry.pid),
+                            &format!(
+                                "{} (pid {}) {}",
+                                entry.app,
+                                entry.pid,
+                                if entry.preview {
+                                    "reported by a preview policy"
+                                } else if entry.terminated {
+                                    "stopped by policy"
+                                } else {
+                                    "could not be stopped"
+                                }
+                            ),
                         );
                     }
                     sender
                         .send(Message::PolicyViolation(PolicyViolationReport { entries }))
                         .await?;
                 }
-                let _ = violations;
             }
             _ = activity_tick.tick() => {
                 let ts = now_ms() as i64;
@@ -938,6 +954,89 @@ async fn send_health(
     Ok(())
 }
 
+/// Install, persist and apply one signed policy, then report what it did.
+///
+/// Shared by the v1 (deny only) and v2 (mode) commands so both keep the same
+/// ordering rules, the same audit trail and the same immediate effect.
+async fn apply_policy(
+    context: &AgentContext,
+    sender: &SessionSender,
+    mode: crate::policy::Mode,
+    names: Vec<String>,
+    issued_ms: i64,
+) -> Result<String, String> {
+    // The whole update runs in one scope so the lock never lives across an await
+    // (the session future has to stay `Send`).
+    let (kept, save_error, violations, entries, accepted) = {
+        let mut policy = context.policy.lock().expect("policy lock");
+        let accepted = policy.accept(mode, &names, issued_ms);
+        let kept = policy.names.clone();
+        // A failed save keeps the policy in memory for this session; the reply
+        // says why it will not survive a restart.
+        let save_error = policy.save(&context.store).err();
+        // Apply it now instead of waiting for the next tick: the teacher sees the
+        // effect of pressing «اعمال» immediately.
+        let violations = if save_error.is_some() {
+            Vec::new()
+        } else {
+            policy.enforce()
+        };
+        let entries = policy.entries(&violations, now_ms() as i64);
+        (kept, save_error, violations, entries, accepted)
+    };
+    if !accepted {
+        let detail = if mode == crate::policy::Mode::Allow && names.is_empty() {
+            "Policy refused: an allow-list with no programs would stop everything".to_string()
+        } else {
+            format!("Policy ignored: issue {issued_ms} is older than the stored one")
+        };
+        let _ = context.audit.append(
+            "Console",
+            AuditAction::PolicyRejected,
+            Some(&context.identity.device_id().to_hex()),
+            &detail,
+        );
+        return Ok(detail);
+    }
+    if let Some(err) = save_error {
+        return Ok(format!(
+            "{} programs applied, but the policy could not be saved: {err}",
+            kept.len()
+        ));
+    }
+    for violation in &violations {
+        let _ = context.audit.append(
+            "Console",
+            AuditAction::PolicyViolation,
+            Some(&context.identity.device_id().to_hex()),
+            &format!(
+                "{} (pid {}) {}",
+                violation.app,
+                violation.pid,
+                if violation.preview {
+                    "reported by a preview policy"
+                } else if violation.terminated {
+                    "stopped"
+                } else {
+                    "could not be stopped"
+                }
+            ),
+        );
+    }
+    if !entries.is_empty() {
+        let _ = sender
+            .send(Message::PolicyViolation(PolicyViolationReport { entries }))
+            .await;
+    }
+    Ok(format!(
+        "{} — {} programs, {} running {}",
+        mode.as_str(),
+        kept.len(),
+        violations.len(),
+        if violations.is_empty() { "none" } else { "handled" }
+    ))
+}
+
 async fn handle_command(
     sender: &SessionSender,
     context: &AgentContext,
@@ -1127,99 +1226,69 @@ async fn handle_command(
             issued_ms,
             signature,
         } => {
-            // A labelled block lets each refusal end the arm with a reply instead of
-            // returning from `handle_command`, whose return type is a `CommandResult`.
-            let outcome = 'policy: {
             // Phase 7C: a policy is only enforced when it carries the pinned
             // console's signature. An unsigned list is refused and audited, not
             // quietly applied — otherwise anything that can reach the session
             // could edit the list.
             let payload = netsupp_protocol::policy_payload(issued_ms, &banned);
-            let verified = context
+            match context
                 .trust
                 .console_public_key()
                 .map(|key| netsupp_security::verify_detached(&key, &payload, &signature))
-                .unwrap_or(false);
-            if !verified {
-                let _ = context.audit.append(
-                    "Console",
-                    AuditAction::PolicyRejected,
-                    Some(&context.identity.device_id().to_hex()),
-                    &format!("issue {issued_ms}: signature missing or not from the enrolled console"),
-                );
-                break 'policy Ok(
-                    "Policy refused: the signature is not from the enrolled console".to_string(),
-                );
-            }
-            // The whole update runs in one scope so the lock never lives across an
-            // await (the session future has to stay `Send`).
-            let (kept, save_error, violations, entries, accepted) = {
-                let mut policy = context.policy.lock().expect("policy lock");
-                let accepted = policy.accept(&banned, issued_ms);
-                let kept = policy.banned.clone();
-                // A failed save keeps the list in memory for this session; the reply
-                // says why it will not survive a restart.
-                let save_error = policy.save(&context.config.data_dir).err();
-                // Apply it now instead of waiting for the next tick: the teacher
-                // sees the effect of pressing «اعمال» immediately.
-                let violations = if save_error.is_some() {
-                    Vec::new()
-                } else {
-                    policy.enforce()
-                };
-                let entries = policy.entries(&violations, now_ms() as i64);
-                (kept, save_error, violations, entries, accepted)
-            };
-            if !accepted {
-                let _ = context.audit.append(
-                    "Console",
-                    AuditAction::PolicyRejected,
-                    Some(&context.identity.device_id().to_hex()),
-                    &format!("issue {issued_ms}: older than the stored policy"),
-                );
-                break 'policy Ok(format!(
-                    "Policy ignored: issue {issued_ms} is older than the stored one"
-                ));
-            }
-            match save_error {
-                Some(err) => Ok(format!(
-                    "{} banned, but the policy could not be saved: {err}",
-                    kept.len()
-                )),
-                None => {
-                    audit_issued(&format!("banned programs: {}", kept.join(", ")));
-                    for violation in &violations {
-                        let _ = context.audit.append(
-                            "Console",
-                            AuditAction::PolicyViolation,
-                            Some(&context.identity.device_id().to_hex()),
-                            &format!(
-                                "{} (pid {}) {}",
-                                violation.app,
-                                violation.pid,
-                                if violation.terminated {
-                                    "stopped"
-                                } else {
-                                    "could not be stopped"
-                                }
-                            ),
-                        );
-                    }
-                    if !entries.is_empty() {
-                        let _ = sender
-                            .send(Message::PolicyViolation(PolicyViolationReport { entries }))
-                            .await;
-                    }
-                    Ok(format!(
-                        "{} banned, {} running {}",
-                        kept.len(),
-                        violations.len(),
-                        if violations.is_empty() { "none" } else { "handled" }
-                    ))
+                .unwrap_or(false)
+            {
+                true => {
+                    apply_policy(context, sender, crate::policy::Mode::Deny, banned, issued_ms)
+                        .await
+                }
+                false => {
+                    let _ = context.audit.append(
+                        "Console",
+                        AuditAction::PolicyRejected,
+                        Some(&context.identity.device_id().to_hex()),
+                        &format!(
+                            "issue {issued_ms}: signature missing or not from the enrolled console"
+                        ),
+                    );
+                    Ok("Policy refused: the signature is not from the enrolled console".to_string())
                 }
             }
-            };
-            outcome
+        }
+        AgentCommand::SetProcessPolicyV2 {
+            mode,
+            names,
+            issued_ms,
+            signature,
+        } => {
+            let payload = netsupp_protocol::policy_payload_v2(&mode, issued_ms, &names);
+            match context
+                .trust
+                .console_public_key()
+                .map(|key| netsupp_security::verify_detached(&key, &payload, &signature))
+                .unwrap_or(false)
+            {
+                true => {
+                    apply_policy(
+                        context,
+                        sender,
+                        crate::policy::Mode::parse(&mode),
+                        names,
+                        issued_ms,
+                    )
+                    .await
+                }
+                false => {
+                    let _ = context.audit.append(
+                        "Console",
+                        AuditAction::PolicyRejected,
+                        Some(&context.identity.device_id().to_hex()),
+                        &format!(
+                            "issue {issued_ms}: signature missing or not from the enrolled console"
+                        ),
+                    );
+                    Ok("Policy refused: the signature is not from the enrolled console".to_string())
+                }
+            }
         }
         AgentCommand::AssignmentStop { run } => {
             audit_issued(&format!("class assignment closed: run {run}"));

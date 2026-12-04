@@ -201,7 +201,15 @@
             <h2>برنامه‌های ممنوع</h2>
             <span class="muted small">فاز ۷ — سیاست کلاس</span>
           </div>
-          <p class="muted small">هر برنامه‌ای که نامش اینجا باشد، روی رایانهٔ دانش‌آموزها هر دو ثانیه بررسی و بسته می‌شود و در فهرست «تخلف‌های اخیر» دستگاه ثبت می‌گردد. نام بدون <span class="ltr">.exe</span> و هر خط یک برنامه؛ مثلاً <span class="ltr">telegram</span>. برنامه‌های سیستمی و خود عامل هرگز بسته نمی‌شوند. فهرست خالی یعنی سیاست خاموش.</p>
+          <p class="muted small" id="policy-help">در «ممنوع‌ها بسته می‌شوند» هر نام اینجا هر دو ثانیه بررسی و بسته می‌شود؛ در «فقط برنامه‌های مجاز» هر برنامه‌ای که اینجا نباشد بسته می‌شود. برنامه‌های سیستمی و خود عامل همیشه در فهرست پایه‌اند و بسته نمی‌شوند. نام بدون <span class="ltr">.exe</span> و هر خط یک برنامه.</p>
+          <label class="grow">حالت سیاست
+            <select id="policy-mode">
+              <option value="off">خاموش</option>
+              <option value="deny">ممنوع‌ها بسته شوند</option>
+              <option value="allow_preview">فقط گزارش (بدون بستن)</option>
+              <option value="allow">فقط برنامه‌های مجاز</option>
+            </select>
+          </label>
           <textarea id="policy-names" class="policy-input" rows="3" placeholder="telegram&#10;steam&#10;notepad++"></textarea>
           <div class="assignments-actions">
             <button class="btn btn-primary" id="policy-apply">اعمال روی کلاس</button>
