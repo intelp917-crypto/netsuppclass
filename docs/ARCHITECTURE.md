@@ -13,6 +13,11 @@ apps/netsupp ──────────────── the one program (t
    ├── netsupp-win ────────── the few Win32 calls
    ├── netsupp-protocol ───── the wire format, versioned
    └── netsupp-core ───────── ids, settings, version, Persian text rules
+
+apps/netsupp-ui ──────────── the window: Tauri 2 over apps/netsupp-ui/web
+   │
+   ├── netsupp-design-tokens ─ resources/design-tokens.json → tokens.css
+   └── netsupp-core ───────── the role words the first screen sends
 ```
 
 `core` depends on nothing in this workspace. `protocol` depends only on `core`.
@@ -36,6 +41,12 @@ executable (a custom GDI+ window), a console and an agent; 2.0 ships one
 program that asks the role on its first screen and is installed by one MSI.
 That is how an ordinary Windows program behaves: install it once, choose the
 role, and the same shortcut starts the teacher's console or the student's agent.
+
+The window is `apps/netsupp-ui` (Tauri 2 over WebView2). It draws the
+interface as plain HTML, CSS and JavaScript from `apps/netsupp-ui/web`, which
+is also what `tools/ui-shot.sh` screenshots without a window, and its two
+commands write the first screen's choice into the same `settings.json` the
+program reads.
 
 ## Windows rules
 

@@ -10,12 +10,12 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — milestone M0 (skeleton).**
+> **Status: 2.0 rewrite in progress — M0 and the first screen (M1).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
-> `docs/STATUS.md` is the only honest list of what works: nothing is marked as
-> working there unless a build or a real run shows it.
+> `docs/STATUS.md` is the only honest list of what works: nothing is marked
+> there unless a build, a test or a run on this machine shows it.
 
 ---
 
@@ -23,48 +23,73 @@ one standard MSI installer.
 
 The 1.19 tree had grown into five monoliths (a 3751-line `state.rs`, a
 1650-line `native.rs`, a 1415-line `api.rs`, a 63 KB `app.js`) and two
-contradicting interfaces: a Persian dashboard in WebView2 and an English native
-GPUI window, while `README.md` promised Persian right-to-left and `DESIGN.md`
-promised English left-to-right. It was not possible to say which of the two a
-screenshot showed, and finding one bug meant reading a file of four thousand
-lines.
+contradicting interfaces: a Persian dashboard in WebView2 and an English
+native window, while `README.md` promised Persian right-to-left and
+`DESIGN.md` promised English left-to-right. No screenshot could tell which
+promise the product kept.
 
 2.0 starts from the opposite rules:
 
-1. **Small files.** No source file may pass 800 lines; `cargo test` fails if one
+1. **Small files.** No source file may pass 800 lines; a test fails if one
    does. A file that needs more is two files.
-2. **One interface.** One Persian, right-to-left design system on Windows
-   conventions; no second window that contradicts the first.
-3. **One standard install.** An MSI that appears in *Apps & features*, installs
-   per machine or per user, upgrades and uninstalls like any other Windows
-   program — no custom wizard program and no command window.
-4. **Honesty.** Every capability in `docs/STATUS.md` is either measured on this
-   machine or marked as not built, with the reason.
+2. **One interface.** One Persian, right-to-left design system, drawn by one
+   window.
+3. **One standard install.** An MSI that appears in *Apps & features*,
+   installs per machine or per user, upgrades and uninstalls like any other
+   Windows program.
+4. **Honesty.** Every capability in `docs/STATUS.md` is either measured on
+   this machine or marked as not built, with the reason.
 
 ---
 
-## Layout
+## 0. The first screen
+
+The program opens on this screen and the choice is written into the
+program's own `settings.json`; the next start reads it back.
+
+| | |
+|---|---|
+| ![First screen](docs/screenshots/ui-role.png)<br>**Which role?** — both computers, nothing chosen yet, «ادامه» is disabled | ![Choice saved](docs/screenshots/ui-role-done.png)<br>**Saved** — the program wrote `settings.json` and says so |
+| ![Dark](docs/screenshots/ui-role-dark.png)<br>**Dark** — the same tokens, following the system setting | |
+
+Measured on this machine (debug build): the window drew its first frame in
+**136–173 ms**, the page logged **0 console errors**, and `settings.json`
+held `"role": "student"`, `"class_code": "ABC123"`. A second start shows the
+same panel and says it read it from `settings.json`.
+
+The screen is served by `apps/netsupp-ui/web` and drawn by Tauri 2 over
+WebView2, which every supported Windows 10/11 machine already has.
+
+---
+
+## 1. Layout
 
 ```text
 netsupp/
-├── Cargo.toml               # the workspace, version 2.0.0
+├── Cargo.toml                    # the workspace, version 2.0.0
+├── resources/
+│   ├── design-tokens.json       # the one source of colours, type, spacing
+│   └── netsupp.ico              # the icon of the window, shortcut and MSI
 ├── crates/
-│   ├── netsupp-core         # device ids, settings, version, Persian text rules
-│   ├── netsupp-protocol     # the versioned wire format and its messages
-│   ├── netsupp-crypto       # Ed25519 identity and the derived device id
-│   ├── netsupp-discovery    # the announcement packet and the peer table
-│   ├── netsupp-net          # the state of one peer connection
-│   ├── netsupp-store        # the key-value store (in memory, then SQLite)
-│   ├── netsupp-audit        # the hash-chained audit trail
-│   └── netsupp-win          # the few Win32 calls (console, message box)
-├── apps/netsupp             # the one program: console and agent
-├── docs/                    # architecture, design, protocol, security, status
-└── resources/netsupp.ico    # the icon the installer and the taskbar show
+│   ├── netsupp-core            # device ids, settings, version, Persian text
+│   ├── netsupp-design-tokens   # generates web/tokens.css, checks contrast
+│   ├── netsupp-protocol        # the versioned wire format
+│   ├── netsupp-crypto          # Ed25519 identity and the derived device id
+│   ├── netsupp-discovery       # the announcement packet and the peer table
+│   ├── netsupp-net             # the state of one peer connection
+│   ├── netsupp-store           # what the program remembers
+│   ├── netsupp-audit           # the hash-chained audit trail
+│   └── netsupp-win             # the few Win32 calls
+├── apps/
+│   ├── netsupp                  # the one program (state, log, first start)
+│   └── netsupp-ui               # the Tauri window over web/
+├── docs/                         # architecture, design, protocol, security, status
+└── tools/                        # screenshot and headless-window scripts
 ```
 
-The dependency rule: `core` depends on nothing in this workspace, `protocol`
-only on `core`, and the program depends on the rest. No crate reaches back into
-the program.
+The dependency rule: `netsupp-core` depends on nothing in this workspace and
+`netsupp-protocol` only on it; the programs depend on the rest. No crate
+reaches back into the programs.
 
 ---
 
@@ -72,13 +97,28 @@ the program.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # every unit test, plus the 800-line guard
+cargo test --workspace         # 60 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
-cargo run -p netsupp -- run    # start the program (interface in M1)
+cargo run -p netsupp -- run    # M0 state report (settings and log)
+
+# the window with the first screen
+cargo build -p netsupp-ui
+NETSUPP_DATA_DIR=.tmp/ui-data ./target/debug/netsupp-ui.exe
 ```
 
-The data folder is `%LOCALAPPDATA%\NetSupp` unless `--data-dir` says
-otherwise. It holds `settings.json`, `netsupp.log` and, from M2, the database.
+The data folder is `%LOCALAPPDATA%\NetSupp` unless `--data-dir`
+(`NETSUPP_DATA_DIR`) says otherwise. It holds `settings.json` and
+`netsupp.log`.
+
+```bash
+# the design tokens: regenerate the CSS and check nothing drifted
+cargo run -p netsupp-design-tokens --bin netsupp-tokens -- apps/netsupp-ui/web/tokens.css
+
+# screenshots of the window (headless Edge for the web assets, the program
+# itself for the first screen)
+bash tools/ui-shot.sh .tmp/ui.png
+bash tools/app-shot.sh .tmp/app.png
+```
 
 ---
 
@@ -86,8 +126,8 @@ otherwise. It holds `settings.json`, `netsupp.log` and, from M2, the database.
 
 | Milestone | Work | State |
 |---|---|---|
-| M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ built and tested |
-| M1 | One Persian RTL design system; the first screen chooses the role; the UI spike (Rune or Tauri 2) | ⬜ |
+| M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ measured |
+| M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite | ⬜ |
 | M3 | Teacher console: devices, live thumbnail, control, files | ⬜ |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | ⬜ |
@@ -95,9 +135,19 @@ otherwise. It holds `settings.json`, `netsupp.log` and, from M2, the database.
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
 
 Not in 2.0.0, with the reason in `docs/STATUS.md`: per-program firewall,
-USB/Bluetooth policy, media capture, a full hardware input lock (a signed
-kernel driver is needed and this machine has no WDK), and a test across a real
-30-device LAN (one machine is available; the run is tested with two processes).
+USB/Bluetooth policy, media capture, a full hardware input lock (needs a
+signed kernel driver, and this machine has no WDK), and a test across a real
+30-device LAN (one machine is available; the run is tested with two
+processes).
+
+### The interface stack
+
+Tauri 2 was chosen over Rune after measuring both: the Rune repository clone
+alone did not finish in 295 seconds, Rune has no release and must be pinned
+to a `dev` commit with global patches to winit, wgpu, naga and accesskit.
+Tauri 2 builds here, draws the Persian screen, and needs no browser engine
+bundle because WebView2 is part of Windows. The comparison is in
+`docs/DESIGN.md`.
 
 ---
 

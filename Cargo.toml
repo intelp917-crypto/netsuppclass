@@ -9,7 +9,9 @@ members = [
     "crates/netsupp-store",
     "crates/netsupp-audit",
     "crates/netsupp-win",
+    "crates/netsupp-design-tokens",
     "apps/netsupp",
+    "apps/netsupp-ui",
 ]
 
 [workspace.package]
