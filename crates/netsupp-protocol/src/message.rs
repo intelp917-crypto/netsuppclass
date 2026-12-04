@@ -1,0 +1,348 @@
+//! The messages a frame can carry.
+//!
+//! Version 2 starts with the ping, the hello, the welcome and the health
+//! report: enough for one student to join a class, be accepted and keep
+//! telling the teacher it is alive. Every later message is added one at a
+//! time, with its own test and its own row in `docs/PROTOCOL.md`.
+
+use netsupp_core::DeviceId;
+
+use crate::frame::{Frame, ProtocolError, VERSION};
+
+const KIND_PING: u8 = 1;
+const KIND_PONG: u8 = 2;
+const KIND_HELLO: u8 = 10;
+const KIND_WELCOME: u8 = 11;
+const KIND_HEALTH: u8 = 12;
+const KIND_THUMBNAIL: u8 = 13;
+
+const NUMBER_LEN: usize = 8;
+const MAX_NAME: usize = 64;
+const MAX_REASON: usize = 255;
+const CODE_LEN: usize = 6;
+
+/// The largest raw picture one frame may carry: 200 × 105 × 3 = 63,000 bytes,
+/// under the frame's 64 KiB body limit.
+pub const MAX_THUMBNAIL: usize = 63_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    Ping {
+        nonce: u64,
+    },
+    Pong {
+        nonce: u64,
+    },
+    /// A student asks to join a class. The code is present only on the first
+    /// join; a remembered student sends no code.
+    Hello {
+        version: u16,
+        device: DeviceId,
+        name: String,
+        code: Option<String>,
+    },
+    /// The teacher's answer to one hello.
+    Welcome {
+        accepted: bool,
+        reason: String,
+    },
+    /// What a student keeps reporting while it is connected.
+    Health {
+        uptime_secs: u64,
+        user: String,
+    },
+    /// One small live picture of the student's screen: raw RGB, no JPEG yet.
+    /// The size is fixed by width × height × 3, so the message needs no extra
+    /// length field and a frame that disagrees with itself is refused.
+    Thumbnail {
+        width: u16,
+        height: u16,
+        rgb: Vec<u8>,
+    },
+}
+
+impl Message {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        match self {
+            Message::Ping { nonce } => {
+                out.push(KIND_PING);
+                out.extend_from_slice(&nonce.to_be_bytes());
+            }
+            Message::Pong { nonce } => {
+                out.push(KIND_PONG);
+                out.extend_from_slice(&nonce.to_be_bytes());
+            }
+            Message::Hello {
+                version,
+                device,
+                name,
+                code,
+            } => {
+                out.push(KIND_HELLO);
+                out.extend_from_slice(&version.to_be_bytes());
+                out.extend_from_slice(device.as_bytes());
+                put_str(&mut out, name);
+                match code {
+                    Some(code) => put_str(&mut out, code),
+                    None => out.push(0),
+                }
+            }
+            Message::Welcome { accepted, reason } => {
+                out.push(KIND_WELCOME);
+                out.push(u8::from(*accepted));
+                put_str(&mut out, reason);
+            }
+            Message::Health { uptime_secs, user } => {
+                out.push(KIND_HEALTH);
+                out.extend_from_slice(&uptime_secs.to_be_bytes());
+                put_str(&mut out, user);
+            }
+            Message::Thumbnail { width, height, rgb } => {
+                out.push(KIND_THUMBNAIL);
+                out.extend_from_slice(&width.to_be_bytes());
+                out.extend_from_slice(&height.to_be_bytes());
+                out.extend_from_slice(rgb);
+            }
+        }
+        out
+    }
+
+    pub fn decode(body: &[u8]) -> Result<Self, ProtocolError> {
+        let Some((&kind, rest)) = body.split_first() else {
+            return Err(ProtocolError::Message("a message has no kind byte"));
+        };
+        let mut at = 0;
+        let message = match kind {
+            KIND_PING => Message::Ping {
+                nonce: number(rest, &mut at)?,
+            },
+            KIND_PONG => Message::Pong {
+                nonce: number(rest, &mut at)?,
+            },
+            KIND_HELLO => {
+                let version = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                if version > VERSION {
+                    return Err(ProtocolError::Version(version));
+                }
+                let mut device = [0u8; DeviceId::BYTES];
+                for slot in &mut device {
+                    *slot = byte(rest, &mut at)?;
+                }
+                let name = string(rest, &mut at, MAX_NAME)?;
+                let code = string(rest, &mut at, CODE_LEN)?;
+                let code = if code.is_empty() { None } else { Some(code) };
+                Message::Hello {
+                    version,
+                    device: DeviceId::from_bytes(device),
+                    name,
+                    code,
+                }
+            }
+            KIND_WELCOME => {
+                let accepted = byte(rest, &mut at)? != 0;
+                let reason = string(rest, &mut at, MAX_REASON)?;
+                Message::Welcome { accepted, reason }
+            }
+            KIND_HEALTH => Message::Health {
+                uptime_secs: number(rest, &mut at)?,
+                user: string(rest, &mut at, MAX_NAME)?,
+            },
+            KIND_THUMBNAIL => {
+                let width = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let height = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let expected = usize::from(width) * usize::from(height) * 3;
+                if expected == 0 || expected > MAX_THUMBNAIL {
+                    return Err(ProtocolError::Message("the thumbnail size is out of range"));
+                }
+                let end = at + expected;
+                let rgb = rest
+                    .get(at..end)
+                    .ok_or(ProtocolError::Message(
+                        "the thumbnail is shorter than it says",
+                    ))?
+                    .to_vec();
+                at = end;
+                Message::Thumbnail { width, height, rgb }
+            }
+            _ => return Err(ProtocolError::Message("the message kind is unknown")),
+        };
+        if at != rest.len() {
+            return Err(ProtocolError::Message("the message carries extra bytes"));
+        }
+        Ok(message)
+    }
+
+    pub fn to_frame(&self) -> Result<Frame, ProtocolError> {
+        Frame::new(self.encode())
+    }
+
+    pub fn from_frame(frame: &Frame) -> Result<Self, ProtocolError> {
+        Self::decode(&frame.body)
+    }
+}
+
+fn put_str(out: &mut Vec<u8>, text: &str) {
+    out.push(text.len() as u8);
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn byte(input: &[u8], at: &mut usize) -> Result<u8, ProtocolError> {
+    let value = *input.get(*at).ok_or(ProtocolError::Message(
+        "the message is shorter than it says",
+    ))?;
+    *at += 1;
+    Ok(value)
+}
+
+fn number(input: &[u8], at: &mut usize) -> Result<u64, ProtocolError> {
+    let mut bytes = [0u8; NUMBER_LEN];
+    for slot in &mut bytes {
+        *slot = byte(input, at)?;
+    }
+    Ok(u64::from_be_bytes(bytes))
+}
+
+fn string(input: &[u8], at: &mut usize, max: usize) -> Result<String, ProtocolError> {
+    let len = byte(input, at)? as usize;
+    if len > max {
+        return Err(ProtocolError::Message("a text field is over its limit"));
+    }
+    let end = *at + len;
+    let slice = input.get(*at..end).ok_or(ProtocolError::Message(
+        "the message is shorter than it says",
+    ))?;
+    *at = end;
+    std::str::from_utf8(slice)
+        .map(str::to_string)
+        .map_err(|_| ProtocolError::Message("a text field is not valid UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> DeviceId {
+        DeviceId::from_bytes([4u8; 16])
+    }
+
+    fn hello() -> Message {
+        Message::Hello {
+            version: VERSION,
+            device: device(),
+            name: "کلاس ۱۰۲".to_string(),
+            code: Some("ABC123".to_string()),
+        }
+    }
+
+    fn round_trip(message: Message) {
+        let frame = message.to_frame().expect("a small message");
+        let (decoded, _) = Frame::decode(&frame.encode()).expect("our own frame");
+        assert_eq!(Message::from_frame(&decoded), Ok(message));
+    }
+
+    #[test]
+    fn every_message_round_trips() {
+        round_trip(Message::Ping { nonce: 1 });
+        round_trip(Message::Pong { nonce: 2 });
+        round_trip(hello());
+        round_trip(Message::Welcome {
+            accepted: true,
+            reason: String::new(),
+        });
+        round_trip(Message::Health {
+            uptime_secs: 9,
+            user: "دانش‌آموز".to_string(),
+        });
+        round_trip(Message::Thumbnail {
+            width: 2,
+            height: 1,
+            rgb: vec![1, 2, 3, 4, 5, 6],
+        });
+    }
+
+    #[test]
+    fn a_thumbnail_must_match_its_own_size() {
+        let mut bytes = Message::Thumbnail {
+            width: 2,
+            height: 2,
+            rgb: vec![0; 12],
+        }
+        .encode();
+        bytes.pop();
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(ProtocolError::Message(
+                "the thumbnail is shorter than it says"
+            ))
+        );
+    }
+
+    #[test]
+    fn an_empty_thumbnail_is_refused() {
+        let bytes = Message::Thumbnail {
+            width: 0,
+            height: 0,
+            rgb: Vec::new(),
+        }
+        .encode();
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(ProtocolError::Message("the thumbnail size is out of range"))
+        );
+    }
+
+    #[test]
+    fn a_remembered_student_sends_no_code() {
+        let message = Message::Hello {
+            version: VERSION,
+            device: device(),
+            name: "کلاس ۱۰۲".to_string(),
+            code: None,
+        };
+        round_trip(message);
+    }
+
+    #[test]
+    fn an_empty_body_is_refused() {
+        assert_eq!(
+            Message::decode(&[]),
+            Err(ProtocolError::Message("a message has no kind byte"))
+        );
+    }
+
+    #[test]
+    fn an_unknown_kind_is_refused() {
+        assert_eq!(
+            Message::decode(&[99]),
+            Err(ProtocolError::Message("the message kind is unknown"))
+        );
+    }
+
+    #[test]
+    fn a_newer_hello_version_is_refused() {
+        let newer = VERSION + 1;
+        let body = vec![KIND_HELLO, (newer >> 8) as u8, (newer & 0xff) as u8];
+        assert_eq!(
+            Message::decode(&body),
+            Err(ProtocolError::Version(VERSION + 1)),
+            "the version is refused before the rest of the fields are read"
+        );
+    }
+
+    #[test]
+    fn a_truncated_message_is_refused() {
+        let body = vec![KIND_HELLO, 0];
+        assert!(Message::decode(&body).is_err());
+    }
+
+    #[test]
+    fn extra_bytes_are_refused() {
+        let mut body = hello().encode();
+        body.push(0);
+        assert_eq!(
+            Message::decode(&body),
+            Err(ProtocolError::Message("the message carries extra bytes"))
+        );
+    }
+}

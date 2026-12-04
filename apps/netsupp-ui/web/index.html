@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>نتساپ کلاس — انتخاب نقش</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="brand">
+      <img class="mark" src="logo.png" alt="نشان دانشگاه ملی مهارت">
+      <div class="brand-text">
+        <h1>نتساپ کلاس</h1>
+        <p>دانشگاه ملی مهارت — کرج (شهید بهشتی)</p>
+      </div>
+      <span class="build">نسخهٔ ۲.۰.۰</span>
+    </header>
+
+    <main class="sheet" id="setup">
+      <h2 class="title">این رایانه در کلاس چه نقشی دارد؟</h2>
+      <p class="hint">این انتخاب را یک‌بار انجام می‌دهید؛ از آن پس همین برنامه با همان نقش باز می‌شود.</p>
+
+      <div class="roles" role="radiogroup" aria-labelledby="roles-label" id="roles">
+        <span id="roles-label" hidden>نقش این رایانه</span>
+
+        <label class="role" data-role="teacher">
+          <input type="radio" name="role" value="teacher">
+          <span class="role-body">
+            <span class="role-title">این رایانه معلم است</span>
+            <span class="role-text">کنسول کلاس: فهرست دستگاه‌ها، تصویر زنده، کنترل، فایل، درس و سیاست کلاس.</span>
+          </span>
+          <span class="role-check" aria-hidden="true"></span>
+        </label>
+
+        <label class="role" data-role="student">
+          <input type="radio" name="role" value="student">
+          <span class="role-body">
+            <span class="role-title">این رایانه دانش‌آموز است</span>
+            <span class="role-text">عامل دانش‌آموز در سینی سیستم؛ با کد کلاس به کلاس می‌پیوندد و دستورهای معلم را می‌گیرد.</span>
+          </span>
+          <span class="role-check" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="code" id="code-panel" hidden>
+        <label class="field-label" for="class-code">کد کلاس</label>
+        <input
+          id="class-code"
+          class="field"
+          dir="ltr"
+          type="text"
+          inputmode="latin"
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          maxlength="6"
+          aria-describedby="code-help"
+          placeholder="------">
+        <p class="help" id="code-help">شش کاراکتر لاتین یا رقم؛ همان کدی که معلم روی داشبورد می‌بیند.</p>
+      </div>
+
+      <p class="error" id="form-error" role="alert" hidden></p>
+
+      <div class="actions">
+        <button class="btn primary" id="continue" type="button" disabled>ادامه</button>
+      </div>
+
+      <p class="honest">این گام فقط رابط کاربری است: ثبت‌نام کلاس، تصویر زنده و کنترل در M2 و M3 ساخته می‌شوند و تا آن روز این صفحه هیچ ادعایی دربارهٔ آن‌ها نمی‌کند.</p>
+    </main>
+
+    <section class="sheet" id="done" hidden>
+      <h2 class="title" id="done-title">—</h2>
+      <p class="hint" id="done-text">—</p>
+      <dl class="summary">
+        <div><dt>نقش</dt><dd id="done-role">—</dd></div>
+        <div id="done-code-row"><dt>کد کلاس</dt><dd class="ltr" id="done-code">—</dd></div>
+      </dl>
+      <p class="honest" id="done-where">—</p>
+      <p class="honest" id="done-next">—</p>
+      <div class="actions">
+        <button class="btn" id="change" type="button">تغییر انتخاب</button>
+      </div>
+    </section>
+
+    <section class="console" id="console" hidden>
+      <div class="console-head">
+        <div>
+          <h2 class="title">کنسول کلاس</h2>
+          <p class="hint">دستگاه‌هایی که به کلاس پیوسته‌اند؛ تصویر هر دستگاه یک بار در ثانیه تازه می‌شود.</p>
+        </div>
+        <div class="code-badge">
+          <span>کد کلاس</span>
+          <strong class="ltr" id="class-code-view">——</strong>
+        </div>
+      </div>
+
+      <p class="empty" id="devices-empty">هنوز دستگاهی به کلاس نپیوسته است. کد بالا را به دانش‌آموزها بدهید.</p>
+      <div class="devices" id="devices"></div>
+
+      <p class="honest">تصویر زنده فقط نمایش است (۱ فریم بر ثانیه، ۱۶۰ پیکسل عرض)؛ فرمان، فایل و سیاست در ادامهٔ M3 می‌آیند.</p>
+    </section>
+
+    <footer class="foot">
+      <span>نتساپ کلاس ۲.۰.۰</span>
+      <span class="sep">•</span>
+      <span>رابط فارسی، راست به چپ</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

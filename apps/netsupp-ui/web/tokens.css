@@ -1,0 +1,66 @@
+/* Generated from resources/design-tokens.json — do not edit by hand. */
+:root {
+  --bg: #FFFFFF;
+  --surface: #F8FAFC;
+  --ink: #171717;
+  --muted: #4B5563;
+  --line: #E5E5E5;
+  --accent: #4338CA;
+  --on-accent: #FFFFFF;
+  --success: #15803D;
+  --danger: #B91C1C;
+  --field: #FFFFFF;
+  --font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --font-caption: 12.5px;
+  --font-body: 13px;
+  --font-title: 15px;
+  --font-window: 20px;
+  --font-display: 24px;
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-pill: 999px;
+  --size-control: 36px;
+  --size-touch: 44px;
+  --motion-fast: 120ms;
+  --motion-normal: 180ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+  --bg: #0B0F14;
+  --surface: #111827;
+  --ink: #E5E7EB;
+  --muted: #A3B3C9;
+  --line: #1F2937;
+  --accent: #A5B4FC;
+  --on-accent: #0B0F14;
+  --success: #4ADE80;
+  --danger: #F87171;
+  --field: #0F172A;
+  --font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --font-caption: 12.5px;
+  --font-body: 13px;
+  --font-title: 15px;
+  --font-window: 20px;
+  --font-display: 24px;
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-pill: 999px;
+  --size-control: 36px;
+  --size-touch: 44px;
+  --motion-fast: 120ms;
+  --motion-normal: 180ms;
+  }
+}

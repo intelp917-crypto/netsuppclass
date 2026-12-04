@@ -1,79 +1,69 @@
-//! Persistent device and classroom identities.
+//! A stable device id: 128 bits written as 32 lowercase hex characters.
+//!
+//! The id is derived from the machine itself (see `netsupp-crypto`), so the same
+//! computer keeps the same id across a restart, a reinstall and a Deep Freeze
+//! restore. Every log line, every announcement and every stored record uses this
+//! one type, so no two spellings of the same device can appear.
 
 use std::fmt;
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
-
-use crate::error::CoreError;
-
-/// A 128-bit device identity.
-///
-/// The identity is generated once per installation from the OS CSPRNG and
-/// stored next to the device key pair. It is *not* derived from hardware
-/// serial numbers: hardware can be replaced, virtual machines can be cloned,
-/// and a machine identifier must never be a stable cross-site tracking handle.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// A 128-bit device id, written as 32 lowercase hex characters.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId([u8; 16]);
 
-impl DeviceId {
-    pub const LEN: usize = 16;
-    /// All-zero id, used as "none" in protocols that need an explicit empty slot.
-    pub const ZERO: DeviceId = DeviceId([0u8; 16]);
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum IdError {
+    #[error("a device id is exactly 32 hexadecimal characters, got {0}")]
+    Length(usize),
+    #[error("a device id contains a character that is not hexadecimal")]
+    Digit,
+}
 
-    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+impl DeviceId {
+    pub const BYTES: usize = 16;
+    pub const HEX_LEN: usize = 32;
+
+    pub const fn from_bytes(bytes: [u8; Self::BYTES]) -> Self {
         Self(bytes)
     }
 
-    pub fn generate() -> Result<Self, CoreError> {
-        let mut buf = [0u8; 16];
-        getrandom::fill(&mut buf).map_err(|e| CoreError::Random(e.to_string()))?;
-        // Version/variant bits are not meaningful here, but clearing the high
-        // bit keeps ids printable and avoids signed-64 truncation surprises.
-        buf[0] &= 0x7f;
-        Ok(Self(buf))
-    }
-
-    pub const fn as_bytes(&self) -> &[u8; 16] {
+    pub const fn as_bytes(&self) -> &[u8; Self::BYTES] {
         &self.0
     }
 
-    pub fn is_zero(&self) -> bool {
-        self.0 == [0u8; 16]
+    /// Parse the canonical lowercase hex form written by [`DeviceId::to_hex`].
+    ///
+    /// Uppercase is rejected on purpose: one id must have exactly one spelling,
+    /// otherwise the same device could be stored twice.
+    pub fn parse_hex(text: &str) -> Result<Self, IdError> {
+        if text.len() != Self::HEX_LEN {
+            return Err(IdError::Length(text.len()));
+        }
+        let mut bytes = [0u8; Self::BYTES];
+        for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
+            let high = hex_value(pair[0]).ok_or(IdError::Digit)?;
+            let low = hex_value(pair[1]).ok_or(IdError::Digit)?;
+            bytes[index] = high << 4 | low;
+        }
+        Ok(Self(bytes))
     }
 
     pub fn to_hex(self) -> String {
-        let mut out = String::with_capacity(32);
+        let mut out = String::with_capacity(Self::HEX_LEN);
         for byte in self.0 {
-            out.push(char::from_digit((byte >> 4) as u32, 16).unwrap_or('0'));
-            out.push(char::from_digit((byte & 0x0f) as u32, 16).unwrap_or('0'));
+            out.push(char::from_digit((byte >> 4) as u32, 16).expect("a nibble is a hex digit"));
+            out.push(char::from_digit((byte & 0x0f) as u32, 16).expect("a nibble is a hex digit"));
         }
         out
     }
+}
 
-    /// Short form used in the UI: first 8 hex characters, still unambiguous
-    /// for classroom-sized populations.
-    pub fn short_hex(self) -> String {
-        let full = self.to_hex();
-        full[..8].to_string()
-    }
-
-    pub fn from_hex(text: &str) -> Result<Self, CoreError> {
-        let text = text.trim();
-        if text.len() != 32 {
-            return Err(CoreError::InvalidId(text.to_string()));
-        }
-        let mut bytes = [0u8; 16];
-        for (i, chunk) in text.as_bytes().chunks(2).enumerate() {
-            let hi = (chunk[0] as char)
-                .to_digit(16)
-                .ok_or_else(|| CoreError::InvalidId(text.to_string()))?;
-            let lo = (chunk[1] as char)
-                .to_digit(16)
-                .ok_or_else(|| CoreError::InvalidId(text.to_string()))?;
-            bytes[i] = ((hi << 4) | lo) as u8;
-        }
-        Ok(Self(bytes))
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
     }
 }
 
@@ -85,48 +75,15 @@ impl fmt::Display for DeviceId {
 
 impl fmt::Debug for DeviceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DeviceId({})", self.short_hex())
+        write!(f, "DeviceId({})", self.to_hex())
     }
 }
 
 impl FromStr for DeviceId {
-    type Err = CoreError;
+    type Err = IdError;
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_hex(s)
-    }
-}
-
-/// Classroom identity. Classrooms are local to a teacher console installation,
-/// so a 64-bit random value is ample and keeps records compact.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ClassroomId(u64);
-
-impl ClassroomId {
-    pub fn generate() -> Result<Self, CoreError> {
-        let mut buf = [0u8; 8];
-        getrandom::fill(&mut buf).map_err(|e| CoreError::Random(e.to_string()))?;
-        Ok(Self(u64::from_le_bytes(buf) >> 1))
-    }
-
-    pub const fn from_raw(value: u64) -> Self {
-        Self(value)
-    }
-
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for ClassroomId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl fmt::Debug for ClassroomId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ClassroomId({})", self.0)
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse_hex(text)
     }
 }
 
@@ -135,27 +92,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hex_roundtrip() {
+    fn hex_round_trips() {
         let id = DeviceId::from_bytes([
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba,
-            0xdc, 0xfe,
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
         ]);
-        assert_eq!(id.to_hex(), "0123456789abcdef1032547698badcfe");
-        assert_eq!(DeviceId::from_hex(&id.to_hex()).unwrap(), id);
-        assert_eq!(id.short_hex(), "01234567");
+        let text = id.to_hex();
+        assert_eq!(text, "00112233445566778899aabbccddeeff");
+        assert_eq!(DeviceId::parse_hex(&text), Ok(id));
+        assert_eq!(format!("{id}"), text);
     }
 
     #[test]
-    fn rejects_bad_hex() {
-        assert!(DeviceId::from_hex("zz").is_err());
-        assert!(DeviceId::from_hex("").is_err());
+    fn a_short_id_is_refused() {
+        assert_eq!(DeviceId::parse_hex("00"), Err(IdError::Length(2)));
     }
 
     #[test]
-    fn generated_ids_are_unique_and_non_zero() {
-        let a = DeviceId::generate().unwrap();
-        let b = DeviceId::generate().unwrap();
-        assert_ne!(a, b);
-        assert!(!a.is_zero());
+    fn uppercase_and_non_hex_are_refused() {
+        assert_eq!(
+            DeviceId::parse_hex("00112233445566778899aabbccddeeFF"),
+            Err(IdError::Digit)
+        );
+        assert_eq!(
+            DeviceId::parse_hex("zz112233445566778899aabbccddeeff"),
+            Err(IdError::Digit)
+        );
     }
 }

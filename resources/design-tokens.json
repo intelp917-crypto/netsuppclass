@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "color": {
+    "bg": ["#FFFFFF", "#0B0F14"],
+    "surface": ["#F8FAFC", "#111827"],
+    "ink": ["#171717", "#E5E7EB"],
+    "muted": ["#4B5563", "#A3B3C9"],
+    "line": ["#E5E5E5", "#1F2937"],
+    "accent": ["#4338CA", "#A5B4FC"],
+    "on_accent": ["#FFFFFF", "#0B0F14"],
+    "success": ["#15803D", "#4ADE80"],
+    "danger": ["#B91C1C", "#F87171"],
+    "field": ["#FFFFFF", "#0F172A"]
+  },
+  "font": {
+    "family": "Vazirmatn",
+    "caption": 12.5,
+    "body": 13,
+    "title": 15,
+    "window": 20,
+    "display": 24
+  },
+  "space": {
+    "xs": 4,
+    "s": 8,
+    "m": 12,
+    "l": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "radius": {
+    "s": 6,
+    "m": 10,
+    "pill": 999
+  },
+  "size": {
+    "control": 36,
+    "touch": 44
+  },
+  "motion": {
+    "fast": 120,
+    "normal": 180
+  }
+}

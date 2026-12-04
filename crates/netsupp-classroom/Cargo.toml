@@ -1,0 +1,17 @@
+[package]
+name = "netsupp-classroom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The classroom runtime: the teacher's console and the state a window draws"
+
+[dependencies]
+netsupp-core.workspace = true
+netsupp-protocol.workspace = true
+netsupp-crypto.workspace = true
+netsupp-discovery.workspace = true
+netsupp-store.workspace = true
+netsupp-win.workspace = true
+anyhow.workspace = true
+getrandom.workspace = true

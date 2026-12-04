@@ -1,0 +1,88 @@
+# Protocol — NetSupp 2.0
+
+## One frame
+
+```text
+offset  size  field
+0       4     magic "NS2\0" (0x4E 0x53 0x32 0x00)
+4       2     version, big endian (this build writes and reads 2)
+6       2     body length, big endian, at most 65535
+8       n     body
+```
+
+The body limit in this build is 64 KiB (`netsupp-protocol::frame::MAX_BODY`),
+so a frame that says a larger body is refused before it is buffered. Two
+frames in one TCP stream are read one after another: `Frame::decode` returns
+both the frame and the number of bytes it used.
+
+## Version policy
+
+- A frame that says a version newer than the build speaks is refused with
+  `ProtocolError::Version`, never guessed at, so an old program cannot misread
+  a newer message.
+- Version 2 is the first version of the 2.0 tree; the 1.19 wire format is not
+  read by 2.0.
+- A new message, or a change to an existing one, is a protocol change: the
+  version moves and `docs/STATUS.md` records which version carries it.
+
+## Messages
+
+Version 2 so far:
+
+| kind | message | body |
+|---|---|---|
+| 1 | `Ping { nonce }` | `u8 kind`, `u64 nonce`, big endian |
+| 2 | `Pong { nonce }` | `u8 kind`, `u64 nonce`, big endian |
+| 10 | `Hello { version, device, name, code }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64), `u8 code length` + code (0 or 6) |
+| 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
+| 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
+| 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
+
+The hello carries the class code only on the first join. A student whose
+computer is already in the console's database sends an empty code, and the
+console accepts it only if the stored device is authorized.
+
+The thumbnail is deliberately plain RGB, not JPEG: one frame has to fit the
+64 KiB body limit, so the student samples the screen to 160 × 90 (43,200
+bytes) and sends it once a second. The size is implied by the two dimensions,
+so a thumbnail whose byte count disagrees with its own header is refused. A
+JPEG encoder is a bandwidth decision for the local-network milestone, where
+more than one student is on the wire.
+
+Every later message (command, file chunk, policy, lesson) is added
+with its own test and its own row in this table, in the milestone that builds
+it. `docs/STATUS.md` lists what exists today.
+
+## Ports
+
+| port | protocol | who listens |
+|---|---|---|
+| 47821 | UDP discovery | the teacher's console |
+| 47822 | TCP frames | the teacher's console |
+| 47830 | HTTP (reserved) | nothing yet |
+
+In M2 the console binds discovery and control on **loopback** only, so the
+Windows Firewall is never opened by a test. Binding every address is a
+separate decision with its own firewall rule, recorded in `docs/SECURITY.md`.
+
+## Security of the class code
+
+M2 compares the six-character code as text. That is enough to keep a student
+in the wrong room out, and it is not enough against a program that reads the
+network: the code crosses the socket unencrypted and the hello is not signed.
+The security milestone pins the teacher's public key at enrollment and signs
+the hello; until `docs/STATUS.md` says that row is ✅, this paragraph is the
+honest description.
+
+## Discovery packet (separate from the frame)
+
+Discovery uses one UDP datagram of its own, because it must be read by a
+program that does not yet know who is calling:
+
+```text
+magic "NS2D" (4) | device id (16) | control port (2) | role (1) | name length (1) | name (<=64, UTF-8)
+```
+
+The role byte is 0 when the computer has not chosen a role yet, 1 for the
+teacher and 2 for the student. A peer that stops announcing for 20 seconds is
+gone from the table.

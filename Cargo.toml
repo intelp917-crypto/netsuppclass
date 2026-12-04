@@ -3,42 +3,56 @@ resolver = "3"
 members = [
     "crates/netsupp-core",
     "crates/netsupp-protocol",
-    "crates/netsupp-security",
+    "crates/netsupp-crypto",
     "crates/netsupp-discovery",
-    "crates/netsupp-network",
-    "crates/netsupp-storage",
+    "crates/netsupp-net",
+    "crates/netsupp-store",
     "crates/netsupp-audit",
-    "crates/netsupp-windows-compat",
-    "crates/netsupp-localization",
-    "apps/netsupp-agent",
-    "apps/netsupp-console",
-    "apps/netsupp-setup",
+    "crates/netsupp-win",
+    "crates/netsupp-design-tokens",
+    "crates/netsupp-classroom",
+    "apps/netsupp",
+    "apps/netsupp-ui",
 ]
-# The kernel driver is a *separate* cargo workspace: it needs the WDK and cannot
-# be built with a plain MSVC Rust toolchain. See drivers/README.md.
-exclude = ["drivers/netsupp-driver"]
 
 [workspace.package]
-version = "1.19.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.85"
-authors = ["Siamak Roitvand Ghiasvand"]
+authors = ["Siamak Royatvand Ghiasvand"]
 license = "LicenseRef-Proprietary-Institutional"
 
 [workspace.dependencies]
 netsupp-core = { path = "crates/netsupp-core" }
 netsupp-protocol = { path = "crates/netsupp-protocol" }
-netsupp-security = { path = "crates/netsupp-security" }
+netsupp-crypto = { path = "crates/netsupp-crypto" }
 netsupp-discovery = { path = "crates/netsupp-discovery" }
-netsupp-network = { path = "crates/netsupp-network" }
-netsupp-storage = { path = "crates/netsupp-storage" }
+netsupp-net = { path = "crates/netsupp-net" }
+netsupp-store = { path = "crates/netsupp-store" }
 netsupp-audit = { path = "crates/netsupp-audit" }
-netsupp-windows-compat = { path = "crates/netsupp-windows-compat" }
-netsupp-localization = { path = "crates/netsupp-localization" }
+netsupp-win = { path = "crates/netsupp-win" }
+netsupp-classroom = { path = "crates/netsupp-classroom" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sha2 = "0.10"
+rusqlite = { version = "0.41", features = ["bundled"] }
+ed25519-dalek = "3"
+getrandom = "0.2"
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
-# Performance profile: this product ships as a small native binary and must run
-# on 2 GB / dual-core lab machines, so we pay the (one-time) link cost for a
-# single optimized codegen unit and strip symbols.
+# The product runs on 2 GB / dual-core lab machines, so the release build pays
+# the one-time link cost for one optimized codegen unit and strips symbols.
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -48,16 +62,11 @@ strip = "symbols"
 debug = false
 incremental = false
 
-[profile.release.package."*"]
-opt-level = 3
-
-# Benchmarks / heavy diagnostics get a fast-to-build profile.
 [profile.bench]
 inherits = "release"
 lto = "thin"
 codegen-units = 4
 
 [profile.dev]
-# Keep debug builds usable on low-end dev machines.
 debug = 1
 incremental = true

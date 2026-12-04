@@ -1,73 +1,132 @@
-// Capture the teacher console at a fixed size, for the README gallery.
+// Screenshot a page the way Edge/WebView2 draws it, and fail when the page
+// logged an error. It drives the browser over the DevTools protocol, so it
+// works with the headless browser started by tools/ui-shot.sh.
 //
-// Why this exists: the console page is drawn by a browser engine, and the
-// documentation needs a full-size, crisp PNG of each view. A headless browser
-// started with `--screenshot` is unreliable on a machine that already runs Edge
-// (the flag is handed to the running instance and no file appears), so this
-// script drives the browser over the DevTools protocol instead: set the
-// viewport, open `/?view=<name>`, wait for the live state to arrive over SSE,
-// then capture.
-//
-// Usage (Edge must already be listening on the debugging port):
-//   node tools/screenshot.mjs <url> <out.png> [width] [height] [waitMs]
-//
-// Start the browser with:
-//   msedge --headless=new --remote-debugging-port=9222 --user-data-dir=<tmp>
+// node tools/screenshot.mjs --port 9222 --url <url> --out <png> [--eval <js>] [--wait 400]
 
 import { writeFile } from 'node:fs/promises';
 
-const [, , url, out, width = '1800', height = '1240', waitMs = '2600'] = process.argv;
-if (!url || !out) {
-  console.error('usage: node tools/screenshot.mjs <url> <out.png> [width] [height] [waitMs]');
+function argument(name, fallback) {
+  const at = process.argv.indexOf(`--${name}`);
+  return at === -1 ? fallback : process.argv[at + 1];
+}
+
+const port = Number(argument('port', '9222'));
+const url = argument('url', '');
+const out = argument('out', '.tmp/ui.png');
+const out2 = argument('out2', '');
+const evaluate = argument('eval', '');
+const wait = Number(argument('wait', '500'));
+const width = Number(argument('width', '1440'));
+const height = Number(argument('height', '900'));
+const scheme = argument('scheme', 'light');
+
+if (!out) {
+  console.error('usage: node tools/screenshot.mjs --port 9222 [--url <url>] --out <png> [--eval <js>]');
   process.exit(2);
 }
-const endpoint = process.env.CDP_ENDPOINT || 'http://127.0.0.1:9222';
 
-const list = await (await fetch(`${endpoint}/json/list`)).json();
-const page = list.find((target) => target.type === 'page');
-if (!page) {
-  console.error('no page target on the debugging port');
-  process.exit(3);
+const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+const target = targets.find((item) => item.type === 'page');
+if (!target) {
+  console.error('no page target; is the browser running?');
+  process.exit(2);
 }
 
-const socket = new WebSocket(page.webSocketDebuggerUrl);
-let sequence = 1;
+const socket = new WebSocket(target.webSocketDebuggerUrl);
 const pending = new Map();
+const errors = [];
+let nextId = 1;
+
+function send(method, params = {}) {
+  const id = nextId++;
+  socket.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
 
 socket.addEventListener('message', (event) => {
   const message = JSON.parse(event.data);
-  const resolve = pending.get(message.id);
-  if (resolve) {
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id);
     pending.delete(message.id);
-    resolve(message);
+    if (message.error) {
+      reject(new Error(`${message.error.message}`));
+    } else {
+      resolve(message.result);
+    }
+    return;
+  }
+  if (message.method === 'Runtime.exceptionThrown') {
+    errors.push(`exception: ${message.params.exceptionDetails?.exception?.description ?? 'unknown'}`);
+  }
+  if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+    errors.push(`console: ${message.params.args.map((arg) => arg.value ?? arg.description).join(' ')}`);
+  }
+  if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
+    errors.push(`log: ${message.params.entry.text}`);
   }
 });
 
-function send(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = sequence++;
-    pending.set(id, (message) => {
-      if (message.error) reject(new Error(`${method}: ${message.error.message}`));
-      else resolve(message.result);
-    });
-    socket.send(JSON.stringify({ id, method, params }));
+await new Promise((resolve, reject) => {
+  socket.addEventListener('open', resolve, { once: true });
+  socket.addEventListener('error', () => reject(new Error('could not connect to the browser')), {
+    once: true,
   });
-}
+});
 
-await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
+const loaded = new Promise((resolve) => {
+  const done = (event) => {
+    if (JSON.parse(event.data).method === 'Page.loadEventFired') {
+      socket.removeEventListener('message', done);
+      resolve();
+    }
+  };
+  socket.addEventListener('message', done);
+  setTimeout(resolve, 15000);
+});
 
 await send('Page.enable');
+await send('Runtime.enable');
+await send('Log.enable');
 await send('Emulation.setDeviceMetricsOverride', {
-  width: Number(width),
-  height: Number(height),
+  width,
+  height,
   deviceScaleFactor: 1,
   mobile: false,
 });
-// A fresh profile has no saved theme, so the page opens its light sheet.
-await send('Page.navigate', { url });
-await new Promise((resolve) => setTimeout(resolve, Number(waitMs)));
+await send('Emulation.setEmulatedMedia', {
+  features: [{ name: 'prefers-color-scheme', value: scheme }],
+});
+if (url) {
+  await send('Page.navigate', { url });
+  await loaded;
+}
 
-const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-await writeFile(out, Buffer.from(shot.data, 'base64'));
+async function capture(path) {
+  const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+  await writeFile(path, Buffer.from(shot.data, 'base64'));
+  console.log(`wrote ${path}`);
+}
+
+await new Promise((resolve) => setTimeout(resolve, wait));
+await capture(out);
+
+if (evaluate) {
+  await send('Runtime.evaluate', { expression: evaluate, awaitPromise: true });
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  await capture(out2 || out);
+}
+
+
+const title = await send('Runtime.evaluate', { expression: 'document.title', returnByValue: true });
+console.log(`title: ${title.result.value}`);
+if (errors.length > 0) {
+  console.error(`page errors (${errors.length}):`);
+  for (const error of errors) {
+    console.error(`  ${error}`);
+  }
+  socket.close();
+  process.exit(1);
+}
+console.log('page errors: 0');
 socket.close();
-console.log(`${out} ${width}x${height}`);

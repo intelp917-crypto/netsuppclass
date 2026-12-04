@@ -1,0 +1,312 @@
+//! Where the program keeps what it must remember between two starts.
+//!
+//! SQLite is the real store: one file, write-ahead logging, a versioned
+//! schema (`PRAGMA user_version`) and a test that closes and reopens the file.
+//! `MemoryStore` stays because the tests of the other crates need a store
+//! that touches no disk; it says in its own documentation that it forgets
+//! everything when the process ends.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+use thiserror::Error;
+
+pub const SCHEMA_VERSION: i64 = 1;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("the stored value for {0} is damaged")]
+    Poisoned(String),
+    #[error("the database could not be read or written: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+pub trait Store: Send + Sync {
+    fn put(&self, key: &str, value: &str) -> Result<(), StoreError>;
+    fn get(&self, key: &str) -> Result<Option<String>, StoreError>;
+    fn remove(&self, key: &str) -> Result<Option<String>, StoreError>;
+}
+
+/// One classroom device, as the teacher's console remembers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRecord {
+    pub device_id: String,
+    pub name: String,
+    pub role: String,
+    pub authorized: bool,
+    pub last_seen_ms: i64,
+}
+
+pub trait Devices: Send + Sync {
+    fn upsert_device(&self, record: &DeviceRecord) -> Result<(), StoreError>;
+    fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>, StoreError>;
+    fn devices(&self) -> Result<Vec<DeviceRecord>, StoreError>;
+    fn touch(&self, device_id: &str, unix_ms: i64) -> Result<(), StoreError>;
+}
+
+/// A store that lives only as long as the process. It is what the tests of
+/// the other crates use; it writes nothing to disk and forgets everything.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    values: Mutex<HashMap<String, String>>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Store for MemoryStore {
+    fn put(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| StoreError::Poisoned(key.to_string()))?;
+        values.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let values = self
+            .values
+            .lock()
+            .map_err(|_| StoreError::Poisoned(key.to_string()))?;
+        Ok(values.get(key).cloned())
+    }
+
+    fn remove(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| StoreError::Poisoned(key.to_string()))?;
+        Ok(values.remove(key))
+    }
+}
+
+/// The SQLite file the program actually uses.
+#[derive(Debug)]
+pub struct SqliteStore {
+    connection: Mutex<Connection>,
+}
+
+impl SqliteStore {
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let connection = Connection::open(path)?;
+        connection.pragma_update(None, "journal_mode", "wal")?;
+        connection.pragma_update(None, "synchronous", "normal")?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS kv (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS devices (
+                device_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                authorized INTEGER NOT NULL,
+                last_seen_ms INTEGER NOT NULL
+             );",
+        )?;
+        // The schema version is checked, so a newer file is refused instead
+        // of being read with the wrong shape.
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(rusqlite::Error::InvalidQuery.into());
+        }
+        connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn connection(&self, at: &str) -> Result<std::sync::MutexGuard<'_, Connection>, StoreError> {
+        self.connection
+            .lock()
+            .map_err(|_| StoreError::Poisoned(at.to_string()))
+    }
+}
+
+impl Store for SqliteStore {
+    fn put(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        let connection = self.connection(key)?;
+        connection.execute(
+            "INSERT INTO kv (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )?;
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let connection = self.connection(key)?;
+        let mut statement = connection.prepare("SELECT value FROM kv WHERE key = ?1")?;
+        let mut rows = statement.query([key])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn remove(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let previous = self.get(key)?;
+        if previous.is_some() {
+            let connection = self.connection(key)?;
+            connection.execute("DELETE FROM kv WHERE key = ?1", [key])?;
+        }
+        Ok(previous)
+    }
+}
+
+impl Devices for SqliteStore {
+    fn upsert_device(&self, record: &DeviceRecord) -> Result<(), StoreError> {
+        let connection = self.connection(&record.device_id)?;
+        connection.execute(
+            "INSERT INTO devices (device_id, name, role, authorized, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(device_id) DO UPDATE SET
+                name = excluded.name,
+                role = excluded.role,
+                authorized = excluded.authorized,
+                last_seen_ms = excluded.last_seen_ms",
+            (
+                &record.device_id,
+                &record.name,
+                &record.role,
+                i64::from(record.authorized),
+                record.last_seen_ms,
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>, StoreError> {
+        let connection = self.connection(device_id)?;
+        let mut statement = connection.prepare(
+            "SELECT device_id, name, role, authorized, last_seen_ms
+             FROM devices WHERE device_id = ?1",
+        )?;
+        let mut rows = statement.query([device_id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(DeviceRecord {
+                device_id: row.get(0)?,
+                name: row.get(1)?,
+                role: row.get(2)?,
+                authorized: row.get::<_, i64>(3)? != 0,
+                last_seen_ms: row.get(4)?,
+            })),
+            None => Ok(None),
+        }
+    }
+
+    fn devices(&self) -> Result<Vec<DeviceRecord>, StoreError> {
+        let connection = self.connection("devices")?;
+        let mut statement = connection.prepare(
+            "SELECT device_id, name, role, authorized, last_seen_ms
+             FROM devices ORDER BY name, device_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(DeviceRecord {
+                device_id: row.get(0)?,
+                name: row.get(1)?,
+                role: row.get(2)?,
+                authorized: row.get::<_, i64>(3)? != 0,
+                last_seen_ms: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn touch(&self, device_id: &str, unix_ms: i64) -> Result<(), StoreError> {
+        let connection = self.connection(device_id)?;
+        connection.execute(
+            "UPDATE devices SET last_seen_ms = ?2 WHERE device_id = ?1",
+            (device_id, unix_ms),
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "netsupp-store-{}-{unique}-{name}.db",
+            std::process::id()
+        ))
+    }
+
+    fn record(id: &str, authorized: bool) -> DeviceRecord {
+        DeviceRecord {
+            device_id: id.to_string(),
+            name: "کلاس ۱۰۲".to_string(),
+            role: "student".to_string(),
+            authorized,
+            last_seen_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_setting_survives_closing_the_file() {
+        let path = temp_path("kv");
+        {
+            let store = SqliteStore::open(&path).expect("a writable folder");
+            store.put("class_code", "ABC123").expect("a writable file");
+            assert_eq!(
+                store.get("class_code").expect("a readable file"),
+                Some("ABC123".to_string())
+            );
+        }
+        let store = SqliteStore::open(&path).expect("the same file");
+        assert_eq!(
+            store.get("class_code").expect("a readable file"),
+            Some("ABC123".to_string())
+        );
+    }
+
+    #[test]
+    fn a_device_survives_and_is_updated() {
+        let path = temp_path("devices");
+        let store = SqliteStore::open(&path).expect("a writable folder");
+        store.upsert_device(&record("ab", false)).expect("a device");
+        store.upsert_device(&record("ab", true)).expect("a device");
+        let devices = store.devices().expect("a device list");
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].authorized);
+        store.touch("ab", 77).expect("a device");
+        assert_eq!(
+            store
+                .device("ab")
+                .expect("a device")
+                .map(|d| d.last_seen_ms),
+            Some(77)
+        );
+    }
+
+    #[test]
+    fn a_missing_device_is_none() {
+        let path = temp_path("missing");
+        let store = SqliteStore::open(&path).expect("a writable folder");
+        assert_eq!(store.device("nope").expect("a readable file"), None);
+        assert!(store.devices().expect("a readable file").is_empty());
+    }
+
+    #[test]
+    fn the_schema_version_is_one() {
+        let path = temp_path("schema");
+        let store = SqliteStore::open(&path).expect("a writable folder");
+        let connection = store.connection("schema").expect("a readable file");
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("a version");
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+}

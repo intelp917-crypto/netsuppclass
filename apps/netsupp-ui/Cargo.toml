@@ -1,0 +1,22 @@
+[package]
+name = "netsupp-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Persian right-to-left window of NetSupp Classroom"
+
+[[bin]]
+name = "netsupp-ui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+netsupp-core.workspace = true
+netsupp-classroom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tauri = { version = "2", features = [] }

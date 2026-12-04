@@ -22,6 +22,9 @@ Thumbs.db
 desktop.ini
 *.log
 
+# Tauri's generated schemas (rebuilt by every build)
+/apps/netsupp-ui/gen/
+
 # Built installers (rebuild with installers/build-setup.ps1)
 /dist/
 
