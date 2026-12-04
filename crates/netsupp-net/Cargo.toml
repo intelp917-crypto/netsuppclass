@@ -1,0 +1,12 @@
+[package]
+name = "netsupp-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The state of one peer connection: hello, ready, closed"
+
+[dependencies]
+netsupp-core.workspace = true
+netsupp-protocol.workspace = true
+thiserror.workspace = true

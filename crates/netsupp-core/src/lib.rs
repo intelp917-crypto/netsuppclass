@@ -1,22 +1,15 @@
-//! Shared foundations for the NetSupp classroom platform.
+//! Shared vocabulary of NetSupp Classroom: device ids, settings, the build number
+//! and the Persian text helpers the interface needs.
 //!
-//! This crate intentionally has no Windows dependency: it defines the value
-//! types, configuration model, Jalali calendar maths and Persian formatting
-//! helpers used by both the teacher console and the student agent, so that the
-//! same semantics (device identity, time, digits, dates) are guaranteed on both
-//! sides of the wire.
+//! This crate has no Windows dependency and no I/O of its own. Everything that
+//! touches the machine lives in `netsupp-win`, the wire format in
+//! `netsupp-protocol`, the database in `netsupp-store` and the file transfers in
+//! their own crates, so this one stays testable on any host.
 
 pub mod config;
-pub mod error;
-pub mod files;
+pub mod fa;
 pub mod ids;
-pub mod jalali;
-pub mod persian;
-pub mod platform;
 pub mod version;
-pub mod zip;
 
-pub use error::{CoreError, Result};
-pub use ids::{ClassroomId, DeviceId};
-pub use platform::{Capability, CompatProfile, OsInfo};
-pub use version::BuildInfo;
+pub use config::{Role, Settings};
+pub use ids::DeviceId;

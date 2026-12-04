@@ -1,0 +1,20 @@
+[package]
+name = "netsupp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "NetSupp Classroom 2.0 — one program for the teacher's console and the student's agent"
+
+[[bin]]
+name = "netsupp"
+path = "src/main.rs"
+
+[dependencies]
+netsupp-core.workspace = true
+netsupp-audit.workspace = true
+netsupp-win.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

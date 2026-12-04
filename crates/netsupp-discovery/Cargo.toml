@@ -2,13 +2,10 @@
 name = "netsupp-discovery"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Who is in the room: the announcement packet and the peer table"
 
 [dependencies]
-if-addrs = "0.15.0"
-netsupp-core = { path = "../netsupp-core" }
-netsupp-protocol = { path = "../netsupp-protocol" }
-postcard = "1.2.0"
-serde = "1.0.229"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "net", "time", "sync", "macros"] }
-tracing = "0.1.44"
+netsupp-core.workspace = true
+thiserror.workspace = true

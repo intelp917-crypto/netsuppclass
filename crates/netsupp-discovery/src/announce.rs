@@ -1,224 +1,166 @@
-//! UDP announcer for the student agent.
+//! The announcement one computer broadcasts so the others can find it without
+//! typing an address.
 //!
-//! One socket bound to [`crate::AGENT_DISCOVERY_PORT`] does four things:
-//! * listens for probes and answers them immediately with a unicast announcement
-//!   (so the console sees a device within milliseconds of opening);
-//! * announces periodically to broadcast and multicast;
-//! * announces to the loopback address so a console on the *same* computer (a
-//!   very common lab arrangement) works even when the NIC filters broadcast;
-//! * forwards announcements to configured relay endpoints for cross-subnet
-//!   discovery.
-//!
-//! The task never blocks the caller and stops cleanly when the returned handle is
-//! aborted. Failures are logged and retried; a missing network interface is never
-//! fatal.
+//! The packet is small and fixed: `NS2D`, the device id, the control port, the
+//! optional role and a short display name, so every datagram fits in one UDP
+//! packet and a reader never buffers more than it agreed to.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
-use netsupp_core::platform::OsInfo;
-use netsupp_core::DeviceId;
-use tokio::net::UdpSocket;
-use tokio::task::JoinHandle;
+use netsupp_core::{DeviceId, Role};
+use thiserror::Error;
 
-use crate::packets::{self, AnnouncePacket, PacketKind};
-use crate::Jitter;
+pub const MAGIC: [u8; 4] = *b"NS2D";
+pub const DISCOVERY_PORT: u16 = 47821;
 
-#[derive(Debug, Clone)]
-pub struct Announcement {
-    pub device_id: DeviceId,
+/// A peer that stops announcing for this long is gone from the table.
+pub const ANNOUNCE_TTL: Duration = Duration::from_secs(20);
+
+/// The largest display name (bytes, not characters) one packet carries.
+pub const MAX_NAME: usize = 64;
+
+const ROLE_NONE: u8 = 0;
+const ROLE_TEACHER: u8 = 1;
+const ROLE_STUDENT: u8 = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Announce {
+    pub device: DeviceId,
+    pub control_port: u16,
+    /// `None` until the computer chose its role on its first run.
+    pub role: Option<Role>,
     pub display_name: String,
-    pub os: OsInfo,
-    pub agent_version: String,
-    pub build_number: String,
-    pub session_port: u16,
-    pub enrolled: bool,
-    pub capabilities: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct AnnouncerConfig {
-    /// Port this agent listens on for probes (default 47824).
-    pub listen_port: u16,
-    /// Port the console listens on for announcements (default 47823).
-    pub console_port: u16,
-    pub interval: Duration,
-    pub multicast_group: Ipv4Addr,
-    pub use_broadcast: bool,
-    pub use_multicast: bool,
-    /// Announce to 127.0.0.1 as well (console on the same PC).
-    pub use_loopback: bool,
-    pub relay_endpoints: Vec<SocketAddr>,
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum DiscoveryError {
+    #[error("the announcement is shorter than its fixed part")]
+    Truncated,
+    #[error("the announcement does not start with the NetSupp discovery magic")]
+    Magic,
+    #[error("the display name is over the {MAX_NAME}-byte limit")]
+    TooLong,
+    #[error("the display name is not valid UTF-8")]
+    Utf8,
+    #[error("the role byte {0} is unknown")]
+    Role(u8),
 }
 
-impl Default for AnnouncerConfig {
-    fn default() -> Self {
-        Self {
-            listen_port: crate::AGENT_DISCOVERY_PORT,
-            console_port: crate::CONSOLE_DISCOVERY_PORT,
-            interval: Duration::from_secs(15),
-            multicast_group: "239.255.42.42".parse().unwrap(),
-            use_broadcast: true,
-            use_multicast: true,
-            use_loopback: true,
-            relay_endpoints: Vec::new(),
+impl Announce {
+    pub fn encode(&self) -> Result<Vec<u8>, DiscoveryError> {
+        if self.display_name.len() > MAX_NAME {
+            return Err(DiscoveryError::TooLong);
         }
+        let mut out = Vec::with_capacity(4 + DeviceId::BYTES + 2 + 1 + 1 + self.display_name.len());
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(self.device.as_bytes());
+        out.extend_from_slice(&self.control_port.to_be_bytes());
+        out.push(match self.role {
+            None => ROLE_NONE,
+            Some(Role::Teacher) => ROLE_TEACHER,
+            Some(Role::Student) => ROLE_STUDENT,
+        });
+        out.push(self.display_name.len() as u8);
+        out.extend_from_slice(self.display_name.as_bytes());
+        Ok(out)
     }
-}
 
-/// Build the wire packet from the live announcement payload.
-fn build_packet(cfg: &Announcement, jitter: &mut Jitter, relayed: bool) -> AnnouncePacket {
-    let mut nonce = [0u8; 8];
-    nonce.copy_from_slice(&jitter.next_u64().to_le_bytes());
-    AnnouncePacket {
-        version: packets::PACKET_VERSION,
-        kind: PacketKind::Announce,
-        device_id: cfg.device_id,
-        display_name: cfg.display_name.clone(),
-        os: cfg.os.clone(),
-        agent_version: cfg.agent_version.clone(),
-        build_number: cfg.build_number.clone(),
-        session_port: cfg.session_port,
-        enrolled: cfg.enrolled,
-        capabilities: cfg.capabilities.clone(),
-        nonce,
-        ts_unix: netsupp_core::jalali::unix_seconds_now(),
-        relayed,
-    }
-}
-
-pub fn spawn_announcer(
-    config: AnnouncerConfig,
-    announcement: Announcement,
-) -> std::io::Result<JoinHandle<()>> {
-    let socket = bind_listener(config.listen_port)?;
-    if config.use_multicast {
-        // Join on every IPv4 interface; a failure on one interface (e.g. VPN
-        // adapters without multicast) must not prevent discovery on the others.
-        for iface in crate::list_interfaces() {
-            if let Some(ip) = iface.primary_ipv4() {
-                if let Err(err) = socket.join_multicast_v4(config.multicast_group, ip) {
-                    tracing::debug!(%ip, %err, "could not join the multicast group");
-                }
-            }
+    pub fn decode(input: &[u8]) -> Result<Self, DiscoveryError> {
+        const FIXED: usize = 4 + DeviceId::BYTES + 2 + 1 + 1;
+        if input.len() < FIXED {
+            return Err(DiscoveryError::Truncated);
         }
-        // Also join on the wildcard interface as a fallback for adapters that
-        // report no address yet (common while DHCP is still negotiating).
-        if let Err(err) = socket.join_multicast_v4(config.multicast_group, Ipv4Addr::UNSPECIFIED) {
-            tracing::debug!(%err, "could not join the multicast group on the default interface");
+        if input[0..4] != MAGIC {
+            return Err(DiscoveryError::Magic);
         }
-    }
-
-    let config = Arc::new(config);
-    let announcement = Arc::new(announcement);
-
-    Ok(tokio::spawn(async move {
-        let mut jitter = Jitter::from_device(announcement.device_id);
-        let mut next_announce = tokio::time::Instant::now();
-        let mut buf = [0u8; 1500];
-
-        loop {
-            let sleep = next_announce.saturating_duration_since(tokio::time::Instant::now());
-            tokio::select! {
-                _ = tokio::time::sleep(sleep) => {
-                    send_all(&socket, &config, &announcement, &mut jitter).await;
-                    next_announce = tokio::time::Instant::now() + jitter.apply(config.interval);
-                }
-                received = socket.recv_from(&mut buf) => {
-                    match received {
-                        Ok((len, from)) => {
-                            if let Some(packet) = packets::decode(&buf[..len]) {
-                                if packet.kind == PacketKind::Probe {
-                                    // Answer the probe immediately with a unicast
-                                    // announcement: this is what makes a console
-                                    // populate its list within one RTT.
-                                    let reply = build_packet(&announcement, &mut jitter, false);
-                                    let bytes = packets::encode(&reply);
-                                    let target = SocketAddr::new(from.ip(), config.console_port);
-                                    let _ = socket.send_to(&bytes, target).await;
-                                    // Re-announce on the normal channels shortly, so
-                                    // other consoles benefit too.
-                                    next_announce = tokio::time::Instant::now()
-                                        + Duration::from_millis(400);
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            tracing::debug!(%err, "discovery packet receive error");
-                            tokio::time::sleep(Duration::from_millis(500)).await;
-                        }
-                    }
-                }
-            }
+        let mut device = [0u8; DeviceId::BYTES];
+        device.copy_from_slice(&input[4..4 + DeviceId::BYTES]);
+        let port_at = 4 + DeviceId::BYTES;
+        let control_port = u16::from_be_bytes([input[port_at], input[port_at + 1]]);
+        let role_at = port_at + 2;
+        let role = match input[role_at] {
+            ROLE_NONE => None,
+            ROLE_TEACHER => Some(Role::Teacher),
+            ROLE_STUDENT => Some(Role::Student),
+            other => return Err(DiscoveryError::Role(other)),
+        };
+        let len_at = role_at + 1;
+        let name_len = input[len_at] as usize;
+        if name_len > MAX_NAME {
+            return Err(DiscoveryError::TooLong);
         }
-    }))
-}
-
-async fn send_all(
-    socket: &UdpSocket,
-    config: &AnnouncerConfig,
-    announcement: &Announcement,
-    jitter: &mut Jitter,
-) {
-    let packet = build_packet(announcement, jitter, false);
-    let bytes = packets::encode(&packet);
-    if bytes.is_empty() {
-        tracing::warn!("the announcement packet could not be encrypted");
-        return;
+        let name_end = len_at + 1 + name_len;
+        if input.len() < name_end {
+            return Err(DiscoveryError::Truncated);
+        }
+        let display_name = std::str::from_utf8(&input[len_at + 1..name_end])
+            .map_err(|_| DiscoveryError::Utf8)?
+            .to_string();
+        Ok(Self {
+            device: DeviceId::from_bytes(device),
+            control_port,
+            role,
+            display_name,
+        })
     }
-
-    if config.use_broadcast {
-        let _ = socket
-            .send_to(&bytes, crate::broadcast_target(config.console_port))
-            .await;
-    }
-    if config.use_multicast {
-        let _ = socket
-            .send_to(
-                &bytes,
-                crate::multicast_target(config.multicast_group, config.console_port),
-            )
-            .await;
-    }
-    if config.use_loopback {
-        let _ = socket
-            .send_to(&bytes, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), config.console_port))
-            .await;
-    }
-    for relay in &config.relay_endpoints {
-        let _ = socket.send_to(&bytes, *relay).await;
-    }
-}
-
-fn bind_listener(port: u16) -> std::io::Result<UdpSocket> {
-    let socket = std::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port))?;
-    socket.set_broadcast(true)?;
-    socket.set_nonblocking(true)?;
-    UdpSocket::from_std(socket)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn packet() -> Announce {
+        Announce {
+            device: DeviceId::from_bytes([3u8; 16]),
+            control_port: 47822,
+            role: Some(Role::Student),
+            display_name: "کلاس ۱۰۲".to_string(),
+        }
+    }
+
     #[test]
-    fn builds_valid_packets() {
-        let announcement = Announcement {
-            device_id: DeviceId::from_bytes([1u8; 16]),
-            display_name: "LAB-01".into(),
-            os: OsInfo::default(),
-            agent_version: "0.2.0".into(),
-            build_number: "20261125.1".into(),
-            session_port: 47824,
-            enrolled: false,
-            capabilities: vec!["gdi_screen_capture".into()],
-        };
-        let mut jitter = Jitter::new(7);
-        let packet = build_packet(&announcement, &mut jitter, false);
-        let decoded = packets::decode(&packets::encode(&packet)).expect("decodable");
-        assert_eq!(decoded.device_id, announcement.device_id);
-        assert_eq!(decoded.session_port, 47824);
-        assert_eq!(decoded.kind, PacketKind::Announce);
+    fn a_packet_round_trips() {
+        let packet = packet();
+        let bytes = packet.encode().expect("a short name");
+        assert_eq!(&bytes[0..4], b"NS2D");
+        assert_eq!(Announce::decode(&bytes), Ok(packet));
+    }
+
+    #[test]
+    fn the_role_may_be_unknown() {
+        let mut packet = packet();
+        packet.role = None;
+        let bytes = packet.encode().expect("a short name");
+        assert_eq!(Announce::decode(&bytes).map(|ann| ann.role), Ok(None));
+    }
+
+    #[test]
+    fn a_foreign_packet_is_refused() {
+        let mut bytes = packet().encode().expect("a short name");
+        bytes[0] = b'X';
+        assert_eq!(Announce::decode(&bytes), Err(DiscoveryError::Magic));
+    }
+
+    #[test]
+    fn a_short_packet_is_refused() {
+        assert_eq!(Announce::decode(&[]), Err(DiscoveryError::Truncated));
+        assert_eq!(
+            Announce::decode(b"NS2Dshort"),
+            Err(DiscoveryError::Truncated)
+        );
+    }
+
+    #[test]
+    fn an_unknown_role_is_refused() {
+        let mut bytes = packet().encode().expect("a short name");
+        bytes[4 + DeviceId::BYTES + 2] = 9;
+        assert_eq!(Announce::decode(&bytes), Err(DiscoveryError::Role(9)));
+    }
+
+    #[test]
+    fn a_name_over_the_limit_is_refused() {
+        let mut packet = packet();
+        packet.display_name = "x".repeat(MAX_NAME + 1);
+        assert_eq!(packet.encode(), Err(DiscoveryError::TooLong));
     }
 }

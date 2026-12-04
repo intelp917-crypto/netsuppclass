@@ -1,0 +1,10 @@
+[package]
+name = "netsupp-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The key-value store the program keeps its state in"
+
+[dependencies]
+thiserror.workspace = true
