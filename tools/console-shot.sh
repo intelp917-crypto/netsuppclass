@@ -87,7 +87,7 @@ echo "console-shot: class code $code"
 
 # The tray icon belongs to the student's desktop; a script stops the agent
 # with a kill and would leave a dead icon, so this run keeps it away.
-NETSUPP_NO_TRAY=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -129,6 +129,20 @@ cmp -s "$DIR/lesson.txt" "$DIR/agent/received/lesson.txt" || {
 }
 echo "console-shot: the student received the same bytes"
 
+# One lesson, through the window command the button calls; the check is on
+# the file the student wrote and on the answer the console read back.
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/lesson.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('lesson_to_online', { title: 'تمرین ۳', text: 'این درس با یک فرمان به همهٔ دانش‌آموزان آنلاین رفت.' })"
+wait_for "$DIR/teacher/console.log" "lesson result device=$device"
+lesson_file=$(ls "$DIR/agent/lessons"/*.txt 2>/dev/null | head -1)
+if [ -z "$lesson_file" ] || ! grep -qF 'این درس با یک فرمان' "$lesson_file"; then
+    echo "console-shot: FAILED: the student saved no lesson" >&2
+    ls -la "$DIR/agent/lessons" >&2 || true
+    cat "$DIR/agent/agent.log" >&2 || true
+    exit 1
+fi
+echo "console-shot: the student saved the lesson as $(basename "$lesson_file")"
+
 # The tray will queue a help request while the teacher is away; this puts
 # one in the same queue while the agent is stopped, then restarts it.
 ASK=./target/debug/examples/ask.exe
@@ -140,7 +154,7 @@ stop "$agent_pid"
 agent_pid=""
 rm -f "$DIR/agent/netsupp.pid"
 "$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
-NETSUPP_NO_TRAY=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05

@@ -46,6 +46,15 @@ pub struct HelpView {
     pub at_ms: i64,
 }
 
+/// The last lesson this device answered, and whether it saved it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonView {
+    pub title: String,
+    pub ok: bool,
+    pub detail: String,
+    pub at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceView {
     pub id: String,
@@ -56,6 +65,7 @@ pub struct DeviceView {
     pub transfer: Option<Transfer>,
     pub command: Option<CommandView>,
     pub help: Option<HelpView>,
+    pub lesson: Option<LessonView>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +77,7 @@ struct DeviceEntry {
     transfer: Option<Transfer>,
     command: Option<CommandView>,
     help: Option<HelpView>,
+    lesson: Option<LessonView>,
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +101,7 @@ impl ClassroomState {
             transfer: None,
             command: None,
             help: None,
+            lesson: None,
         });
         entry.name = name.to_string();
         entry.online = online;
@@ -155,6 +167,31 @@ impl ClassroomState {
         }
     }
 
+    /// A lesson is on its way to this device: the card shows its title
+    /// before the student has answered.
+    pub fn begin_lesson(&mut self, id: &str, title: &str, at_ms: i64) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.lesson = Some(LessonView {
+                title: title.to_string(),
+                ok: false,
+                detail: "sending".to_string(),
+                at_ms,
+            });
+        }
+    }
+
+    /// The student's answer to the lesson; the title the console sent is
+    /// kept, because the answer only carries the id.
+    pub fn finish_lesson(&mut self, id: &str, ok: bool, detail: String, at_ms: i64) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            if let Some(lesson) = entry.lesson.as_mut() {
+                lesson.ok = ok;
+                lesson.detail = detail;
+                lesson.at_ms = at_ms;
+            }
+        }
+    }
+
     /// The devices, sorted the way the window draws them: by name, then id,
     /// so two refreshes never swap two cards for no reason.
     pub fn snapshot(&self) -> Vec<DeviceView> {
@@ -170,6 +207,7 @@ impl ClassroomState {
                 transfer: entry.transfer.clone(),
                 command: entry.command.clone(),
                 help: entry.help.clone(),
+                lesson: entry.lesson.clone(),
             })
             .collect();
         devices.sort_by(|left, right| {
@@ -283,6 +321,25 @@ mod tests {
                 .detail,
             "uptime=3"
         );
+    }
+
+    #[test]
+    fn a_lesson_answer_stays_with_its_device() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.begin_lesson("aa", "تمرین ۳", 8);
+        assert_eq!(
+            state.snapshot()[0]
+                .lesson
+                .as_ref()
+                .expect("a lesson")
+                .detail,
+            "sending"
+        );
+        state.finish_lesson("aa", true, "lessons/1-تمرین ۳.txt".to_string(), 9);
+        let lesson = state.snapshot()[0].lesson.clone().expect("a lesson");
+        assert_eq!(lesson.title, "تمرین ۳");
+        assert!(lesson.ok);
     }
 
     #[test]

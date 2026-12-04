@@ -38,6 +38,8 @@ const elements = {
   filePath: $('#file-path'),
   sendFile: $('#send-file'),
   sendStatus: $('#send-status'),
+  sendLesson: $('#send-lesson'),
+  lessonStatus: $('#lesson-status'),
 };
 
 const state = {
@@ -237,7 +239,10 @@ function createCard() {
   const helpLine = document.createElement('p');
   helpLine.className = 'device-help';
   helpLine.hidden = true;
-  el.append(shot, meta, actions, commandLine, transfer, helpLine);
+  const lessonLine = document.createElement('p');
+  lessonLine.className = 'device-lesson';
+  lessonLine.hidden = true;
+  el.append(shot, meta, actions, commandLine, transfer, lessonLine, helpLine);
   return {
     el,
     canvas,
@@ -253,6 +258,7 @@ function createCard() {
     fill,
     transferText,
     helpLine,
+    lessonLine,
   };
 }
 
@@ -298,6 +304,12 @@ function render(view) {
     card.helpLine.hidden = !device.help;
     if (device.help) {
       card.helpLine.textContent = `درخواست کمک: ${device.help.text}`;
+    }
+    card.lessonLine.hidden = !device.lesson;
+    if (device.lesson) {
+      card.lessonLine.textContent = device.lesson.ok
+        ? `درس «${device.lesson.title}» — رسید`
+        : `درس «${device.lesson.title}» — در راه یا خطا: ${device.lesson.detail}`;
     }
     card.transfer.hidden = !device.transfer;
     card.el.dataset.transfer = device.transfer ? device.transfer.state : '';
@@ -434,6 +446,29 @@ elements.next.addEventListener('click', () => {
 });
 elements.change.addEventListener('click', () => {
   reset();
+});
+
+elements.sendLesson.addEventListener('click', async () => {
+  const invoke = tauriInvoke();
+  if (!invoke) {
+    return;
+  }
+  const title = window.prompt('عنوان درس:', '');
+  if (title === null) {
+    return;
+  }
+  const text = window.prompt('متن درس:', '');
+  if (text === null) {
+    return;
+  }
+  elements.lessonStatus.textContent = 'در حال فرستادن درس…';
+  try {
+    const count = await invoke('lesson_to_online', { title, text });
+    elements.lessonStatus.textContent = `درس به ${count.toLocaleString('fa-IR')} دستگاه رفت.`;
+    await refresh();
+  } catch (error) {
+    elements.lessonStatus.textContent = `درس نرفت: ${error}`;
+  }
 });
 
 elements.sendFile.addEventListener('click', async () => {

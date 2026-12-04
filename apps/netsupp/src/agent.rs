@@ -7,6 +7,7 @@
 //! commands and file chunks.
 
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -332,6 +333,46 @@ fn session(
                         }
                     }
                 }
+                Message::Lesson { id, title, text } => {
+                    let lessons = settings.data_dir.join("lessons");
+                    match save_lesson(&lessons, id, &title, &text) {
+                        Ok(path) => {
+                            info!(id, %title, %path, "lesson saved");
+                            audit_event(
+                                audit,
+                                "student",
+                                "lesson_saved",
+                                &format!("id={id} title={title} path={path}"),
+                            );
+                            if std::env::var_os(netsupp_win::overlay::NO_OVERLAY_ENV).is_none() {
+                                if let Err(err) = netsupp_win::overlay::show_message(&format!(
+                                    "درس تازه: {title}\n\n{text}"
+                                )) {
+                                    warn!(%err, "the lesson window could not be shown");
+                                }
+                            }
+                            let _ = tx.send(Message::LessonResult {
+                                id,
+                                ok: true,
+                                detail: path,
+                            });
+                        }
+                        Err(reason) => {
+                            warn!(id, %reason, "a lesson was refused");
+                            audit_event(
+                                audit,
+                                "student",
+                                "lesson_refused",
+                                &format!("id={id} {reason}"),
+                            );
+                            let _ = tx.send(Message::LessonResult {
+                                id,
+                                ok: false,
+                                detail: reason,
+                            });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -347,6 +388,35 @@ enum Overlay {
     Lock,
     Message,
     Unlock,
+}
+
+/// A lesson's title becomes a file name: separators and characters Windows
+/// refuses are dropped, and the id in front keeps the name unique and never
+/// one of Windows' reserved device names.
+fn lesson_file_name(id: u64, title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.');
+    let cleaned: String = cleaned.chars().take(40).collect();
+    let cleaned = if cleaned.is_empty() {
+        "lesson"
+    } else {
+        &cleaned
+    };
+    format!("{id}-{cleaned}.txt")
+}
+
+/// Write the lesson under `lessons/`, with its title and text, and say where.
+fn save_lesson(dir: &Path, id: u64, title: &str, text: &str) -> Result<String, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|err| format!("the lessons folder could not be made: {err}"))?;
+    let name = lesson_file_name(id, title);
+    let body = format!("{title}\n\n{text}\n");
+    std::fs::write(dir.join(&name), body)
+        .map_err(|err| format!("the lesson could not be written: {err}"))?;
+    Ok(format!("lessons/{name}"))
 }
 
 fn overlay_action(kind: &str) -> Option<Overlay> {
@@ -426,6 +496,26 @@ mod tests {
         let (ok, detail) = run_command("format", "", Instant::now(), &settings());
         assert!(!ok);
         assert!(detail.contains("format"));
+    }
+
+    #[test]
+    fn a_lesson_is_saved_under_its_title() {
+        let dir = std::env::temp_dir().join(format!("netsupp-lesson-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = save_lesson(&dir, 7, "تمرین ۳", "دو جمله از درس.").expect("a lesson");
+        assert_eq!(path, "lessons/7-تمرین ۳.txt");
+        let saved = std::fs::read_to_string(dir.join("7-تمرین ۳.txt")).expect("the file");
+        assert!(saved.starts_with("تمرین ۳\n\n"));
+        assert!(saved.contains("دو جمله از درس."));
+    }
+
+    #[test]
+    fn a_lesson_title_cannot_leave_its_folder() {
+        let name = lesson_file_name(1, "../خارج/..");
+        assert!(!name.contains('/'));
+        assert!(!name.contains('\\'));
+        assert!(!name.contains(".."));
+        assert!(name.ends_with(".txt"));
     }
 
     #[test]

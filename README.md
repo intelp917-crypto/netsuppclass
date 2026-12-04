@@ -95,7 +95,7 @@ signed yet.
 
 | | |
 |---|---|
-| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `YZWKPC`, the student online with its live screen, the answer to the `info` command and `lesson.txt` marked **رسید** | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
+| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `YZWKPC`, the student online with its live screen, the answer to the `info` command, the lesson row and `lesson.txt` marked **رسید** | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
 
 The screenshot above is not a mock-up: `tools/console-shot.sh` starts the real
 window as the teacher, reads the code the window made, starts a real student
@@ -115,6 +115,13 @@ command. The checks are on what arrived: the console logged
 `received/lesson.txt` after checking the SHA-256, and the script compared
 the files itself. A wrong hash, an out-of-order chunk, a chunk over 48 KiB
 or a name that would escape `received/` is refused by tests, not by hope.
+
+The same window sends a lesson: one title and a body of up to 1024 bytes go
+to every online student in one command. The student writes it under
+`lessons/<id>-<safe title>.txt` and answers with the path; the console card
+shows the title and **رسید** when it is saved, or the reason it was refused.
+`tools/console-shot.sh` sends `تمرین ۳` through the window command, finds the
+file the student wrote and checks its text.
 
 ## 0.3 The student's offline help (M4, first part)
 
@@ -144,8 +151,9 @@ card, with 0 page errors.
 A student whose teacher is away keeps trying, and the watchdog says so in the
 log once every ten attempts instead of once a second while the requests wait.
 
-Not here yet, and said so in `docs/STATUS.md`: the tray icon itself, a lock
-or a message on the student's screen, lessons and policy.
+Not here yet, and said so in `docs/STATUS.md`: class policy, which needs a
+privileged helper and a signed driver; a window that only pretends to block
+would be worse than none.
 
 ---
 
@@ -159,8 +167,8 @@ so two builds of 2.0.0 still upgrade each other:
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perUser.msi
-# dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perMachine.msi
+# dist/2.0.0.10/NetSuppClassroom-2.0.0.10-perUser.msi
+# dist/2.0.0.10/NetSuppClassroom-2.0.0.10-perMachine.msi
 ```
 
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
@@ -168,7 +176,7 @@ per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.0.0.10 build, sees the product code change and the old files
+installs the 2.0.0.11 build, sees the product code change and the old files
 go, then uninstalls and checks that the files, the two shortcuts and the
 entry are gone. The per-machine MSI is built too, but installing it needs
 an administrator: the non-elevated attempt is refused with 1603, and the
@@ -215,7 +223,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 116 tests, plus the 800-line guard
+cargo test --workspace         # 120 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -264,8 +272,8 @@ bash tools/msi-e2e.sh .tmp/msi
 | M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ measured |
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
-| M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
-| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair, lessons and policy are not here |
+| M3 | Teacher console: devices, live thumbnail, control, files, lessons | 🟡 window, devices, 1 fps live view, the `info` command, one file and one lesson measured; policy is not here |
+| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ (the audit trail on disk is in place; the final release comes with M6) |
 

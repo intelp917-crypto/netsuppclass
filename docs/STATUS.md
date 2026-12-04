@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 116 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 120 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -59,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 116 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 120 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -83,7 +83,9 @@ Measured with the real window and a real student process started by
 | One file reaches the student, byte for byte | ✅ | console: `file delivered … saved to received/lesson.txt`; `console-shot` compared it with the source (`cmp`, 51 bytes) |
 | The file's SHA-256 is checked before it is kept | ✅ | tests in `apps/netsupp/src/incoming.rs` (a wrong hash is refused and no `.part` is left) |
 | A name from the network cannot escape `received/` | ✅ | `netsupp-classroom::files` tests; `Incoming` test: `../evil.exe` lands as `received/evil.exe` |
-| Lessons and policy | ⬜ | each needs its own protocol and its own row |
+| One lesson reaches the student and is saved | ✅ | console: `lesson sent … title=تمرین ۳` and `lesson result … ok=true lessons/1-تمرین ۳.txt`; `console-shot` found the file under `lessons/` and its text; the card shows the title and **رسید** |
+| A lesson title cannot leave `lessons/` | ✅ | `a_lesson_title_cannot_leave_its_folder` (`../خارج/..` becomes a plain name); the id in front keeps it unique |
+| Class policy | ⬜ | enforcement needs a privileged helper and a signed driver; a window that only pretends to block would be worse than none, so it is a later milestone and `docs/STATUS.md` says so |
 
 ## M4 — the student's offline help and the watchdog
 
@@ -110,16 +112,16 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 
 | Item | State | Evidence |
 |---|---|---|
-| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perUser.msi` (4,243,923 bytes) and `…-perMachine.msi` (4,247,552 bytes) |
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.0.0.10/NetSuppClassroom-2.0.0.10-perUser.msi` (4,252,116 bytes) and `…-perMachine.msi` (4,255,744 bytes) |
 | Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
 | Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
-| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.0.0.9`; on this build a per-user product registered it in `HKLM`, which the run notes |
+| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.0.0.10`; on this build a per-user product registered it in `HKLM`, which the run notes |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade | ✅ | installing `2.0.0.10` replaced the old product code, the entry says `2.0.0.10`, and the old files are gone |
+| Upgrade | ✅ | installing `2.0.0.11` replaced the old product code, the entry says `2.0.0.11`, and the old files are gone |
 | Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the two shortcuts and the uninstall entry |
 | Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,483,456 bytes; `netsupp.exe` 3,590,656 bytes (release build) |
+| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,494,720 bytes; `netsupp.exe` 3,603,456 bytes (release build) |
 
 ## Not in 2.0.0, and why
 

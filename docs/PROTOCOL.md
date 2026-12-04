@@ -44,6 +44,8 @@ Version 2 so far:
 | 24 | `FileDone { id }` | `u8 kind`, `u64 id` |
 | 25 | `FileResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 | 26 | `AskHelp { text }` | `u8 kind`, `u8 text length` + text (<=255) |
+| 27 | `Lesson { id, title, text }` | `u8 kind`, `u64 id`, `u8 title length` + title (<=64), `u16 text length` + text (<=1024) |
+| 28 | `LessonResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 
 The hello carries the class code only on the first join. A student whose
 computer is already in the console's database sends an empty code, and the
@@ -72,6 +74,15 @@ screen until a click) and `unlock` (the window goes away). A kind outside
 these four, or a text over the limit, is refused with `ok=false`; a policy
 is a later command with its own window work.
 
+A lesson is one `Lesson` and one `LessonResult`, with the same id rule as a
+command. The title is short (64 bytes) and the body gets two length bytes
+instead of one, so a lesson can hold a few paragraphs (1024 bytes) rather
+than a single line. The student writes `lessons/<id>-<safe title>.txt`,
+where a title cannot carry a separator and the id in front keeps the name
+unique; it answers with the path it wrote or the reason it refused. The
+console keeps the title it sent and fills in each student's answer on its
+card, because the answer itself only carries the id.
+
 `AskHelp` is the student asking the teacher for help. A request made while
 the teacher is away waits on the student's own disk (`asks.queue`), so a
 classroom that is away for a while loses nothing; the student sends them in
@@ -79,7 +90,7 @@ order on the next join, and the teacher shows the last one on the device
 card. The student asks; the teacher sees the request and acts.
 
 
-Every later message (command, file chunk, policy, lesson) is added
+Every later message (policy, attendance) is added
 with its own test and its own row in this table, in the milestone that builds
 it. `docs/STATUS.md` lists what exists today.
 

@@ -20,6 +20,7 @@ use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
 use netsupp_protocol::Message;
+use netsupp_protocol::message::{MAX_LESSON_TEXT, MAX_LESSON_TITLE};
 use netsupp_store::{DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
@@ -87,6 +88,58 @@ impl ConsoleHandle {
             &format!("device={device} kind={kind}"),
         );
         Ok(())
+    }
+
+    /// Send one lesson to every student that is online right now. The
+    /// console keeps the title and fills in each answer as it arrives, so a
+    /// card can show the lesson before the student has saved it.
+    pub fn send_lesson_to_online(&self, title: &str, text: &str) -> anyhow::Result<usize> {
+        if title.trim().is_empty() {
+            anyhow::bail!("the lesson has no title");
+        }
+        if title.len() > MAX_LESSON_TITLE || text.len() > MAX_LESSON_TEXT {
+            anyhow::bail!("the lesson is longer than the wire allows");
+        }
+        let online: Vec<String> = lock(&self.state)
+            .snapshot()
+            .into_iter()
+            .filter(|device| device.online)
+            .map(|device| device.id)
+            .collect();
+        if online.is_empty() {
+            anyhow::bail!("no student is online");
+        }
+        let mut sent = 0;
+        for device in online {
+            let Ok(sender) = self.sender(&device) else {
+                continue;
+            };
+            let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
+            let lesson = Message::Lesson {
+                id,
+                title: title.to_string(),
+                text: text.to_string(),
+            };
+            if sender.send(lesson).is_err() {
+                continue;
+            }
+            sent += 1;
+            lock(&self.state).begin_lesson(&device, title, now_ms());
+            log_line(
+                &self.data_dir,
+                &format!("lesson sent device={device} id={id} title={title}"),
+            );
+            audit_event(
+                self.audit.as_ref(),
+                "teacher",
+                "lesson_sent",
+                &format!("device={device} id={id} title={title}"),
+            );
+        }
+        if sent == 0 {
+            anyhow::bail!("the lesson could not be sent to anyone");
+        }
+        Ok(sent)
     }
 
     /// Send one file to one connected student. The read runs on a thread of
@@ -520,6 +573,19 @@ fn read_session(
                         &format!("device={device} id={id} {detail}"),
                     );
                 }
+            }
+            Message::LessonResult { id, ok, detail } => {
+                lock(state).finish_lesson(key, ok, detail.clone(), now_ms());
+                log_line(
+                    data_dir,
+                    &format!("lesson result device={device} id={id} ok={ok} {detail}"),
+                );
+                audit_event(
+                    audit,
+                    "student",
+                    if ok { "lesson_saved" } else { "lesson_refused" },
+                    &format!("device={device} id={id} {detail}"),
+                );
             }
             Message::AskHelp { text } => {
                 {

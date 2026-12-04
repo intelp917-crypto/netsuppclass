@@ -536,6 +536,14 @@ body {
   font-size: var(--font-caption);
 }
 
+.device-lesson {
+  margin: 0;
+  padding: var(--space-s) var(--space-m) var(--space-m);
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--font-caption);
+}
+
 .device-name {
   font-size: var(--font-body);
   overflow: hidden;

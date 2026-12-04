@@ -12,6 +12,10 @@
 
 use std::path::Path;
 
+/// A script stops the agent with a kill, so this keeps a lesson's window off
+/// the tester's screen the same way `NETSUPP_NO_TRAY` keeps the icon away.
+pub const NO_OVERLAY_ENV: &str = "NETSUPP_NO_OVERLAY";
+
 pub const LOCK_TITLE: &str = "کلاس قفل است";
 pub const MESSAGE_TITLE: &str = "پیام معلم";
 pub const LOCK_FOOTER: &str = "تا بازکردن معلم، کلاس قفل است";

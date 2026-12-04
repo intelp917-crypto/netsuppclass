@@ -22,6 +22,8 @@ const KIND_FILE_CHUNK: u8 = 23;
 const KIND_FILE_DONE: u8 = 24;
 const KIND_FILE_RESULT: u8 = 25;
 const KIND_ASK_HELP: u8 = 26;
+const KIND_LESSON: u8 = 27;
+const KIND_LESSON_RESULT: u8 = 28;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -38,6 +40,11 @@ pub const MAX_HASH: usize = 64;
 pub const MAX_KIND: usize = 32;
 pub const MAX_TEXT: usize = 255;
 pub const MAX_DETAIL: usize = 255;
+
+/// A lesson's title and body. The body gets two length bytes, so a lesson
+/// can hold a few paragraphs instead of one line.
+pub const MAX_LESSON_TITLE: usize = 64;
+pub const MAX_LESSON_TEXT: usize = 1024;
 
 /// One chunk stays well inside the 64 KiB frame body.
 pub const MAX_CHUNK: usize = 48 * 1024;
@@ -115,6 +122,19 @@ pub enum Message {
     /// teacher was away; it leaves when the class is reachable again.
     AskHelp {
         text: String,
+    },
+    /// One lesson the teacher gives the class: a short title and its text.
+    Lesson {
+        id: u64,
+        title: String,
+        text: String,
+    },
+    /// What the student did with one lesson: saved under `lessons/`, or why
+    /// it was refused.
+    LessonResult {
+        id: u64,
+        ok: bool,
+        detail: String,
     },
 }
 
@@ -205,6 +225,18 @@ impl Message {
             Message::AskHelp { text } => {
                 out.push(KIND_ASK_HELP);
                 put_str(&mut out, text);
+            }
+            Message::Lesson { id, title, text } => {
+                out.push(KIND_LESSON);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_str(&mut out, title);
+                put_str16(&mut out, text);
+            }
+            Message::LessonResult { id, ok, detail } => {
+                out.push(KIND_LESSON_RESULT);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.push(u8::from(*ok));
+                put_str(&mut out, detail);
             }
         }
         out
@@ -312,6 +344,16 @@ impl Message {
             KIND_ASK_HELP => Message::AskHelp {
                 text: string(rest, &mut at, MAX_TEXT)?,
             },
+            KIND_LESSON => Message::Lesson {
+                id: number(rest, &mut at)?,
+                title: string(rest, &mut at, MAX_LESSON_TITLE)?,
+                text: string16(rest, &mut at, MAX_LESSON_TEXT)?,
+            },
+            KIND_LESSON_RESULT => Message::LessonResult {
+                id: number(rest, &mut at)?,
+                ok: byte(rest, &mut at)? != 0,
+                detail: string(rest, &mut at, MAX_DETAIL)?,
+            },
             _ => return Err(ProtocolError::Message("the message kind is unknown")),
         };
         if at != rest.len() {
@@ -334,6 +376,11 @@ fn put_str(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
+fn put_str16(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
 fn byte(input: &[u8], at: &mut usize) -> Result<u8, ProtocolError> {
     let value = *input.get(*at).ok_or(ProtocolError::Message(
         "the message is shorter than it says",
@@ -348,6 +395,21 @@ fn number(input: &[u8], at: &mut usize) -> Result<u64, ProtocolError> {
         *slot = byte(input, at)?;
     }
     Ok(u64::from_be_bytes(bytes))
+}
+
+fn string16(input: &[u8], at: &mut usize, max: usize) -> Result<String, ProtocolError> {
+    let len = u16::from_be_bytes([byte(input, at)?, byte(input, at)?]) as usize;
+    if len > max {
+        return Err(ProtocolError::Message("a text field is over its limit"));
+    }
+    let end = *at + len;
+    let slice = input.get(*at..end).ok_or(ProtocolError::Message(
+        "the message is shorter than it says",
+    ))?;
+    *at = end;
+    std::str::from_utf8(slice)
+        .map(str::to_string)
+        .map_err(|_| ProtocolError::Message("a text field is not valid UTF-8"))
 }
 
 fn string(input: &[u8], at: &mut usize, max: usize) -> Result<String, ProtocolError> {
@@ -436,6 +498,41 @@ mod tests {
         round_trip(Message::AskHelp {
             text: "پرینتر کار نمی‌کند".to_string(),
         });
+        round_trip(Message::Lesson {
+            id: 9,
+            title: "تمرین ۳".to_string(),
+            text: "این جمله‌ها از یک درس طولانی‌اند. ".repeat(8),
+        });
+        round_trip(Message::LessonResult {
+            id: 9,
+            ok: true,
+            detail: "lessons/9-تمرین ۳.txt".to_string(),
+        });
+    }
+
+    #[test]
+    fn a_lesson_over_its_limits_is_refused() {
+        let title = Message::Lesson {
+            id: 1,
+            title: "x".repeat(MAX_LESSON_TITLE + 1),
+            text: String::new(),
+        }
+        .encode();
+        assert_eq!(
+            Message::decode(&title),
+            Err(ProtocolError::Message("a text field is over its limit"))
+        );
+
+        let text = Message::Lesson {
+            id: 1,
+            title: "درس".to_string(),
+            text: "y".repeat(MAX_LESSON_TEXT + 1),
+        }
+        .encode();
+        assert_eq!(
+            Message::decode(&text),
+            Err(ProtocolError::Message("a text field is over its limit"))
+        );
     }
 
     #[test]

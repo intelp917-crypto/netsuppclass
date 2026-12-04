@@ -45,6 +45,14 @@ pub struct HelpViewJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct LessonViewJson {
+    title: String,
+    ok: bool,
+    detail: String,
+    at_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceView {
     id: String,
     name: String,
@@ -57,6 +65,7 @@ pub struct DeviceView {
     transfer: Option<TransferView>,
     command: Option<CommandViewJson>,
     help: Option<HelpViewJson>,
+    lesson: Option<LessonViewJson>,
 }
 
 #[derive(Debug, Serialize)]
@@ -131,6 +140,12 @@ pub fn console_state() -> Result<ConsoleView, String> {
                     text: help.text,
                     at_ms: help.at_ms,
                 }),
+                lesson: device.lesson.map(|lesson| LessonViewJson {
+                    title: lesson.title,
+                    ok: lesson.ok,
+                    detail: lesson.detail,
+                    at_ms: lesson.at_ms,
+                }),
             }
         })
         .collect();
@@ -155,6 +170,17 @@ pub fn device_command(device: String, kind: String, text: Option<String>) -> Res
     with_console(|handle| {
         handle
             .send_command(&device, &kind, text.as_deref().unwrap_or(""))
+            .map_err(|err| err.to_string())
+    })
+}
+
+/// Give one lesson to every student that is online right now. Returns how
+/// many students it reached, so the window can say it in Persian.
+#[tauri::command]
+pub fn lesson_to_online(title: String, text: String) -> Result<usize, String> {
+    with_console(|handle| {
+        handle
+            .send_lesson_to_online(&title, &text)
             .map_err(|err| err.to_string())
     })
 }
