@@ -173,6 +173,22 @@ fn forget_console(config_path: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The class code written next to the executable by the installer.
+///
+/// Deep Freeze restores the data folder on every reboot, so a code saved with
+/// `enroll` is gone the next morning; the installation folder is part of the
+/// frozen image and keeps it.
+fn install_dir_code() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join("agent.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let config: AgentConfig = serde_json::from_str(&text).ok()?;
+    config
+        .enrollment_code
+        .map(|code| code.trim().to_string())
+        .filter(|code| !code.is_empty())
+}
+
 fn install_service(config_path: &PathBuf, code: Option<&str>) -> anyhow::Result<()> {
     if !win::is_elevated() {
         anyhow::bail!("Run the command prompt as administrator to install the service.");
@@ -213,6 +229,7 @@ fn diagnostics(config_path: &PathBuf) -> anyhow::Result<()> {
         "driver_version": caps.driver_version,
         "capabilities": caps.capability_strings(),
         "service": format!("{:?}", win::service::status()),
+        "deep_freeze": win::machine::deep_freeze_active(),
         "inventory": {
             "computer_name": inventory.computer_name,
             "cpu_model": inventory.cpu_model,
@@ -257,6 +274,9 @@ struct AgentContext {
     started_at: std::time::Instant,
     /// The class's banned-program list (Phase 7B), enforced by every session.
     policy: Arc<std::sync::Mutex<crate::policy::Policy>>,
+    /// Deep Freeze (or a clone) is running: writes outside the installation
+    /// folder disappear on the next reboot.
+    deep_freeze: bool,
 }
 
 fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
@@ -282,6 +302,14 @@ fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
 fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
     let mut config = AgentConfig::load_or_default(&config_path)?;
     config.normalize()?;
+    // A frozen image restores the data folder but keeps the installation
+    // folder, so the installer writes the class code there once.
+    if config.enrollment_code.is_none() {
+        config.enrollment_code = install_dir_code();
+        if config.enrollment_code.is_some() {
+            info!("using the class code from the installation folder");
+        }
+    }
     init_logging(&config)?;
     if show_tray {
         crate::tray::spawn(config.data_dir.clone());
@@ -298,7 +326,9 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
     runtime.block_on(async move {
         let config = Arc::new(config);
         let keystore = Keystore::new(&config.data_dir, DpapiScope::Machine);
-        let identity = Arc::new(keystore.load_or_create()?);
+        // Derived from the machine, so a Deep Freeze reboot that restores the
+        // data folder still presents the same device.
+        let identity = Arc::new(keystore.load_or_create_stable(&win::machine::fingerprint())?);
         let audit = Arc::new(AuditLog::open(config.data_dir.join("audit.jsonl"))?);
         let trust_store = Arc::new(trust::AgentTrust::load(&config_path, &config));
         let capabilities = Arc::new(win::detect());
@@ -392,6 +422,9 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             capabilities,
             sessions: Arc::new(AtomicU32::new(0)),
             started_at: std::time::Instant::now(),
+            // Computed once: a frozen image does not start or stop Deep Freeze
+            // while the agent runs.
+            deep_freeze: win::machine::deep_freeze_active(),
             // The policy survives a restart next to the agent's own files.
             policy: Arc::new(std::sync::Mutex::new(crate::policy::Policy::load(
                 &config.data_dir,
@@ -899,6 +932,7 @@ async fn send_health(
         disk_free_mb: sample.disk_free_mb,
         foreground_process: foreground.as_ref().map(|f| f.process.clone()),
         foreground_title: foreground.as_ref().map(|f| f.title.clone()),
+        deep_freeze: context.deep_freeze,
     };
     sender.send(Message::Health(report)).await?;
     Ok(())

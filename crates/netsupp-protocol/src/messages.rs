@@ -102,6 +102,11 @@ pub struct HealthReport {
     pub foreground_process: Option<String>,
     /// Title of that window, whitespace-collapsed and capped at 80 characters.
     pub foreground_title: Option<String>,
+    /// A restore-on-reboot product (Faronics Deep Freeze or a clone) is running,
+    /// so anything the agent writes outside the installation folder disappears
+    /// after the next reboot. `#[serde(default)]` keeps older agents readable.
+    #[serde(default)]
+    pub deep_freeze: bool,
 }
 
 /// Foreground activity timeline (Phase 7A, protocol 6).
@@ -722,6 +727,7 @@ mod tests {
             Message::Health(HealthReport {
                 foreground_process: Some("winword".into()),
                 foreground_title: Some("Report.docx".into()),
+                deep_freeze: false,
                 ts_unix: 1_764_000_002,
                 uptime_secs: 3600,
                 cpu_percent: 3.5,

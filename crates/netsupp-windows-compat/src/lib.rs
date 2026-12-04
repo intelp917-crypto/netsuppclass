@@ -29,6 +29,7 @@ pub mod dxgi_capture;
 pub mod foreground;
 pub mod input;
 pub mod inventory;
+pub mod machine;
 pub mod metrics;
 pub mod os;
 pub mod processes;

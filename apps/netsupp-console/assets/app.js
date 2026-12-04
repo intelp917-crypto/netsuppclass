@@ -516,6 +516,12 @@ function renderDetail() {
     ['تفکیک تصویر', device.screen || '—'],
     ['زمان کارکرد', device.uptime_fa || '—'],
     ['نسخهٔ عامل', device.agent_version || '—'],
+    [
+      'دیپ‌فریز',
+      device.deep_freeze
+        ? 'فعال — تنظیمات هر ریاستارت پاک می‌شود و خودکار دوباره ثبت می‌شود'
+        : 'غیرفعال',
+    ],
     ['درایور هسته', device.driver_loaded ? 'بارگذاری‌شده' : 'بارگذاری‌نشده'],
     ['آخرین بازدید', device.last_seen_fa],
     ['آخرین فرمان', device.last_command || '—'],

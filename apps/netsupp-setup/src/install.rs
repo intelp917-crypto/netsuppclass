@@ -118,6 +118,20 @@ fn write_agent_config(data_dir: &Path, code: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Write the class code next to the agent as well.
+///
+/// Deep Freeze restores `C:\ProgramData` on every reboot but keeps the
+/// installation folder, so the agent reads the code from here and enrols itself
+/// again with no reinstall and no code typed a second time.
+fn write_install_dir_code(install_dir: &Path, code: &str) -> Result<(), String> {
+    let mut config = Map::new();
+    config.insert("enrollment_code".into(), Value::String(code.to_string()));
+    let json = serde_json::to_string_pretty(&Value::Object(config))
+        .map_err(|err| format!("ساخت تنظیمات کنار برنامه ممکن نشد: {err}"))?;
+    fs::write(install_dir.join("agent.json"), json)
+        .map_err(|err| format!("نوشتن تنظیمات کنار برنامه ممکن نشد: {err}"))
+}
+
 fn remove_legacy_shortcuts() {
     // Both the machine and the per-user locations are cleaned: a reinstall after
     // an earlier version must never leave two icons, one of them pointing at a
@@ -169,6 +183,7 @@ pub fn install(req: &InstallRequest, progress: &dyn Fn(u8, &str)) -> Result<(), 
         progress(32, "نوشتن تنظیمات دانش‌آموز");
         remove_legacy_shortcuts();
         write_agent_config(&data, &code)?;
+        write_install_dir_code(&req.install_dir, &code)?;
 
         progress(44, "ایمن‌سازی پوشهٔ داده");
         if machine {
@@ -337,6 +352,12 @@ pub fn self_test(dir: &Path) -> Result<String, String> {
     let value: Value = serde_json::from_str(&text).map_err(|err| format!("self-test json: {err}"))?;
     if value.get("enrollment_code").and_then(Value::as_str) != Some("ABC123") {
         return Err("self-test: enrollment_code missing".to_string());
+    }
+    write_install_dir_code(dir, "ABC123")?;
+    let installed = fs::read_to_string(dir.join("agent.json"))
+        .map_err(|err| format!("self-test install config read: {err}"))?;
+    if !installed.contains("ABC123") {
+        return Err("self-test: install-dir code missing".to_string());
     }
     let lnk = dir.join("NetSupp Classroom.lnk");
     let _ = fs::remove_file(&lnk);

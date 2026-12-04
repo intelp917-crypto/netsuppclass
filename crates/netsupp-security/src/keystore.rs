@@ -60,6 +60,24 @@ impl Keystore {
         }
     }
 
+    /// Load the stored identity, or derive the machine's stable one.
+    ///
+    /// A frozen classroom image restores this directory on every reboot, so on
+    /// such a machine the vault is missing at every start. Deriving the seed
+    /// from the machine fingerprint keeps the device id and the public key the
+    /// same, which is what the console recognises; writing the vault afterwards
+    /// is only a convenience for machines that keep their files.
+    pub fn load_or_create_stable(&self, fingerprint: &[u8]) -> Result<Identity> {
+        if self.exists() {
+            return self.load();
+        }
+        let identity = Identity::machine(fingerprint);
+        // A frozen or read-only volume makes this fail; the derived identity is
+        // still valid for this session.
+        let _ = self.save(&identity);
+        Ok(identity)
+    }
+
     pub fn load(&self) -> Result<Identity> {
         let raw = std::fs::read(self.path())?;
         if raw.len() < 5 || &raw[..4] != FILE_MAGIC {
@@ -227,6 +245,21 @@ mod tests {
         let first = store.load_or_create().unwrap();
         assert!(store.exists());
         let second = store.load().unwrap();
+        assert_eq!(first.device_id(), second.device_id());
+        assert_eq!(first.public_key_bytes(), second.public_key_bytes());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_wiped_folder_still_derives_the_same_device() {
+        let fingerprint = b"guid-1|LAB-01";
+        let dir = temp_dir("frozen");
+        let store = Keystore::new(&dir, DpapiScope::Machine);
+        let first = store.load_or_create_stable(fingerprint).unwrap();
+        assert!(store.exists());
+        // A Deep Freeze reboot restores the folder: the vault is gone.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let second = store.load_or_create_stable(fingerprint).unwrap();
         assert_eq!(first.device_id(), second.device_id());
         assert_eq!(first.public_key_bytes(), second.public_key_bytes());
         std::fs::remove_dir_all(&dir).ok();

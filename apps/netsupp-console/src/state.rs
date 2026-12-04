@@ -260,6 +260,8 @@ pub struct DeviceView {
     pub last_seen_fa: String,
     pub last_seen_unix: i64,
     pub agent_version: String,
+    /// The agent reported a restore-on-reboot disk (Deep Freeze).
+    pub deep_freeze: bool,
     /// Programming toolchains reported by the agent (Phase 9): `python`,
     /// `gcc`, `javac`, … Empty until the first inventory arrives.
     pub toolchains: Vec<String>,
@@ -3068,6 +3070,7 @@ impl Inner {
             },
             last_seen_unix: last_seen,
             agent_version: record.agent_version.clone().unwrap_or_default(),
+            deep_freeze: health.map(|h| h.deep_freeze).unwrap_or(false),
             toolchains: runtime
                 .map(|rt| rt.toolchains.clone())
                 .unwrap_or_default(),

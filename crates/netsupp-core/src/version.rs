@@ -5,7 +5,7 @@ use crate::platform::CompatProfile;
 use serde::{Deserialize, Serialize};
 
 /// Bumped by the release pipeline (`tools/bump-build.ps1`) or CI.
-pub const BUILD_NUMBER: &str = "20261204.8";
+pub const BUILD_NUMBER: &str = "20261204.9";
 pub const APP_NAME_FA: &str = "نتساپ کلاس";
 pub const APP_NAME_EN: &str = "NetSupp Classroom";
 

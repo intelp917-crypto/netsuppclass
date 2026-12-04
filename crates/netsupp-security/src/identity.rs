@@ -44,6 +44,25 @@ impl Identity {
         })
     }
 
+    /// Deterministic identity for a machine whose local files can be restored
+    /// away by a frozen disk image.
+    ///
+    /// Both the signing seed and the device id are SHA-256 derivations of a
+    /// machine fingerprint, so the same computer presents the same key and the
+    /// same device id on every boot, with nothing stored that a reboot could
+    /// erase. See `netsupp_windows_compat::machine` for the fingerprint and
+    /// `docs/DEEPFREEZE.md` for what this trades away.
+    pub fn machine(fingerprint: &[u8]) -> Self {
+        let seed = digest(b"netsupp-agent-seed-v1", fingerprint);
+        let mut id_input = Vec::with_capacity(24 + seed.len());
+        id_input.extend_from_slice(b"netsupp-agent-id-v1");
+        id_input.extend_from_slice(&seed);
+        let id = digest(b"", &id_input);
+        let mut device = [0u8; 16];
+        device.copy_from_slice(&id[..16]);
+        Self::from_seed(seed, DeviceId::from_bytes(device))
+    }
+
     pub fn from_seed(seed: [u8; 32], device_id: DeviceId) -> Self {
         Self {
             signing: SigningKey::from_bytes(&seed),
@@ -103,6 +122,14 @@ impl std::fmt::Debug for Identity {
             .field("public_key", &hex(&self.public_key_bytes()))
             .finish()
     }
+}
+
+fn digest(domain: &[u8], data: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    let mut hasher = Sha256::new();
+    hasher.update(domain);
+    hasher.update(data);
+    hasher.finalize().into()
 }
 
 /// Verify a role-tagged transcript signature against a raw 32-byte public key.
@@ -224,6 +251,18 @@ pub fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_identity_survives_a_wipe() {
+        let first = Identity::machine(b"guid-1|LAB-01");
+        let second = Identity::machine(b"guid-1|LAB-01");
+        assert_eq!(first.device_id(), second.device_id());
+        assert_eq!(first.public_key_bytes(), second.public_key_bytes());
+        assert_ne!(
+            first.public_key_bytes(),
+            Identity::machine(b"guid-2|LAB-01").public_key_bytes()
+        );
+    }
     use crate::Transcript;
 
     fn transcript() -> [u8; 32] {
