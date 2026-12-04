@@ -10,7 +10,7 @@ A classroom management, monitoring and remote-control platform for Windows teach
 
 A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.13.0` — every window opens as a **Persian, right-to-left application**
+> **Status:** release `1.14.0` — every window opens as a **Persian, right-to-left application**
 > in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
 > with no Persian font installed), and the same executable still carries the native GPUI window
 > as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
@@ -87,6 +87,7 @@ left-to-right inside its own span so it reads the way it is typed.
 | File transfer with 256 KiB chunks, per-chunk CRC and whole-file SHA-256, extension/size policy | ✅ tested | Console share folder; 700 KiB in 3 chunks with matching hashes; `.exe` refused |
 | Bulk send and durable offline queue with automatic delivery after reconnect | ✅ tested | `POST /api/group/share`; queue in SQLite; agent restart tested |
 | Assignment collection: the agent packs one folder as a verified ZIP bundle and the console stores it per device | ✅ unit-tested (packer, core ZIP writer, independent `zip` reader, console receiver); card rendered, not exercised with a real bundle | «تکالیف کلاس» card in the devices view, and `POST /api/device/{id}/command {"command":"collect","folder":…}`; see [`docs/FILE_TRANSFER.md`](docs/FILE_TRANSFER.md) |
+| Foreground activity timeline: the agent samples the window in front every second and the device panel lists the recent spans | 🟡 built and tried with a real agent on this machine (one span, `freebuff`, rendered in the panel); polling, not `WinEventHook`; nothing persisted | [`docs/ACTIVITY.md`](docs/ACTIVITY.md) |
 | Class assignment run: title, language and a timer, with the student's tray item «تکلیف را تمام کردم» and a first-to-finish ranking | ✅ built; storage ranking, the window edges and the agent's run state are unit-tested, and the start/close routes were called against a running console; no hand-in from a real student machine yet | «تکلیف کلاسی — تایمر» card in the devices view, `POST /api/assignment/start`, `POST /api/assignment/close`; see [`docs/ASSIGNMENTS.md`](docs/ASSIGNMENTS.md) |
 | Programming toolchains reported per device (Python, C/C++ GCC/Clang/MSVC, Java, .NET, Node, Go, Rust, Pascal, SQLite) | ✅ detection unit-tested; the inventory field and the device-card row are built, not yet seen with a real agent | Presence only in `PATH` and well-known install folders ([`docs/ROADMAP.md`](docs/ROADMAP.md), phase 9A) |
 | Transfer resume after a disconnect (protocol v3) | ✅ tested | Checkpoint every 8 chunks in `.parts`; E2E cut a 12 MiB transfer mid-flight and resumed |

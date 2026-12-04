@@ -193,6 +193,9 @@ pub struct DeviceRuntime {
     pub toolchains: Vec<String>,
     /// A bundle a student is sending back right now.
     pub collecting: Option<crate::collect::Receiver>,
+    /// Foreground activity, newest first (Phase 7A). Kept in memory only: it is a
+    /// live view of the class, not a log.
+    pub activity: Vec<ActivityRowView>,
 }
 
 impl Default for DeviceRuntime {
@@ -215,6 +218,7 @@ impl Default for DeviceRuntime {
             transfer: None,
             toolchains: Vec::new(),
             collecting: None,
+            activity: Vec::new(),
         }
     }
 }
@@ -256,6 +260,8 @@ pub struct DeviceView {
     /// Programming toolchains reported by the agent (Phase 9): `python`,
     /// `gcc`, `javac`, … Empty until the first inventory arrives.
     pub toolchains: Vec<String>,
+    /// Newest first, at most twelve spans (Phase 7A).
+    pub activity: Vec<ActivityRowView>,
     pub capture: String,
     pub screen: String,
     pub thumbnail_version: i64,
@@ -521,6 +527,17 @@ pub struct Snapshot {
     pub auto_accept: bool,
 }
 
+/// One foreground span as the dashboard shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ActivityRowView {
+    pub app: String,
+    pub title: String,
+    /// How long the app stayed in front, Persian and readable.
+    pub seconds_fa: String,
+    /// How long ago it came to the front («۳ دقیقه پیش»).
+    pub age_fa: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ClassroomView {
     pub id: i64,
@@ -726,6 +743,7 @@ impl Inner {
                         control: rt.control.clone(),
                         transfer: rt.transfer.clone(),
                         toolchains: rt.toolchains.clone(),
+                        activity: rt.activity.clone(),
                     },
                 )
             })
@@ -1035,6 +1053,32 @@ impl Inner {
     async fn session_loop(&self, device: &DeviceId, session: &mut Session) {
         while let Some(message) = session.recv().await {
             match message {
+                Message::Activity(report) => {
+                    let now = netsupp_core::jalali::unix_seconds_now();
+                    // Newest first, twelve rows: the detail panel is a window into
+                    // the last few minutes, not a report.
+                    let rows: Vec<ActivityRowView> = report
+                        .entries
+                        .into_iter()
+                        .rev()
+                        .take(12)
+                        .map(|entry| ActivityRowView {
+                            app: entry.app,
+                            title: entry.title,
+                            seconds_fa: netsupp_core::persian::format_duration_fa(u64::from(
+                                entry.seconds,
+                            )),
+                            age_fa: netsupp_core::persian::relative_time_fa(
+                                (now - entry.switch_ms / 1000).max(0),
+                            ),
+                        })
+                        .collect();
+                    self.with_runtime(device, |rt| {
+                        rt.activity = rows;
+                        rt.last_contact_unix = now;
+                    });
+                    self.broadcast_device(*device);
+                }
                 Message::Health(health) => {
                     let now = netsupp_core::jalali::unix_seconds_now();
                     self.with_runtime(device, |rt| {
@@ -2895,6 +2939,9 @@ impl Inner {
             agent_version: record.agent_version.clone().unwrap_or_default(),
             toolchains: runtime
                 .map(|rt| rt.toolchains.clone())
+                .unwrap_or_default(),
+            activity: runtime
+                .map(|rt| rt.activity.clone())
                 .unwrap_or_default(),
             capture: runtime
                 .and_then(|rt| rt.capabilities.iter().find(|c| c.contains("capture")).cloned())

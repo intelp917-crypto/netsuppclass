@@ -636,6 +636,50 @@ button { cursor: pointer; }
   flex: 1;
 }
 
+.detail-section {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.activity-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.activity-list li {
+  display: grid;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.activity-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-app {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+  direction: ltr;
+  text-align: right;
+}
+
+.activity-title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .assignment-timer {
   display: grid;
   gap: 12px;

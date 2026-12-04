@@ -168,8 +168,8 @@ defects that real use exposed:
 | Item | State |
 |---|---|
 | Foreground process and window title in the health report (one sample every 5 s, no history) | ✅ tested end to end (protocol v5) |
-| Foreground tracking with `WinEventHook` and a process diff every 1 s, as an activity timeline | ⬜ |
-| Activity timeline | ⬜ |
+| Foreground tracking every 1 s as an activity timeline | 🟡 polls instead of using a `WinEventHook`; one sample a second, folded into spans, reported at most every 10 s ([`ACTIVITY.md`](ACTIVITY.md)); the timeline unit tests pass and a real agent filled the console |
+| Activity timeline | 🟡 last hour kept in agent memory, newest 12 spans shown per device as «فعالیت اخیر» in the device panel; nothing is persisted |
 | Allow/deny lists, `TerminateProcess`, reactions | ⬜ |
 | Policy signed with the console key and stored in the agent's SQLite | ⬜ |
 | Per-program firewall with `INetFwPolicy2` | ⬜ |

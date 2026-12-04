@@ -13,6 +13,7 @@
 //! `docs/SECURITY_MODEL.md` for the honest limits of that protection.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod activity;
 mod broadcast;
 mod assignment;
 mod collect;
@@ -41,9 +42,9 @@ use netsupp_network::handshake::ServerOptions;
 use netsupp_network::session::SessionSender;
 use netsupp_network::{NetworkError, Session};
 use netsupp_protocol::{
-    AgentCommand, CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept, FileChunk,
-    FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InteractiveReply,
-    InventoryReport, Message, ScreenFrame,
+    ActivityEntry, ActivityReport, AgentCommand, CommandRequest, CommandResult, ControlMode,
+    FileAbort, FileAccept, FileChunk, FileComplete, FileOffer, FileResume, HealthReport, InputAck,
+    InputBatch, InteractiveReply, InventoryReport, Message, ScreenFrame,
 };
 use sha2::{Digest, Sha256};
 use netsupp_security::keystore::{DpapiScope, Keystore};
@@ -503,11 +504,37 @@ async fn handle_session(
 
     let mut health_tick = tokio::time::interval(Duration::from_secs(5));
     health_tick.tick().await;
+    // Phase 7A: one foreground sample per second, reported at most every ten
+    // seconds, so a busy student does not turn into a message per second.
+    let mut timeline = crate::activity::Timeline::new();
+    let mut activity_sent_ms: i64 = 0;
+    let mut activity_tick = tokio::time::interval(Duration::from_secs(1));
+    activity_tick.tick().await;
 
     loop {
         tokio::select! {
             _ = health_tick.tick() => {
                 send_health(&sender, &context, &mut sampler, sessions).await?;
+            }
+            _ = activity_tick.tick() => {
+                let ts = now_ms() as i64;
+                if let Some(app) = win::foreground_app() {
+                    timeline.record(&app.process, &app.title, ts);
+                }
+                if timeline.dirty() && ts - activity_sent_ms >= 10_000 {
+                    activity_sent_ms = ts;
+                    let entries = timeline
+                        .report(ts)
+                        .into_iter()
+                        .map(|entry| ActivityEntry {
+                            app: entry.app,
+                            title: entry.title,
+                            switch_ms: entry.switch_ms,
+                            seconds: entry.seconds,
+                        })
+                        .collect();
+                    sender.send(Message::Activity(ActivityReport { entries })).await?;
+                }
             }
             Some(reply) = student_rx.recv() => {
                 let message = InteractiveReply {

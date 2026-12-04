@@ -104,6 +104,29 @@ pub struct HealthReport {
     pub foreground_title: Option<String>,
 }
 
+/// Foreground activity timeline (Phase 7A, protocol 6).
+///
+/// The agent samples the window in front every second, folds identical samples
+/// into one span per app and title, and sends the last hour at most every ten
+/// seconds. Entries are idempotent: the console replaces its list with the one
+/// carrying the newest `switch_ms`, so a resend never doubles a span.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityReport {
+    pub entries: Vec<ActivityEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    /// Process name, lower-case file stem (`winword`).
+    pub app: String,
+    /// Window title, whitespace-collapsed and capped by the agent.
+    pub title: String,
+    /// Unix milliseconds when this app and title came to the front.
+    pub switch_ms: i64,
+    /// Seconds it stayed in front up to the time the report was built.
+    pub seconds: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InventoryReport {
     pub computer_name: String,
@@ -495,6 +518,9 @@ pub enum Message {
     /// A student pressed «تکلیف را تمام کردم»; `ts_ms` is the student's own
     /// clock, checked against the run window on the console.
     AssignmentSubmit { run: u64, ts_ms: u64 },
+
+    // -- protocol 6 (Phase 7A) -- appended, never reordered.
+    Activity(ActivityReport),
 }
 
 impl Message {
@@ -528,7 +554,7 @@ impl Message {
             Message::Interactive(_) | Message::InteractiveReply(_) | Message::Ticker(_) => {
                 crate::Channel::Control
             }
-            Message::Inventory(_) => crate::Channel::Bulk,
+            Message::Inventory(_) | Message::Activity(_) => crate::Channel::Bulk,
             _ => crate::Channel::Control,
         }
     }
@@ -566,6 +592,7 @@ impl Message {
             Message::InteractiveReply(_) => "student reply",
             Message::Ticker(_) => "class ticker",
             Message::AssignmentSubmit { .. } => "assignment hand-in",
+            Message::Activity(_) => "foreground activity",
             Message::Error { .. } => "error",
         }
     }

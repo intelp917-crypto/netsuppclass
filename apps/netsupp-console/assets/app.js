@@ -522,6 +522,29 @@ function renderDetail() {
   }
   $('#detail-list').replaceChildren(...rows.flatMap(([term, value]) => [el('dt', { text: term }), el('dd', { text: value })]));
 
+  // Phase 7A: the last few foreground spans, newest first. The agent sends them
+  // every ten seconds, so this list is a window into the last few minutes.
+  const activity = $('#detail-activity');
+  if (device.activity && device.activity.length > 0) {
+    activity.replaceChildren(
+      ...device.activity.map((row) =>
+        el(
+          'li',
+          {},
+          el(
+            'span',
+            { class: 'activity-head' },
+            el('span', { class: 'activity-app', text: row.app }),
+            el('span', { class: 'muted small', text: `${row.seconds_fa} • ${row.age_fa}` }),
+          ),
+          el('span', { class: 'activity-title', text: row.title || '—' }),
+        ),
+      ),
+    );
+  } else {
+    activity.replaceChildren(el('li', { class: 'muted', text: 'هنوز فعالیتی گزارش نشده است.' }));
+  }
+
   $('#approve-btn').textContent = device.authorized ? 'لغو تأیید' : 'تأیید دستگاه';
   $('#block-btn').textContent = device.blocked ? 'رفع مسدودی' : 'مسدودکردن';
   $('#rename-input').value = device.name;
