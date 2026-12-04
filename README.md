@@ -227,7 +227,7 @@ bash tools/console-shot.sh .tmp/m3ui
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
-| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row and the watchdog measured; lock/overlay, lessons and policy are not here |
+| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair, lessons and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
 

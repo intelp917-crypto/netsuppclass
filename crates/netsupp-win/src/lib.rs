@@ -10,6 +10,7 @@
 //! that started it.
 
 pub mod dpapi;
+pub mod overlay;
 pub mod screen;
 pub mod tray;
 

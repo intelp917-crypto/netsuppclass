@@ -151,10 +151,10 @@ fn with_console<T>(action: impl FnOnce(&ConsoleHandle) -> Result<T, String>) -> 
 /// Ask one connected student one question; the answer arrives in the state
 /// and is drawn on that device's card, never in a dialog of its own.
 #[tauri::command]
-pub fn device_command(device: String, kind: String) -> Result<(), String> {
+pub fn device_command(device: String, kind: String, text: Option<String>) -> Result<(), String> {
     with_console(|handle| {
         handle
-            .send_command(&device, &kind)
+            .send_command(&device, &kind, text.as_deref().unwrap_or(""))
             .map_err(|err| err.to_string())
     })
 }

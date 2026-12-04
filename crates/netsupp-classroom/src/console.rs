@@ -47,19 +47,22 @@ pub struct ConsoleHandle {
 impl ConsoleHandle {
     /// Send one command to one connected student. The answer arrives later,
     /// on the session's read loop, and lands in the state as [`CommandView`].
-    pub fn send_command(&self, device: &str, kind: &str) -> anyhow::Result<()> {
+    pub fn send_command(&self, device: &str, kind: &str, text: &str) -> anyhow::Result<()> {
         let sender = self.sender(device)?;
         let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
         sender
             .send(Message::Command {
                 id,
                 kind: kind.to_string(),
-                text: String::new(),
+                text: text.to_string(),
             })
             .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
         log_line(
             &self.data_dir,
-            &format!("command sent device={device} kind={kind}"),
+            &format!(
+                "command sent device={device} kind={kind} text_chars={}",
+                text.chars().count()
+            ),
         );
         Ok(())
     }

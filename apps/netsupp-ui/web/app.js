@@ -209,7 +209,19 @@ function createCard() {
   info.type = 'button';
   info.className = 'btn small';
   info.textContent = 'اطلاعات';
-  actions.append(info);
+  const lock = document.createElement('button');
+  lock.type = 'button';
+  lock.className = 'btn small';
+  lock.textContent = 'قفل کلاس';
+  const message = document.createElement('button');
+  message.type = 'button';
+  message.className = 'btn small';
+  message.textContent = 'پیام معلم';
+  const unlock = document.createElement('button');
+  unlock.type = 'button';
+  unlock.className = 'btn small';
+  unlock.textContent = 'باز کردن';
+  actions.append(info, lock, message, unlock);
   const commandLine = document.createElement('p');
   commandLine.className = 'command-result';
   const transfer = document.createElement('div');
@@ -233,6 +245,9 @@ function createCard() {
     name,
     stateText,
     info,
+    lock,
+    message,
+    unlock,
     commandLine,
     transfer,
     fill,
@@ -299,16 +314,26 @@ function render(view) {
     }
     if (!card.bound) {
       card.bound = true;
-      card.info.addEventListener('click', async () => {
+      const send = async (kind, text) => {
         const invoke = tauriInvoke();
         if (!invoke) {
           return;
         }
         try {
-          await invoke('device_command', { device: device.id, kind: 'info' });
+          await invoke('device_command', { device: device.id, kind, text: text || '' });
         } catch (error) {
           showError(`فرمان نرفت: ${error}`);
         }
+      };
+      card.info.addEventListener('click', () => send('info', ''));
+      card.lock.addEventListener('click', () => send('lock', ''));
+      card.unlock.addEventListener('click', () => send('unlock', ''));
+      card.message.addEventListener('click', () => {
+        const text = window.prompt('متن پیام برای این کلاس:', '');
+        if (text === null) {
+          return;
+        }
+        send('message', text);
       });
     }
   }

@@ -219,8 +219,8 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
         loop {
             let frame = wire::read(&mut reader)?;
             match Message::from_frame(&frame)? {
-                Message::Command { id, kind, .. } => {
-                    let (ok, detail) = run_command(&kind, started, settings);
+                Message::Command { id, kind, text } => {
+                    let (ok, detail) = run_command(&kind, &text, started, settings);
                     let _ = tx.send(Message::CommandResult { id, ok, detail });
                 }
                 Message::FileOffer {
@@ -291,9 +291,30 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
     outcome
 }
 
-fn run_command(kind: &str, started: Instant, settings: &Settings) -> (bool, String) {
+/// What a teacher's command does to the screen, without touching it yet:
+/// the tests can name each one without a window opening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Lock,
+    Message,
+    Unlock,
+}
+
+fn overlay_action(kind: &str) -> Option<Overlay> {
     match kind {
-        "info" => (
+        "lock" => Some(Overlay::Lock),
+        "message" => Some(Overlay::Message),
+        "unlock" => Some(Overlay::Unlock),
+        _ => None,
+    }
+}
+
+const LOCK_BODY: &str = "کلاس توسط معلم قفل شد.";
+const MESSAGE_BODY: &str = "معلم برای کلاس پیامی نوشته است.";
+
+fn run_command(kind: &str, text: &str, started: Instant, settings: &Settings) -> (bool, String) {
+    if kind == "info" {
+        return (
             true,
             format!(
                 "name={} uptime_secs={} user={}",
@@ -301,8 +322,27 @@ fn run_command(kind: &str, started: Instant, settings: &Settings) -> (bool, Stri
                 started.elapsed().as_secs(),
                 settings.display_name
             ),
-        ),
-        other => (false, format!("unknown command {other}")),
+        );
+    }
+    let default_body = |fallback: &str| {
+        if text.is_empty() {
+            fallback.to_string()
+        } else {
+            text.to_string()
+        }
+    };
+    let result = match overlay_action(kind) {
+        Some(Overlay::Lock) => netsupp_win::overlay::show_lock(&default_body(LOCK_BODY)),
+        Some(Overlay::Message) => netsupp_win::overlay::show_message(&default_body(MESSAGE_BODY)),
+        Some(Overlay::Unlock) => {
+            netsupp_win::overlay::hide();
+            Ok(())
+        }
+        None => return (false, format!("unknown command {kind}")),
+    };
+    match result {
+        Ok(()) => (true, format!("the screen shows {kind}")),
+        Err(err) => (false, format!("{kind} could not be shown: {err}")),
     }
 }
 
@@ -317,7 +357,7 @@ mod tests {
     #[test]
     fn an_info_command_answers_with_this_computer() {
         let settings = settings();
-        let (ok, detail) = run_command("info", Instant::now(), &settings);
+        let (ok, detail) = run_command("info", "", Instant::now(), &settings);
         assert!(ok);
         assert!(detail.contains("uptime_secs="));
         assert!(detail.contains(&settings.display_name));
@@ -325,8 +365,17 @@ mod tests {
 
     #[test]
     fn an_unknown_command_is_refused() {
-        let (ok, detail) = run_command("format", Instant::now(), &settings());
+        let (ok, detail) = run_command("format", "", Instant::now(), &settings());
         assert!(!ok);
         assert!(detail.contains("format"));
+    }
+
+    #[test]
+    fn the_screen_commands_are_named() {
+        assert_eq!(overlay_action("lock"), Some(Overlay::Lock));
+        assert_eq!(overlay_action("message"), Some(Overlay::Message));
+        assert_eq!(overlay_action("unlock"), Some(Overlay::Unlock));
+        assert_eq!(overlay_action("info"), None);
+        assert_eq!(overlay_action("format"), None);
     }
 }

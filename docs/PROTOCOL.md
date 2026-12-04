@@ -65,9 +65,12 @@ match refuses the file and leaves no part behind. The limit is 64 MB per file;
 a larger offer is refused before anything is written.
 
 The `Command` id lets the answer be matched to the order, and `ok=false`
-carries the reason as text the teacher reads on the device card. In this
-milestone the only command is `info`; a lock, a message overlay and a policy
-are later commands with their own window work.
+carries the reason as text the teacher reads on the device card. This
+milestone defines four kinds: `info` (name, uptime and user), `lock` and
+`message` (the teacher's text, up to 255 characters, shown on the student's
+screen until a click) and `unlock` (the window goes away). A kind outside
+these four, or a text over the limit, is refused with `ok=false`; a policy
+is a later command with its own window work.
 
 `AskHelp` is the student asking the teacher for help. A request made while
 the teacher is away waits on the student's own disk (`asks.queue`), so a

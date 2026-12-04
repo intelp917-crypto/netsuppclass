@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 108 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 110 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -58,7 +58,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 108 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 110 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -82,7 +82,7 @@ Measured with the real window and a real student process started by
 | One file reaches the student, byte for byte | ✅ | console: `file delivered … saved to received/lesson.txt`; `console-shot` compared it with the source (`cmp`, 51 bytes) |
 | The file's SHA-256 is checked before it is kept | ✅ | tests in `apps/netsupp/src/incoming.rs` (a wrong hash is refused and no `.part` is left) |
 | A name from the network cannot escape `received/` | ✅ | `netsupp-classroom::files` tests; `Incoming` test: `../evil.exe` lands as `received/evil.exe` |
-| Lock, message overlay, lessons and policy | ⬜ | a lock or an overlay belongs to the student's M4 window; lessons and policy need their own protocol and rows |
+| Lessons and policy | ⬜ | each needs its own protocol and its own row |
 
 ## M4 — the student's offline help and the watchdog
 
@@ -99,7 +99,8 @@ printed `console-shot: ok`).
 | Tray icon | ✅ | `netsupp-win::tray` test: the shell accepted the icon and `Shell_NotifyIconGetRect` answered a non-empty rectangle in 0.22 s, then `stop` removed it; the menu items are `درخواست کمک`، `وضعیت`، `خروج` |
 | The tray's request goes to the same queue | ✅ | `requests` test: two waiting requests left once in order when the session connected, and one made while connected left at once; e2e: `the waiting help requests were sent sent=2` |
 | A real click on the menu | ⬜ | the menu is Win32 and a click is real input; this machine's tools do not send one, so the items are built and the queue behind them is measured, not the click |
-| A lock or a message on the student's screen | ⬜ | the next part of M4: it needs the student's own window; M3 has only the teacher's window |
+| A lock or a message on the student's screen | ✅ | `netsupp-win::overlay` draws the real Win32 window (topmost, full screen) with UniScribe, so the Persian is joined and right-to-left (the `A الف B` run puts `B` left and `A` right); `bash tools/overlay-shot.sh .tmp/overlay` captured `docs/screenshots/lock.png` and `message.png` at 2560×1440, and a long message stays inside the 70 % column; `apps/netsupp` tests name `lock`، `message` and `unlock` |
+| The console's lock/message buttons on a real pair | ⬜ | the buttons and `device_command` are built and the window and the agent compile, but a click on the real window with a real agent connected was not run; that click is real input |
 
 ## Not in 2.0.0, and why
 
