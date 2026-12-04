@@ -90,7 +90,7 @@ order on the next join, and the teacher shows the last one on the device
 card. The student asks; the teacher sees the request and acts.
 
 
-Every later message (policy, attendance) is added
+Every later message (policy, …) is added
 with its own test and its own row in this table, in the milestone that builds
 it. `docs/STATUS.md` lists what exists today.
 

@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 netsupp-core.workspace = true
 netsupp-classroom.workspace = true
+netsupp-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

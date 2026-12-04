@@ -21,7 +21,7 @@ use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
 use netsupp_protocol::Message;
 use netsupp_protocol::message::{MAX_LESSON_TEXT, MAX_LESSON_TITLE};
-use netsupp_store::{DeviceRecord, Devices, SqliteStore};
+use netsupp_store::{Attendance, DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
 use crate::state::{ClassroomState, CommandView, HelpView, Thumbnail};
@@ -40,6 +40,9 @@ static NEXT_COMMAND: AtomicU64 = AtomicU64::new(1);
 
 pub struct ConsoleHandle {
     pub state: Arc<Mutex<ClassroomState>>,
+    /// The same database the console writes; the window reads attendance
+    /// from it instead of keeping a second copy of the sessions.
+    pub store: Arc<SqliteStore>,
     pub class_code: String,
     pub control_port: u16,
     senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
@@ -321,12 +324,53 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
 
     Ok(ConsoleHandle {
         state,
+        store: Arc::clone(&store),
         class_code,
         control_port: settings.control_port,
         senders,
         audit,
         data_dir: settings.data_dir.clone(),
     })
+}
+
+/// Closes the session row when the student leaves, on the normal path and
+/// on an error path alike. A process that is killed outright leaves the row
+/// open; `left_ms` empty is read as "still in class or not closed".
+struct OpenSession<'a> {
+    store: &'a SqliteStore,
+    id: i64,
+    data_dir: &'a Path,
+    device: String,
+    audit: Option<Audit>,
+}
+
+impl Drop for OpenSession<'_> {
+    fn drop(&mut self) {
+        let left = now_ms();
+        if self.store.close_session(self.id, left).is_ok() {
+            log_line(
+                self.data_dir,
+                &format!(
+                    "session closed device={} id={} left_ms={left}",
+                    self.device, self.id
+                ),
+            );
+            audit_event(
+                self.audit.as_ref(),
+                "student",
+                "session_closed",
+                &format!("device={} id={} left_ms={left}", self.device, self.id),
+            );
+        } else {
+            log_line(
+                self.data_dir,
+                &format!(
+                    "the session could not be closed device={} id={}",
+                    self.device, self.id
+                ),
+            );
+        }
+    }
 }
 
 fn session(
@@ -378,6 +422,24 @@ fn session(
 
     let key = device.to_hex();
     let at = now_ms();
+    let session_id = store.open_session(&key, &name, at)?;
+    log_line(
+        data_dir,
+        &format!("session opened device={device} id={session_id}"),
+    );
+    audit_event(
+        audit,
+        "student",
+        "session_opened",
+        &format!("device={device} id={session_id}"),
+    );
+    let _session = OpenSession {
+        store,
+        id: session_id,
+        data_dir,
+        device: key.clone(),
+        audit: audit.cloned(),
+    };
     store.upsert_device(&DeviceRecord {
         device_id: key.clone(),
         name: name.clone(),

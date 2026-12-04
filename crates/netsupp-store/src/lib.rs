@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -44,6 +44,37 @@ pub trait Devices: Send + Sync {
     fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>, StoreError>;
     fn devices(&self) -> Result<Vec<DeviceRecord>, StoreError>;
     fn touch(&self, device_id: &str, unix_ms: i64) -> Result<(), StoreError>;
+}
+
+/// One time a student was in the class: opened when the console accepts the
+/// join, closed when the connection ends. `left_ms` stays empty while the
+/// session is open or when the program was killed before it could close it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub id: i64,
+    pub device_id: String,
+    pub name: String,
+    pub joined_ms: i64,
+    pub left_ms: Option<i64>,
+}
+
+impl SessionRecord {
+    /// How long this session lasted, counting an open one up to `now_ms`.
+    pub fn minutes(&self, now_ms: i64) -> i64 {
+        let left = self.left_ms.unwrap_or(now_ms).max(self.joined_ms);
+        (left - self.joined_ms) / 60_000
+    }
+}
+
+pub trait Attendance: Send + Sync {
+    fn open_session(&self, device_id: &str, name: &str, joined_ms: i64) -> Result<i64, StoreError>;
+    fn close_session(&self, id: i64, left_ms: i64) -> Result<(), StoreError>;
+    fn sessions_since(
+        &self,
+        device_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<SessionRecord>, StoreError>;
+    fn sessions_all(&self, since_ms: i64) -> Result<Vec<SessionRecord>, StoreError>;
 }
 
 /// A store that lives only as long as the process. It is what the tests of
@@ -108,7 +139,16 @@ impl SqliteStore {
                 role TEXT NOT NULL,
                 authorized INTEGER NOT NULL,
                 last_seen_ms INTEGER NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                device_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                joined_ms INTEGER NOT NULL,
+                left_ms INTEGER
+             );
+             CREATE INDEX IF NOT EXISTS sessions_by_device
+                ON sessions (device_id, joined_ms);",
         )?;
         // The schema version is checked, so a newer file is refused instead
         // of being read with the wrong shape.
@@ -229,6 +269,61 @@ impl Devices for SqliteStore {
     }
 }
 
+impl Attendance for SqliteStore {
+    fn open_session(&self, device_id: &str, name: &str, joined_ms: i64) -> Result<i64, StoreError> {
+        let connection = self.connection(device_id)?;
+        connection.execute(
+            "INSERT INTO sessions (device_id, name, joined_ms, left_ms)
+             VALUES (?1, ?2, ?3, NULL)",
+            (device_id, name, joined_ms),
+        )?;
+        Ok(connection.last_insert_rowid())
+    }
+
+    fn close_session(&self, id: i64, left_ms: i64) -> Result<(), StoreError> {
+        let connection = self.connection("sessions")?;
+        connection.execute(
+            "UPDATE sessions SET left_ms = ?2 WHERE id = ?1 AND left_ms IS NULL",
+            (id, left_ms),
+        )?;
+        Ok(())
+    }
+
+    fn sessions_since(
+        &self,
+        device_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<SessionRecord>, StoreError> {
+        let connection = self.connection(device_id)?;
+        let mut statement = connection.prepare(
+            "SELECT id, device_id, name, joined_ms, left_ms FROM sessions
+             WHERE device_id = ?1 AND joined_ms >= ?2 ORDER BY joined_ms, id",
+        )?;
+        let rows = statement.query_map((device_id, since_ms), row_from_session)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    fn sessions_all(&self, since_ms: i64) -> Result<Vec<SessionRecord>, StoreError> {
+        let connection = self.connection("sessions")?;
+        let mut statement = connection.prepare(
+            "SELECT id, device_id, name, joined_ms, left_ms FROM sessions
+             WHERE joined_ms >= ?1 ORDER BY joined_ms, id",
+        )?;
+        let rows = statement.query_map([since_ms], row_from_session)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+fn row_from_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
+    Ok(SessionRecord {
+        id: row.get(0)?,
+        device_id: row.get(1)?,
+        name: row.get(2)?,
+        joined_ms: row.get(3)?,
+        left_ms: row.get(4)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,7 +395,53 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_version_is_one() {
+    fn a_session_opens_and_closes_with_its_device() {
+        let path = temp_path("sessions");
+        let store = SqliteStore::open(&path).expect("a writable folder");
+        let first = store
+            .open_session("ab", "کلاس ۱۰۲", 1_000)
+            .expect("a session");
+        let second = store
+            .open_session("ab", "کلاس ۱۰۲", 2_000)
+            .expect("a session");
+        store.close_session(first, 61_000).expect("a close");
+        store
+            .close_session(first, 99_000)
+            .expect("a second close is harmless");
+        let sessions = store.sessions_since("ab", 0).expect("a session list");
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].minutes(0), 1);
+        assert_eq!(sessions[1].left_ms, None);
+        assert_eq!(sessions[1].minutes(62_000), 1);
+        assert!(sessions.iter().any(|session| session.id == second));
+        assert!(store.sessions_all(0).expect("the whole list").len() == 2);
+        assert!(
+            store
+                .sessions_since("other", 0)
+                .expect("another device")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_session_survives_closing_the_file() {
+        let path = temp_path("session-file");
+        let (id, joined) = {
+            let store = SqliteStore::open(&path).expect("a writable folder");
+            let id = store
+                .open_session("ab", "کلاس ۱۰۲", 5_000)
+                .expect("a session");
+            (id, 5_000)
+        };
+        let store = SqliteStore::open(&path).expect("the same file");
+        let sessions = store.sessions_since("ab", 0).expect("a session list");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, id);
+        assert_eq!(sessions[0].joined_ms, joined);
+    }
+
+    #[test]
+    fn the_schema_version_is_current() {
         let path = temp_path("schema");
         let store = SqliteStore::open(&path).expect("a writable folder");
         let connection = store.connection("schema").expect("a readable file");

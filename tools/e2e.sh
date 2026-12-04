@@ -217,6 +217,22 @@ for side in console agent; do
     echo "e2e: the $side audit trail is intact"
 done
 
+grep -q "session opened device=" "$DIR/console/console.log" || {
+    echo "e2e: FAILED: the console logged no session" >&2
+    exit 1
+}
+grep -q "session closed device=" "$DIR/console/console.log" || {
+    echo "e2e: FAILED: no session was closed when the student left" >&2
+    exit 1
+}
+attendance=$("$BIN" --data-dir "$DIR/console" attendance 2>/dev/null | tr -d '\r' || true)
+echo "$attendance" | grep -q "minutes=" || {
+    echo "e2e: FAILED: attendance printed no session" >&2
+    echo "$attendance" >&2
+    exit 1
+}
+echo "e2e: attendance kept $(echo "$attendance" | grep -c 'minutes=') session(s)"
+
 echo "--- console log ---"
 cat "$DIR/console/console.log"
 echo "--- agent log ---"

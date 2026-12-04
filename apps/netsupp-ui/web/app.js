@@ -242,7 +242,9 @@ function createCard() {
   const lessonLine = document.createElement('p');
   lessonLine.className = 'device-lesson';
   lessonLine.hidden = true;
-  el.append(shot, meta, actions, commandLine, transfer, lessonLine, helpLine);
+  const attendanceLine = document.createElement('p');
+  attendanceLine.className = 'device-attendance';
+  el.append(shot, meta, actions, commandLine, transfer, lessonLine, helpLine, attendanceLine);
   return {
     el,
     canvas,
@@ -259,6 +261,7 @@ function createCard() {
     transferText,
     helpLine,
     lessonLine,
+    attendanceLine,
   };
 }
 
@@ -305,6 +308,9 @@ function render(view) {
     if (device.help) {
       card.helpLine.textContent = `درخواست کمک: ${device.help.text}`;
     }
+    card.attendanceLine.textContent = device.attendance
+      ? `حضور ۲۴ ساعت: ${device.attendance.sessions.toLocaleString('fa-IR')} نشست، ${device.attendance.minutes.toLocaleString('fa-IR')} دقیقه`
+      : '';
     card.lessonLine.hidden = !device.lesson;
     if (device.lesson) {
       card.lessonLine.textContent = device.lesson.ok

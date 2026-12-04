@@ -8,7 +8,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use netsupp_classroom::{ConsoleHandle, start};
 use netsupp_core::config::Role;
+use netsupp_store::Attendance;
 use serde::Serialize;
+
+/// The window shows the last 24 hours of attendance, which needs no time
+/// zone arithmetic and is honest about what it counts.
+pub const ATTENDANCE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
 static CONSOLE: OnceLock<Mutex<Option<Arc<ConsoleHandle>>>> = OnceLock::new();
 
@@ -53,6 +58,12 @@ pub struct LessonViewJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct AttendanceView {
+    sessions: usize,
+    minutes: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceView {
     id: String,
     name: String,
@@ -66,6 +77,7 @@ pub struct DeviceView {
     command: Option<CommandViewJson>,
     help: Option<HelpViewJson>,
     lesson: Option<LessonViewJson>,
+    attendance: AttendanceView,
 }
 
 #[derive(Debug, Serialize)]
@@ -111,6 +123,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
                 Some(picture) => (picture.width, picture.height, Some(picture.rgb)),
                 None => (0, 0, None),
             };
+            let attendance = attendance(&handle.store, &device.id);
             DeviceView {
                 id: device.id,
                 name: device.name,
@@ -146,6 +159,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
                     detail: lesson.detail,
                     at_ms: lesson.at_ms,
                 }),
+                attendance,
             }
         })
         .collect();
@@ -172,6 +186,21 @@ pub fn device_command(device: String, kind: String, text: Option<String>) -> Res
             .send_command(&device, &kind, text.as_deref().unwrap_or(""))
             .map_err(|err| err.to_string())
     })
+}
+
+/// Sessions joined in the last 24 hours, with an open one counted up to now.
+fn attendance(store: &netsupp_store::SqliteStore, device: &str) -> AttendanceView {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    let sessions = store
+        .sessions_since(device, now - ATTENDANCE_WINDOW_MS)
+        .unwrap_or_default();
+    AttendanceView {
+        sessions: sessions.len(),
+        minutes: sessions.iter().map(|session| session.minutes(now)).sum(),
+    }
 }
 
 /// Give one lesson to every student that is online right now. Returns how

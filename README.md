@@ -95,7 +95,7 @@ signed yet.
 
 | | |
 |---|---|
-| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `YZWKPC`, the student online with its live screen, the answer to the `info` command, the lesson row and `lesson.txt` marked **رسید** | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
+| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `YZWKPC`, the student online with its live screen, the answer to the `info` command, the lesson row, the attendance line and `lesson.txt` marked **رسید** | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
 
 The screenshot above is not a mock-up: `tools/console-shot.sh` starts the real
 window as the teacher, reads the code the window made, starts a real student
@@ -122,6 +122,13 @@ to every online student in one command. The student writes it under
 shows the title and **رسید** when it is saved, or the reason it was refused.
 `tools/console-shot.sh` sends `تمرین ۳` through the window command, finds the
 file the student wrote and checks its text.
+
+Every join is also a row in the console's SQLite file: the `sessions` table
+keeps the device, the name, `joined_ms` and `left_ms`, and the row is closed
+when the connection ends (the session guard closes it on an error path too).
+The card shows `حضور ۲۴ ساعت: N نشست، M دقیقه`, an open session counts up to
+now, and `netsupp attendance` prints the same rows from the command line. The
+figure is the last 24 hours, not "today", so it needs no time-zone guess.
 
 ## 0.3 The student's offline help (M4, first part)
 
@@ -167,8 +174,8 @@ so two builds of 2.0.0 still upgrade each other:
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.0.0.10/NetSuppClassroom-2.0.0.10-perUser.msi
-# dist/2.0.0.10/NetSuppClassroom-2.0.0.10-perMachine.msi
+# dist/2.0.0.11/NetSuppClassroom-2.0.0.11-perUser.msi
+# dist/2.0.0.11/NetSuppClassroom-2.0.0.11-perMachine.msi
 ```
 
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
@@ -176,7 +183,7 @@ per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.0.0.11 build, sees the product code change and the old files
+installs the 2.0.0.12 build, sees the product code change and the old files
 go, then uninstalls and checks that the files, the two shortcuts and the
 entry are gone. The per-machine MSI is built too, but installing it needs
 an administrator: the non-elevated attempt is refused with 1603, and the
@@ -223,7 +230,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 120 tests, plus the 800-line guard
+cargo test --workspace         # 122 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 

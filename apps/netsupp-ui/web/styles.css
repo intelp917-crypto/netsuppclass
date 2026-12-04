@@ -544,6 +544,13 @@ body {
   font-size: var(--font-caption);
 }
 
+.device-attendance {
+  margin: 0;
+  padding: 0 var(--space-m) var(--space-m);
+  color: var(--muted);
+  font-size: var(--font-caption);
+}
+
 .device-name {
   font-size: var(--font-body);
   overflow: hidden;

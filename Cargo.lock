@@ -2142,6 +2142,7 @@ version = "2.0.0"
 dependencies = [
  "netsupp-classroom",
  "netsupp-core",
+ "netsupp-store",
  "serde",
  "serde_json",
  "tauri",

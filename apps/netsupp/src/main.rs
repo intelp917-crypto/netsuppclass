@@ -21,7 +21,7 @@ use clap::{Parser, Subcommand};
 use netsupp_audit::AuditTrail;
 use netsupp_core::config::{Role, Settings, default_data_dir};
 use netsupp_core::version::AboutInfo;
-use netsupp_store::{Devices, SqliteStore};
+use netsupp_store::{Attendance, Devices, SqliteStore};
 use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
 
@@ -63,6 +63,8 @@ enum Command {
     Code,
     /// Print the devices the console remembers
     Devices,
+    /// Print the class sessions of the last 24 hours
+    Attendance,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -93,6 +95,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
+        Command::Attendance => attendance(&settings),
     }
 }
 
@@ -123,6 +126,34 @@ fn devices(settings: &Settings) -> anyhow::Result<()> {
                 "not authorized"
             },
             device.last_seen_ms
+        );
+    }
+    Ok(())
+}
+
+fn attendance(settings: &Settings) -> anyhow::Result<()> {
+    let store = SqliteStore::open(&settings.data_dir.join("console.db"))
+        .context("the console database could not be opened")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    let sessions = store.sessions_all(now - 24 * 60 * 60 * 1000)?;
+    if sessions.is_empty() {
+        println!("no sessions in the last 24 hours");
+    }
+    for session in sessions {
+        let left = session
+            .left_ms
+            .map(|left| left.to_string())
+            .unwrap_or_else(|| "open".to_string());
+        println!(
+            "{} {} joined_ms={} left_ms={} minutes={}",
+            session.device_id,
+            session.name,
+            session.joined_ms,
+            left,
+            session.minutes(now)
         );
     }
     Ok(())
