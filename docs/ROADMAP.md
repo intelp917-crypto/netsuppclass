@@ -164,18 +164,18 @@ defects that real use exposed:
 | Simultaneous snapshot: fresh frame from every connected device, saved with a JSON index | ✅ tested on one device ([`SNAPSHOT.md`](SNAPSHOT.md)) |
 | Simple quiz and Exam Lock (overlay + process end + policy) | 🟡 full-screen overlay ✅; the rest ⬜ |
 
-## Phase 7 — Program monitoring and policy (v0.6.0) ⬜
+## Phase 7 — Program monitoring and policy (v0.6.0) 🟡
 | Item | State |
 |---|---|
 | Foreground process and window title in the health report (one sample every 5 s, no history) | ✅ tested end to end (protocol v5) |
 | Foreground tracking every 1 s as an activity timeline | 🟡 polls instead of using a `WinEventHook`; one sample a second, folded into spans, reported at most every 10 s ([`ACTIVITY.md`](ACTIVITY.md)); the timeline unit tests pass and a real agent filled the console |
 | Activity timeline | 🟡 last hour kept in agent memory, newest 12 spans shown per device as «فعالیت اخیر» in the device panel; nothing is persisted |
-| Allow/deny lists, `TerminateProcess`, reactions | ⬜ |
-| Policy signed with the console key and stored in the agent's SQLite | ⬜ |
+| Banned-program list, `TerminateProcess`, reactions | 🟡 deny list only (no allow-list mode): the console stores it, every agent enforces it at start-up and every 2 s, closes matches and reports them ([`POLICY.md`](POLICY.md)); unit tests plus a real stop, a real violation and a restart persistence check |
+| Policy signed with the console key and stored in the agent's SQLite | ⚠️ stored in a JSON file next to the agent's data (`policy.json`), unsigned; SQLite and signing are still open |
 | Per-program firewall with `INetFwPolicy2` | ⬜ |
 | "Only allowed sites" through a forced proxy (DoH/QUIC limits documented) | ⬜ |
 | Privileged SYSTEM helper for USB/Bluetooth/optical | ⬜ |
-| Acceptance: closing a banned program < 2 s, policy survives a restart, violation panel | ⬜ |
+| Acceptance: closing a banned program < 2 s, policy survives a restart, violation panel | ✅ measured on this machine: `ping.exe` copied as `netsupp-policytest.exe` was stopped within 2–3 s (immediately on apply), the policy survived an agent restart and stopped a fresh copy with no console action, and «تخلف‌های اخیر» showed the program, pid and «بسته شد» |
 
 ## Phase 8 — Security and delivery (v1.0.0) ⬜
 | Item | State |

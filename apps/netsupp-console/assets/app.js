@@ -396,6 +396,18 @@ function faDigits(value) {
   return String(value).replace(/[0-9]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
 }
 
+// Phase 7B: the class's banned-program list. The console keeps the list and the
+// agent enforces it, so this card only edits the stored names and pushes them.
+function renderPolicy(banned) {
+  const input = $('#policy-names');
+  const count = $('#policy-count');
+  if (!input || !count) return;
+  const names = Array.isArray(banned) ? banned : [];
+  // Do not overwrite what the teacher is typing on every snapshot.
+  if (document.activeElement !== input) input.value = names.join('\n');
+  count.textContent = names.length === 0 ? 'سیاست خاموش است' : `${faDigits(names.length)} برنامه ممنوع`;
+}
+
 function renderAssignment(assignment) {
   const panel = $('#assignment-panel');
   if (!panel) return;
@@ -543,6 +555,27 @@ function renderDetail() {
     );
   } else {
     activity.replaceChildren(el('li', { class: 'muted', text: 'هنوز فعالیتی گزارش نشده است.' }));
+  }
+
+  const violations = $('#detail-violations');
+  if (device.violations && device.violations.length > 0) {
+    violations.replaceChildren(
+      ...device.violations.map((row) =>
+        el(
+          'li',
+          {},
+          el(
+            'span',
+            { class: 'activity-head' },
+            el('span', { class: 'activity-app', text: row.app }),
+            el('span', { class: 'muted small', text: `${row.result_fa} • ${row.age_fa}` }),
+          ),
+          el('span', { class: 'activity-title', text: `PID ${row.pid}` }),
+        ),
+      ),
+    );
+  } else {
+    violations.replaceChildren(el('li', { class: 'muted', text: 'تخلفی ثبت نشده است.' }));
   }
 
   $('#approve-btn').textContent = device.authorized ? 'لغو تأیید' : 'تأیید دستگاه';
@@ -923,6 +956,7 @@ function renderAll() {
   });
   renderBroadcast(state.snapshot.broadcast);
   renderAssignment(state.snapshot.assignment);
+  renderPolicy(state.snapshot.policy);
   renderTargets();
   loadAssignments();
   const autoPill = $('#auto-pill');
@@ -1313,6 +1347,22 @@ function bindUi() {
     renderTable();
     renderTargets();
   });
+  $('#policy-apply')?.addEventListener('click', async () => {
+    const names = $('#policy-names')
+      .value.split(/[\n,;]+/)
+      .map((name) => name.trim())
+      .filter(Boolean);
+    const result = await api('/api/policy', { banned: names }).catch(() => null);
+    if (!result) return;
+    toast(
+      result.sent > 0 ? 'success' : 'warning',
+      result.sent > 0
+        ? `سیاست برای ${faDigits(result.sent)} دستگاه اعمال شد`
+        : 'ذخیره شد؛ هیچ دستگاهی متصل نیست',
+    );
+    await refresh();
+  });
+
   $('#assignment-start')?.addEventListener('click', async () => {
     const title = $('#assignment-title').value.trim();
     if (!title) {

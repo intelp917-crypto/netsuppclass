@@ -31,6 +31,7 @@ pub mod input;
 pub mod inventory;
 pub mod metrics;
 pub mod os;
+pub mod processes;
 pub mod service;
 pub mod session;
 
@@ -39,6 +40,7 @@ pub use caps::{Capabilities, CaptureBackend, detect};
 pub use foreground::{ForegroundApp, foreground_app};
 pub use metrics::{CpuSample, SystemSampler};
 pub use os::os_info;
+pub use processes::{ProcessInfo, list_processes, terminate};
 
 /// Declare per-monitor DPI awareness so screen captures match physical pixels
 /// instead of being virtually scaled by the OS on high-DPI lab machines.

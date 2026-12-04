@@ -171,8 +171,20 @@
           </div>
           <ul class="share-list" id="assignments-list"></ul>
         </div>
+                <div class="panel" id="policy-panel">
+          <div class="panel-head">
+            <h2>برنامه‌های ممنوع</h2>
+            <span class="muted small">فاز ۷ — سیاست کلاس</span>
+          </div>
+          <p class="muted small">هر برنامه‌ای که نامش اینجا باشد، روی رایانهٔ دانش‌آموزها هر دو ثانیه بررسی و بسته می‌شود و در فهرست «تخلف‌های اخیر» دستگاه ثبت می‌گردد. نام بدون <span class="ltr">.exe</span> و هر خط یک برنامه؛ مثلاً <span class="ltr">telegram</span>. برنامه‌های سیستمی و خود عامل هرگز بسته نمی‌شوند. فهرست خالی یعنی سیاست خاموش.</p>
+          <textarea id="policy-names" class="policy-input" rows="3" placeholder="telegram&#10;steam&#10;notepad++"></textarea>
+          <div class="assignments-actions">
+            <button class="btn btn-primary" id="policy-apply">اعمال روی کلاس</button>
+            <span class="muted small" id="policy-count">—</span>
+          </div>
+        </div>
         <div class="panel">
-        <div class="table-wrap">
+          <div class="table-wrap">
           <table class="data-table" id="device-table">
             <thead>
               <tr>
@@ -293,6 +305,9 @@
 
       <h3 class="detail-section">فعالیت اخیر</h3>
       <ol class="activity-list" id="detail-activity"></ol>
+
+      <h3 class="detail-section">تخلف‌های اخیر</h3>
+      <ol class="activity-list" id="detail-violations"></ol>
 
       <div class="detail-rename">
         <label>نام دستگاه<input id="rename-input" maxlength="64"></label>

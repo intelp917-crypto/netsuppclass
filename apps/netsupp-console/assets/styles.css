@@ -636,6 +636,21 @@ button { cursor: pointer; }
   flex: 1;
 }
 
+.policy-input {
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 13px;
+  direction: ltr;
+  text-align: left;
+  resize: vertical;
+}
+
 .detail-section {
   margin: 18px 0 8px;
   font-size: 14px;

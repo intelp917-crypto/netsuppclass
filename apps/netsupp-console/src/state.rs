@@ -19,7 +19,7 @@ use netsupp_core::files::{crc32, sanitize_file_name, FILE_CHUNK_SIZE};
 use netsupp_protocol::{
     AgentCommand, CommandRequest, ControlMode, ControlSession, FileAbort, FileAccept, FileChunk,
     FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InputEvent,
-    InteractiveKind, InteractiveReply, InteractiveRequest, Message, Ticker,
+    InteractiveKind, InteractiveReply, InteractiveRequest, Message, PolicyViolationReport, Ticker,
 };
 use netsupp_security::{Identity, TrustStore};
 use netsupp_storage::Store;
@@ -196,6 +196,8 @@ pub struct DeviceRuntime {
     /// Foreground activity, newest first (Phase 7A). Kept in memory only: it is a
     /// live view of the class, not a log.
     pub activity: Vec<ActivityRowView>,
+    /// Banned programs this device stopped (Phase 7B), newest first.
+    pub violations: Vec<ViolationView>,
 }
 
 impl Default for DeviceRuntime {
@@ -219,6 +221,7 @@ impl Default for DeviceRuntime {
             toolchains: Vec::new(),
             collecting: None,
             activity: Vec::new(),
+            violations: Vec::new(),
         }
     }
 }
@@ -262,6 +265,8 @@ pub struct DeviceView {
     pub toolchains: Vec<String>,
     /// Newest first, at most twelve spans (Phase 7A).
     pub activity: Vec<ActivityRowView>,
+    /// Banned programs this device stopped, newest first (Phase 7B).
+    pub violations: Vec<ViolationView>,
     pub capture: String,
     pub screen: String,
     pub thumbnail_version: i64,
@@ -521,10 +526,22 @@ pub struct Snapshot {
     pub interactive: Option<InteractionView>,
     /// The latest assignment run, open or closed (Phase 9B).
     pub assignment: Option<AssignmentView>,
+    /// The class's banned-program list (Phase 7B).
+    pub policy: Vec<String>,
     pub ticker: TickerView,
     pub session: SessionView,
     /// True when a freshly enrolled device is admitted without a teacher click.
     pub auto_accept: bool,
+}
+
+/// One stopped program as the dashboard shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct ViolationView {
+    pub app: String,
+    pub pid: u32,
+    /// «بسته شد» or «بسته نشد» when the stop was refused.
+    pub result_fa: String,
+    pub age_fa: String,
 }
 
 /// One foreground span as the dashboard shows it.
@@ -744,6 +761,7 @@ impl Inner {
                         transfer: rt.transfer.clone(),
                         toolchains: rt.toolchains.clone(),
                         activity: rt.activity.clone(),
+                        violations: rt.violations.clone(),
                     },
                 )
             })
@@ -963,6 +981,16 @@ impl Inner {
                             command: AgentCommand::RequestInventory,
                         };
                         let _ = sender.send(Message::Command(request)).await;
+                        // A device that arrives after the teacher saved the banned
+                        // list gets it without a second press of «اعمال».
+                        let banned = self.process_policy();
+                        if !banned.is_empty() {
+                            let request = CommandRequest {
+                                id: next_command_id(),
+                                command: AgentCommand::SetProcessPolicy { banned },
+                            };
+                            let _ = sender.send(Message::Command(request)).await;
+                        }
                         let watch = self
                             .with_runtime(&device, |rt| rt.watch)
                             .unwrap_or_default();
@@ -1227,6 +1255,9 @@ impl Inner {
                 Message::AssignmentSubmit { run, ts_ms } => {
                     self.note_assignment_submit(*device, run, ts_ms);
                 }
+                Message::PolicyViolation(report) => {
+                    self.note_policy_violation(*device, report);
+                }
                 Message::CommandResult(result) => {
                     let detail = result.detail.clone();
                     let ok = result.ok;
@@ -1333,6 +1364,91 @@ impl Inner {
             text: ticker.text.clone(),
             revision: ticker.revision,
         }
+    }
+
+    /// The class's banned-program list, as stored for this classroom.
+    pub fn process_policy(&self) -> Vec<String> {
+        self.store
+            .setting(POLICY_KEY)
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keep only usable names: lower-case stems, no paths, at most 32.
+    pub fn set_process_policy(&self, names: &[String]) -> Result<Vec<String>, String> {
+        let mut kept: Vec<String> = Vec::new();
+        for raw in names {
+            let lowered = raw.trim().to_ascii_lowercase();
+            if lowered.is_empty() || lowered.len() > 40 || lowered.contains(['/', '\\', ':']) {
+                continue;
+            }
+            // The agent matches a stem, so the saved list says `telegram` even when
+            // the teacher typed `Telegram.EXE`.
+            let lowered = lowered.strip_suffix(".exe").unwrap_or(&lowered).to_string();
+            if kept.contains(&lowered) {
+                continue;
+            }
+            if kept.len() >= 32 {
+                break;
+            }
+            kept.push(lowered);
+        }
+        let encoded = serde_json::to_string(&kept).map_err(|err| err.to_string())?;
+        self.store
+            .set_setting(POLICY_KEY, &encoded)
+            .map_err(|err| err.to_string())?;
+        let _ = self.audit.append(
+            "Teacher",
+            AuditAction::PolicyUpdated,
+            None,
+            &format!("{} banned programs", kept.len()),
+        );
+        self.broadcast_snapshot();
+        Ok(kept)
+    }
+
+    fn note_policy_violation(&self, device: DeviceId, report: PolicyViolationReport) {
+        let now = netsupp_core::jalali::unix_seconds_now();
+        let mut views: Vec<ViolationView> = report
+            .entries
+            .into_iter()
+            .map(|entry| ViolationView {
+                result_fa: if entry.terminated {
+                    "بسته شد".to_string()
+                } else {
+                    "بسته نشد".to_string()
+                },
+                age_fa: netsupp_core::persian::relative_time_fa(
+                    (now - entry.ts_ms / 1000).max(0),
+                ),
+                app: entry.app,
+                pid: entry.pid,
+            })
+            .collect();
+        let summary = views
+            .iter()
+            .map(|view| view.app.clone())
+            .collect::<Vec<_>>()
+            .join("، ");
+        self.with_runtime(&device, |rt| {
+            views.extend(rt.violations.iter().cloned());
+            views.truncate(8);
+            rt.violations = views;
+            rt.last_contact_unix = now;
+        });
+        let _ = self.audit.append(
+            "Console",
+            AuditAction::PolicyViolation,
+            Some(&device.to_hex()),
+            &summary,
+        );
+        self.toast(
+            ToastLevel::Warning,
+            &format!("{}: برنامهٔ ممنوع بسته شد — {summary}", device.short_hex()),
+        );
+        self.broadcast_device(device);
     }
 
     pub fn assignment_view(&self) -> Option<AssignmentView> {
@@ -2943,6 +3059,9 @@ impl Inner {
             activity: runtime
                 .map(|rt| rt.activity.clone())
                 .unwrap_or_default(),
+            violations: runtime
+                .map(|rt| rt.violations.clone())
+                .unwrap_or_default(),
             capture: runtime
                 .and_then(|rt| rt.capabilities.iter().find(|c| c.contains("capture")).cloned())
                 .unwrap_or_default(),
@@ -3060,6 +3179,7 @@ impl Inner {
             broadcast: self.broadcast_view(),
             interactive: self.interaction_view(),
             assignment: self.assignment_view(),
+            policy: self.process_policy(),
             ticker: self.ticker_view(),
             session: self.session_view(),
             auto_accept: !self.config.require_approval,
@@ -3167,6 +3287,8 @@ fn interaction_kind(kind: &str) -> InteractiveKind {
         _ => InteractiveKind::Poll,
     }
 }
+
+const POLICY_KEY: &str = "process_policy";
 
 fn format_mmss(total_seconds: u64) -> String {
     format!("{:02}:{:02}", total_seconds / 60, total_seconds % 60)

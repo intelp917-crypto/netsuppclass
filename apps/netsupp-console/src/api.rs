@@ -63,6 +63,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/assignments.zip", get(assignments_zip))
         .route("/api/assignment/start", post(assignment_start))
         .route("/api/assignment/close", post(assignment_close))
+        .route("/api/policy", get(policy_view).post(policy_set))
         .route("/api/interactive", post(interactive_start))
         .route("/api/interactive/close", post(interactive_close))
         .route("/api/hands/clear", post(clear_hands))
@@ -1060,6 +1061,42 @@ async fn assignment_start(
         "ok": true,
         "run": run,
         "seconds": seconds,
+        "sent": sent,
+        "failed": failed
+    }))
+    .into_response()
+}
+
+async fn policy_view(State(state): State<AppState>) -> Response {
+    Json(serde_json::json!({ "banned": state.process_policy() })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PolicyBody {
+    #[serde(default)]
+    banned: Vec<String>,
+}
+
+/// Save the class's banned-program list and push it to every connected agent.
+/// The list comes back normalised, which is what the agent will enforce.
+async fn policy_set(State(state): State<AppState>, Json(payload): Json<PolicyBody>) -> Response {
+    if payload.banned.len() > 64 {
+        return bad_request("فهرست برنامه‌ها بیش از حد بلند است");
+    }
+    let kept = match state.set_process_policy(&payload.banned) {
+        Ok(kept) => kept,
+        Err(message) => return bad_request(&message),
+    };
+    let (sent, failed) = send_to_class(
+        &state,
+        AgentCommand::SetProcessPolicy {
+            banned: kept.clone(),
+        },
+    )
+    .await;
+    Json(serde_json::json!({
+        "ok": true,
+        "banned": kept,
         "sent": sent,
         "failed": failed
     }))

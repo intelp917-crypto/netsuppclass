@@ -127,6 +127,22 @@ pub struct ActivityEntry {
     pub seconds: u32,
 }
 
+/// A banned program the agent found and stopped (Phase 7B).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyViolationReport {
+    pub entries: Vec<PolicyViolationEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PolicyViolationEntry {
+    /// Normalised executable stem (`telegram`).
+    pub app: String,
+    pub pid: u32,
+    /// False when the stop failed (access denied is the usual reason).
+    pub terminated: bool,
+    pub ts_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InventoryReport {
     pub computer_name: String,
@@ -203,6 +219,8 @@ pub enum AgentCommand {
         seconds: u32,
     },
     AssignmentStop { run: u64 },
+    /// The class's banned-program list (Phase 7B). Empty lifts the policy.
+    SetProcessPolicy { banned: Vec<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,6 +539,9 @@ pub enum Message {
 
     // -- protocol 6 (Phase 7A) -- appended, never reordered.
     Activity(ActivityReport),
+
+    // -- protocol 6 (Phase 7B) -- appended, never reordered.
+    PolicyViolation(PolicyViolationReport),
 }
 
 impl Message {
@@ -593,6 +614,7 @@ impl Message {
             Message::Ticker(_) => "class ticker",
             Message::AssignmentSubmit { .. } => "assignment hand-in",
             Message::Activity(_) => "foreground activity",
+            Message::PolicyViolation(_) => "banned program stopped",
             Message::Error { .. } => "error",
         }
     }

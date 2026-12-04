@@ -20,6 +20,7 @@ mod collect;
 mod files;
 mod interactive;
 mod overlay;
+mod policy;
 mod toolchains;
 mod tray;
 mod trust;
@@ -44,7 +45,7 @@ use netsupp_network::{NetworkError, Session};
 use netsupp_protocol::{
     ActivityEntry, ActivityReport, AgentCommand, CommandRequest, CommandResult, ControlMode,
     FileAbort, FileAccept, FileChunk, FileComplete, FileOffer, FileResume, HealthReport, InputAck,
-    InputBatch, InteractiveReply, InventoryReport, Message, ScreenFrame,
+    InputBatch, InteractiveReply, InventoryReport, Message, PolicyViolationReport, ScreenFrame,
 };
 use sha2::{Digest, Sha256};
 use netsupp_security::keystore::{DpapiScope, Keystore};
@@ -254,6 +255,8 @@ struct AgentContext {
     capabilities: Arc<win::Capabilities>,
     sessions: Arc<AtomicU32>,
     started_at: std::time::Instant,
+    /// The class's banned-program list (Phase 7B), enforced by every session.
+    policy: Arc<std::sync::Mutex<crate::policy::Policy>>,
 }
 
 fn init_logging(config: &AgentConfig) -> anyhow::Result<()> {
@@ -389,6 +392,10 @@ fn run(config_path: PathBuf, show_tray: bool) -> anyhow::Result<()> {
             capabilities,
             sessions: Arc::new(AtomicU32::new(0)),
             started_at: std::time::Instant::now(),
+            // The policy survives a restart next to the agent's own files.
+            policy: Arc::new(std::sync::Mutex::new(crate::policy::Policy::load(
+                &config.data_dir,
+            ))),
         };
 
         let mut limiter = netsupp_security::FailureLimiter::default_for_agent();
@@ -510,11 +517,42 @@ async fn handle_session(
     let mut activity_sent_ms: i64 = 0;
     let mut activity_tick = tokio::time::interval(Duration::from_secs(1));
     activity_tick.tick().await;
+    let mut policy_tick = tokio::time::interval(Duration::from_secs(2));
+    policy_tick.tick().await;
 
     loop {
         tokio::select! {
             _ = health_tick.tick() => {
                 send_health(&sender, &context, &mut sampler, sessions).await?;
+            }
+            _ = policy_tick.tick() => {
+                // Two seconds is enough to catch a program the student starts after
+                // the lesson began, without a process snapshot every second.
+                let (entries, violations) = {
+                    let policy = context.policy.lock().expect("policy lock");
+                    if policy.banned.is_empty() {
+                        (Vec::new(), 0usize)
+                    } else {
+                        let violations = policy.enforce();
+                        let entries = policy.entries(&violations, now_ms() as i64);
+                        let count = violations.len();
+                        (entries, count)
+                    }
+                };
+                if !entries.is_empty() {
+                    for entry in &entries {
+                        let _ = context.audit.append(
+                            "Console",
+                            AuditAction::PolicyViolation,
+                            Some(&context.identity.device_id().to_hex()),
+                            &format!("{} (pid {}) stopped by policy", entry.app, entry.pid),
+                        );
+                    }
+                    sender
+                        .send(Message::PolicyViolation(PolicyViolationReport { entries }))
+                        .await?;
+                }
+                let _ = violations;
             }
             _ = activity_tick.tick() => {
                 let ts = now_ms() as i64;
@@ -1049,6 +1087,63 @@ async fn handle_command(
             ));
             crate::assignment::start(run, &title);
             Ok(format!("Assignment run {run} is open"))
+        }
+        AgentCommand::SetProcessPolicy { banned } => {
+            // The whole update runs in one scope so the lock never lives across an
+            // await (the session future has to stay `Send`).
+            let (kept, save_error, violations, entries) = {
+                let mut policy = context.policy.lock().expect("policy lock");
+                let kept = policy.set(&banned);
+                // A failed save keeps the list in memory for this session; the reply
+                // says why it will not survive a restart.
+                let save_error = policy.save(&context.config.data_dir).err();
+                // Apply it now instead of waiting for the next tick: the teacher
+                // sees the effect of pressing «اعمال» immediately.
+                let violations = if save_error.is_some() {
+                    Vec::new()
+                } else {
+                    policy.enforce()
+                };
+                let entries = policy.entries(&violations, now_ms() as i64);
+                (kept, save_error, violations, entries)
+            };
+            match save_error {
+                Some(err) => Ok(format!(
+                    "{} banned, but the policy could not be saved: {err}",
+                    kept.len()
+                )),
+                None => {
+                    audit_issued(&format!("banned programs: {}", kept.join(", ")));
+                    for violation in &violations {
+                        let _ = context.audit.append(
+                            "Console",
+                            AuditAction::PolicyViolation,
+                            Some(&context.identity.device_id().to_hex()),
+                            &format!(
+                                "{} (pid {}) {}",
+                                violation.app,
+                                violation.pid,
+                                if violation.terminated {
+                                    "stopped"
+                                } else {
+                                    "could not be stopped"
+                                }
+                            ),
+                        );
+                    }
+                    if !entries.is_empty() {
+                        let _ = sender
+                            .send(Message::PolicyViolation(PolicyViolationReport { entries }))
+                            .await;
+                    }
+                    Ok(format!(
+                        "{} banned, {} running {}",
+                        kept.len(),
+                        violations.len(),
+                        if violations.is_empty() { "none" } else { "handled" }
+                    ))
+                }
+            }
         }
         AgentCommand::AssignmentStop { run } => {
             audit_issued(&format!("class assignment closed: run {run}"));
