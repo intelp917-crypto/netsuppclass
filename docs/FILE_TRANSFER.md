@@ -93,8 +93,9 @@ POST /api/device/{id}/command {"command":"collect","folder":"درس اول"}
 * `POST /api/group/command {"command":"collect","folder":…}` collects the same folder from
   every selected device (or the whole class with an empty `ids`).
 
-The dashboard card for assignments is not built yet; today this is an API call (documented here)
-and the files land in `ProgramData\NetSupp\received`.
+The teacher does this from the «تکالیف کلاس» card at the top of the devices view: type the folder
+name, press «جمع‌آوری از کلاس», and the list below fills as bundles arrive; «دانلود همه» saves the
+class archive. The same actions are available over the API for scripting.
 
 ## 4.2 Bulk send
 

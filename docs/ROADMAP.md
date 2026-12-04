@@ -93,7 +93,8 @@ in this test so the host desktop is untouched; **real injection on a desktop is 
 | Bulk send to selected/all devices | ✅ E2E |
 | Durable offline queue in SQLite + automatic delivery on connect | ✅ E2E (agent closed and restarted) |
 | Resume from a checkpoint after a mid-file cut | ✅ E2E (12 MiB cut mid-flight) |
-| Collecting assignments back from students and zipping them | ✅ built; unit-tested (agent packer, core ZIP writer, console receiver, independent `zip` reader on our archive); a real LAN collection is untested, and the dashboard has no button yet |
+| Collecting assignments back from students and zipping them | ✅ built; unit-tested (agent packer, core ZIP writer, console receiver, independent `zip` reader on our archive); a real LAN collection is untested |
+| «تکالیف کلاس» card in the devices view: folder name, collect the class, live list, download the archive | ✅ built; rendered and read back over DevTools (empty state); not exercised with a real student bundle |
 | File cache and fan-out without re-reading the disk | ⬜ |
 | 500 MB to 20 devices with one disconnect | ⬜ field test needed |
 
@@ -187,6 +188,46 @@ defects that real use exposed:
 | Optional WDK driver + signing + a with/without-driver table | ⬜ |
 | Final package, English guide, teaching scenarios, consent form | ⬜ |
 
+## Phase 9 — Programming assignments (v1.2.0) 🟡
+
+A lab instructor sets one exercise, every student works in their own editor, a clock runs, and
+the first hand-in is ranked first. The product's job is the classroom part: who has which
+toolchain, how much time is left, and who finished first. Compiling and running the code stays
+in the student's own toolchain on the student's own machine: no source is sent anywhere and no
+compiler execution is sandboxed here.
+
+### 9A Toolchains this classroom mode recognizes
+| Toolchain | Typical course | Detected by | State |
+|---|---|---|---|
+| Python 3 | first programming course | `python.exe` / `py.exe` on PATH | ✅ detected and reported in the inventory |
+| C / C++ (MinGW-w64, MSYS2) | fundamentals, olympiad | `gcc.exe`, `g++.exe` | ✅ |
+| C / C++ (LLVM) | modern toolchain | `clang.exe`, `clang++.exe` | ✅ |
+| C / C++ (Visual Studio Build Tools) | faculty standard | `cl.exe` | ✅ |
+| Java (JDK 8/17/21) | AP-style courses | `javac.exe`, `java.exe` | ✅ |
+| C# / .NET | Windows courses | `dotnet.exe`, `csc.exe` | ✅ |
+| JavaScript / TypeScript | web courses | `node.exe`, `npm.cmd` | ✅ |
+| Go | systems course | `go.exe` | ✅ |
+| Rust | systems course | `rustc.exe`, `cargo.exe` | ✅ |
+| Pascal (Free Pascal) | legacy curriculum | `fpc.exe` | ✅ |
+| Scratch (offline editor) | primary school | install path, no CLI | ⬜ not detected |
+| SQL (SQLite / SSMS) | databases | `sqlite3.exe`, `ssms.exe` | ⬜ |
+
+Detection is presence only: a file on `PATH` or in a well-known install folder. The compiler is
+never run, so a broken install is still reported as present. Versions (`gcc --version`) are a
+follow-up: they need a process spawn with a timeout for every toolchain at inventory time.
+
+### 9B Assignment run: timer and first-to-finish ranking
+| Item | State |
+|---|---|
+| `assignment_runs` (title, language, duration, started_ms, closed_ms) and `assignment_submissions` (run, device, submitted_ms, rank) | ⬜ |
+| `POST /api/assignment/start`, `/close`, `GET /api/assignment` | ⬜ |
+| Agent side: a Persian tray item «تکلیف را تمام کردم» and `AssignmentSubmit { run, ts_ms }` | ⬜ |
+| Ranking: sort by `submitted_ms`, ties inside one second share a place; a submission before `started_ms` or after `closed_ms` is refused and audited | ⬜ |
+| Timer end: submissions refused, the run stays in the list with its final ranking | ⬜ |
+| Dashboard card: title, language, remaining time, the live first three | ⬜ |
+| Toolchains shown on the device card («ابزارهای برنامه‌نویسی»), Persian labels, unknown ids shown as-is | ✅ built |
+| Honest limit: the timestamp comes from the student's own clock and is only bound to the enrolled session; treat it as a classroom signal, not exam-grade proof | ⬜ |
+
 ## Appendix — Production hardening 🟡
 | Item | State |
 |---|---|
@@ -210,7 +251,10 @@ defects that real use exposed:
 
 ## Next work, in order
 
-1. **Field-test control** on two real computers on a LAN: typing, dragging, reconnect mid-type,
+1. **Phase 9 next slice:** the assignment run itself — timer, a student «تکلیف را تمام کردم»
+   submission, and first-to-finish ranking (9B). Toolchain detection (9A) and the assignment
+   collection card are built.
+2. **Field-test control** on two real computers on a LAN: typing, dragging, reconnect mid-type,
    and a p95 measurement with 30 devices. Then the clipboard (4.4).
 2. **DXGI dirty rectangles** — the backend landed in 1.6.0 and sends whole frames; tracking
    `GetFrameDirtyRects` and re-encoding only the changed screen area is the next saving, and its

@@ -623,3 +623,15 @@ button { cursor: pointer; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .detail-actions { grid-template-columns: 1fr; }
 }
+
+/* Assignment collection: one folder name, one button, one list (phase 5/9). */
+.assignments-actions {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 14px 0 6px;
+}
+
+.assignments-actions .grow {
+  flex: 1;
+}

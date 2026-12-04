@@ -126,6 +126,18 @@
 
       <section class="view" id="view-devices" hidden>
         <div class="panel">
+          <div class="panel-head">
+            <h2>تکالیف کلاس</h2>
+            <a class="btn" id="assignments-download" href="/api/assignments.zip">دانلود همه</a>
+          </div>
+          <p class="muted small">نام پوشه‌ای را بنویسید که دانش‌آموزها در آن کار می‌کنند. عامل روی هر رایانه آن پوشه را به یک بستهٔ ZIP تبدیل و برای همین کنسول می‌فرستد؛ هر بسته پیش از ذخیره با SHA-256 بررسی می‌شود.</p>
+          <div class="assignments-actions">
+            <label class="grow">نام پوشه<input id="assignments-folder" maxlength="64" placeholder="مثلاً درس اول"></label>
+            <button class="btn btn-primary" id="assignments-collect">جمع‌آوری از کلاس</button>
+          </div>
+          <ul class="share-list" id="assignments-list"></ul>
+        </div>
+        <div class="panel">
         <div class="table-wrap">
           <table class="data-table" id="device-table">
             <thead>

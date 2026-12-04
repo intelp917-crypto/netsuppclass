@@ -18,6 +18,7 @@ mod collect;
 mod files;
 mod interactive;
 mod overlay;
+mod toolchains;
 mod tray;
 mod trust;
 mod watchdog;
@@ -856,6 +857,7 @@ async fn handle_command(
                 build_number: netsupp_core::version::BUILD_NUMBER.to_string(),
                 driver_version: context.capabilities.driver_version.clone(),
                 profile: context.capabilities.profile.as_str().to_string(),
+                toolchains: crate::toolchains::detect(),
             };
             match sender.send(Message::Inventory(report)).await {
                 Ok(()) => Ok("فهرست سخت‌افزار ارسال شد".to_string()),

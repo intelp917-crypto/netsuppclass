@@ -117,6 +117,10 @@ pub struct InventoryReport {
     pub build_number: String,
     pub driver_version: Option<String>,
     pub profile: String,
+    /// Programming toolchains found on this computer (Phase 9): `python`,
+    /// `gcc`, `javac`, … Empty on an agent that predates the field.
+    #[serde(default)]
+    pub toolchains: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -646,6 +650,7 @@ mod tests {
                 build_number: "20261125.1".into(),
                 driver_version: None,
                 profile: CompatProfile::Modern.as_str().into(),
+                toolchains: vec!["python".into(), "gcc".into()],
             }),
             Message::Command(CommandRequest {
                 id: 7,

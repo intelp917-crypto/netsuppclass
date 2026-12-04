@@ -189,6 +189,8 @@ pub struct DeviceRuntime {
     pub last_command: Option<String>,
     pub control: Option<ControlState>,
     pub transfer: Option<TransferProgress>,
+    /// Toolchains this device reported in its last inventory (Phase 9).
+    pub toolchains: Vec<String>,
     /// A bundle a student is sending back right now.
     pub collecting: Option<crate::collect::Receiver>,
 }
@@ -211,6 +213,7 @@ impl Default for DeviceRuntime {
             last_command: None,
             control: None,
             transfer: None,
+            toolchains: Vec::new(),
             collecting: None,
         }
     }
@@ -250,6 +253,9 @@ pub struct DeviceView {
     pub last_seen_fa: String,
     pub last_seen_unix: i64,
     pub agent_version: String,
+    /// Programming toolchains reported by the agent (Phase 9): `python`,
+    /// `gcc`, `javac`, … Empty until the first inventory arrives.
+    pub toolchains: Vec<String>,
     pub capture: String,
     pub screen: String,
     pub thumbnail_version: i64,
@@ -689,6 +695,7 @@ impl Inner {
                         last_command: rt.last_command.clone(),
                         control: rt.control.clone(),
                         transfer: rt.transfer.clone(),
+                        toolchains: rt.toolchains.clone(),
                     },
                 )
             })
@@ -1169,12 +1176,15 @@ impl Inner {
                     );
                     self.broadcast_device(*device);
                 }
-                Message::Inventory(_inventory) => {
-                    // Inventory is stored by the UI on demand; nothing further to
-                    // do here beyond acknowledging the message.
+                Message::Inventory(inventory) => {
+                    // The toolchain list is the part of the inventory the
+                    // classroom keeps: it says which assignment this computer
+                    // can actually build and run (Phase 9).
                     self.with_runtime(device, |rt| {
                         rt.last_contact_unix = netsupp_core::jalali::unix_seconds_now();
+                        rt.toolchains = inventory.toolchains.clone();
                     });
+                    self.broadcast_device(*device);
                 }
                 Message::Error { code, message } => {
                     let text = format!("{} ({code})", message);
@@ -2668,6 +2678,9 @@ impl Inner {
             },
             last_seen_unix: last_seen,
             agent_version: record.agent_version.clone().unwrap_or_default(),
+            toolchains: runtime
+                .map(|rt| rt.toolchains.clone())
+                .unwrap_or_default(),
             capture: runtime
                 .and_then(|rt| rt.capabilities.iter().find(|c| c.contains("capture")).cloned())
                 .unwrap_or_default(),

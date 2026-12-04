@@ -321,6 +321,58 @@ function renderClassrooms(snapshot) {
   );
 }
 
+const TOOLCHAIN_FA = {
+  python: 'پایتون',
+  gcc: 'سی (GCC)',
+  'g++': 'سی++ (G++)',
+  clang: 'کلنگ',
+  msvc: 'ام‌اس‌وی‌سی',
+  java: 'جاوا',
+  dotnet: 'دات‌نت',
+  node: 'نود.جی‌اس',
+  go: 'گو',
+  rust: 'راست',
+  pascal: 'پاسکال',
+  sqlite: 'اس‌کیوال‌آیت',
+};
+
+// Phase 9: what the student's computer can build and run, as the agent reported
+// it. Unknown ids are shown as they are instead of being hidden.
+function toolchainsFa(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return '—';
+  return ids.map((id) => TOOLCHAIN_FA[id] || id).join('، ');
+}
+
+let assignmentsAt = 0;
+
+function renderAssignments(files) {
+  const list = $('#assignments-list');
+  if (!list) return;
+  if (!files || files.length === 0) {
+    list.replaceChildren(el('li', { class: 'muted', text: 'هنوز بسته‌ای دریافت نشده است.' }));
+    return;
+  }
+  list.replaceChildren(
+    ...files.map((file) =>
+      el(
+        'li',
+        {},
+        el('span', { class: 'share-name', text: file.name }),
+        el('span', { class: 'muted small', text: `${file.size_fa} • ${String(file.device).slice(0, 8)}` }),
+      ),
+    ),
+  );
+}
+
+// The list changes only when a bundle arrives, so it is refreshed at most every
+// five seconds instead of on every snapshot.
+async function loadAssignments(force = false) {
+  if (!force && Date.now() - assignmentsAt < 5000) return;
+  assignmentsAt = Date.now();
+  const data = await api('/api/assignments', undefined, 'GET').catch(() => null);
+  if (data) renderAssignments(data.files);
+}
+
 function renderDetail() {
   const detail = $('#detail');
   if (!state.selected) {
@@ -362,6 +414,7 @@ function renderDetail() {
         : '—',
     ],
     ['سیستم‌عامل', device.os],
+    ['ابزارهای برنامه‌نویسی', toolchainsFa(device.toolchains)],
     ['معماری', device.arch],
     ['سطح پشتیبانی', device.profile_fa],
     ['پردازنده', device.cpu_fa],
@@ -765,6 +818,7 @@ function renderAll() {
   });
   renderBroadcast(state.snapshot.broadcast);
   renderTargets();
+  loadAssignments();
   const autoPill = $('#auto-pill');
   if (autoPill) autoPill.hidden = !state.snapshot.auto_accept;
 }
@@ -1152,6 +1206,24 @@ function bindUi() {
     renderGrid();
     renderTable();
     renderTargets();
+  });
+  $('#assignments-collect')?.addEventListener('click', async () => {
+    const folder = $('#assignments-folder').value.trim();
+    if (!folder) {
+      toast('error', 'نام پوشهٔ تکالیف را بنویسید');
+      return;
+    }
+    const result = await api('/api/group/command', { ids: [], command: 'collect', folder }).catch(
+      () => null,
+    );
+    if (!result) return;
+    toast(
+      result.sent > 0 ? 'success' : 'error',
+      result.sent > 0
+        ? `درخواست جمع‌آوری برای ${result.sent} دستگاه فرستاده شد`
+        : 'هیچ دستگاهی متصل نیست',
+    );
+    loadAssignments(true);
   });
   $('#broadcast-toggle').addEventListener('click', toggleBroadcast);
   $('#theme-toggle').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
