@@ -10,7 +10,7 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2) and the teacher's live window with commands and files (M3).**
+> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2), the teacher's live window with commands and files (M3), the student's agent (M4) and the per-user installer (M5).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
@@ -149,6 +149,37 @@ or a message on the student's screen, lessons and policy.
 
 ---
 
+## 0.4 The installer (M5)
+
+One WiX source, `packaging/netsupp.wxs`, builds the two MSIs from the same
+release binaries: one per user and one per machine. `tools/msi.sh` reads the
+version and the build count and stamps the fourth field of the MSI version,
+so two builds of 2.0.0 still upgrade each other:
+
+```bash
+cargo build --release -p netsupp -p netsupp-ui
+bash tools/msi.sh
+# dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perUser.msi
+# dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perMachine.msi
+```
+
+`tools/msi-e2e.sh` measures what a build cannot show. It installs the
+per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
+files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
+folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
+Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
+installs the 2.0.0.9 build, sees the product code change and the old files
+go, then uninstalls and checks that the files, the two shortcuts and the
+entry are gone. The per-machine MSI is built too, but installing it needs
+an administrator: the non-elevated attempt is refused with 1603, and the
+run says so instead of calling it measured.
+
+Not here, and said so in `docs/STATUS.md`: a signed MSI (there is no
+code-signing certificate) and the per-machine install (it needs an
+administrator; this session does not elevate).
+
+---
+
 ## 1. Layout
 
 ```text
@@ -184,7 +215,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 101 tests, plus the 800-line guard
+cargo test --workspace         # 112 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -215,6 +246,13 @@ bash tools/app-shot.sh .tmp/app.png
 
 # the console window with a real student and a live picture
 bash tools/console-shot.sh .tmp/m3ui
+
+# the installer: build both scopes, then install, repair, upgrade and
+# uninstall the per-user one (the per-machine install needs an
+# administrator and the run reports it refused without one)
+cargo build --release -p netsupp -p netsupp-ui
+bash tools/msi.sh
+bash tools/msi-e2e.sh .tmp/msi
 ```
 
 ---
@@ -228,7 +266,7 @@ bash tools/console-shot.sh .tmp/m3ui
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair, lessons and policy are not here |
-| M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |
+| M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
 
 Not in 2.0.0, with the reason in `docs/STATUS.md`: per-program firewall,

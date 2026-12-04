@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one MSI installer of 2.0: built twice, once per machine and once
+     per user, from the same source. `tools/msi.sh` passes the scope, the
+     product version, the folder with the release binaries and the icon.
+
+     The two scopes get their own upgrade code on purpose: an MSI that
+     installs for everyone and one that installs for one user must not see
+     each other as an upgrade, or a per-user install would remove a
+     per-machine one without the rights to write where it lives. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?if $(var.Scope) = "perMachine" ?>
+    <?define UpgradeCode = "b7be7654-80fc-4f58-87c2-f7d568df3628" ?>
+    <?define ProgramFilesFolder = "ProgramFiles6432Folder" ?>
+  <?else ?>
+    <?define UpgradeCode = "2a88cf18-2079-41ea-b7cb-42684c24e597" ?>
+  <?endif ?>
+
+  <Package
+    Name="NetSupp Classroom"
+    Manufacturer="National University of Skills, Karaj (Shahid Beheshti)"
+    Version="$(var.ProductVersion)"
+    UpgradeCode="$(var.UpgradeCode)"
+    Scope="$(var.Scope)"
+    Language="1033">
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer NetSupp Classroom is already installed. Uninstall it from Apps &amp; features first."
+      Schedule="afterInstallValidate" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="resources/netsupp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/intelp917-crypto/netsuppclass" />
+
+    <Feature Id="Main" Title="NetSupp Classroom" Level="1">
+      <ComponentGroupRef Id="Program" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <?if $(var.Scope) = "perMachine" ?>
+      <StandardDirectory Id="ProgramFiles6432Folder">
+        <Directory Id="INSTALLFOLDER" Name="NetSupp" />
+      </StandardDirectory>
+    <?else ?>
+      <StandardDirectory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="NetSupp" />
+        </Directory>
+      </StandardDirectory>
+    <?endif ?>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="NetSupp" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="Program">
+      <Component Id="TeacherWindow" Guid="*" Directory="INSTALLFOLDER">
+        <File Id="TeacherWindowExe" Source="$(var.BinDir)\netsupp-ui.exe">
+          <Shortcut
+            Id="TeacherWindowShortcut"
+            Name="کنسول معلم"
+            Description="کنسول معلم نتساپ کلاس"
+            Directory="AppMenuFolder"
+            WorkingDirectory="INSTALLFOLDER" />
+        </File>
+      </Component>
+      <Component Id="AgentProgram" Guid="*" Directory="INSTALLFOLDER">
+        <File Id="AgentProgramExe" Source="$(var.BinDir)\netsupp.exe">
+          <Shortcut
+            Id="AgentProgramShortcut"
+            Name="عامل شاگرد"
+            Description="عامل شاگرد نتساپ کلاس"
+            Directory="AppMenuFolder"
+            WorkingDirectory="INSTALLFOLDER" />
+        </File>
+      </Component>
+      <Component Id="ProgramIcon" Guid="*" Directory="INSTALLFOLDER">
+        <File Id="ProgramIconFile" Source="resources/netsupp.ico" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

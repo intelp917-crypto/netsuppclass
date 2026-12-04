@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 110 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 112 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -58,7 +58,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 110 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 112 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -101,6 +101,24 @@ printed `console-shot: ok`).
 | A real click on the menu | ⬜ | the menu is Win32 and a click is real input; this machine's tools do not send one, so the items are built and the queue behind them is measured, not the click |
 | A lock or a message on the student's screen | ✅ | `netsupp-win::overlay` draws the real Win32 window (topmost, full screen) with UniScribe, so the Persian is joined and right-to-left (the `A الف B` run puts `B` left and `A` right); `bash tools/overlay-shot.sh .tmp/overlay` captured `docs/screenshots/lock.png` and `message.png` at 2560×1440, and a long message stays inside the 70 % column; `apps/netsupp` tests name `lock`، `message` and `unlock` |
 | The console's lock/message buttons on a real pair | ⬜ | the buttons and `device_command` are built and the window and the agent compile, but a click on the real window with a real agent connected was not run; that click is real input |
+
+## M5 — the installer
+
+Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
+`msi-e2e: ok`), WiX 5.0.2 (`wix --version`) and the release binaries.
+
+| Item | State | Evidence |
+|---|---|---|
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perUser.msi` (4,215,251 bytes) and `…-perMachine.msi` (4,218,880 bytes) |
+| Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
+| Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
+| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.0.0.8`; on this build a per-user product registered it in `HKLM`, which the run notes |
+| Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
+| Upgrade | ✅ | installing `2.0.0.9` replaced the old product code, the entry says `2.0.0.9`, and the old files are gone |
+| Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the two shortcuts and the uninstall entry |
+| Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
+| A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
+| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,453,248 bytes; `netsupp.exe` 3,542,016 bytes (release build) |
 
 ## Not in 2.0.0, and why
 
