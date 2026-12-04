@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use netsupp_design_tokens::{Tokens, GENERATED_FILE, TOKENS_FILE};
+use netsupp_design_tokens::{GENERATED_FILE, TOKENS_FILE, Tokens};
 
 fn main() -> anyhow::Result<()> {
     let output = std::env::args()

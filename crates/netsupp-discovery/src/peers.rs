@@ -113,7 +113,9 @@ mod tests {
         table.announce(announce(1, "ب"), now + Duration::from_secs(1));
         assert_eq!(table.live_count(now + Duration::from_secs(1)), 1);
         assert_eq!(
-            table.live(now + Duration::from_secs(1))[0].announce.display_name,
+            table.live(now + Duration::from_secs(1))[0]
+                .announce
+                .display_name,
             "ب"
         );
     }

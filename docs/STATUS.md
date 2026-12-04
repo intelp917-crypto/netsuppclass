@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 60 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 78 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -39,7 +39,28 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
 | Release binary size of the window | ⬜ | measured in M5 with the installer |
 | Tray icon, overlay, other screens | ⬜ | M3 |
-| Registration with the class code and discovery | ⬜ | M2; the screen says so instead of pretending |
+| Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
+
+## M2 — the classroom on one machine
+
+Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
+(class code `NKG48K`; the run printed `e2e: ok`).
+
+| Item | State | Evidence |
+|---|---|---|
+| The teacher makes one class code and keeps it | ✅ | `netsupp code` printed `NKG48K`; `settings.json` held the same six characters |
+| Settings and devices survive closing the database | ✅ | SQLite tests: reopen, update, list; schema `user_version = 1` |
+| The console discovers a student on real UDP sockets | ✅ | console log: `heard a student device=… name=…`; sockets tests on loopback |
+| A student joins with the code | ✅ | console: `device enrolled`; agent: `joined the class` |
+| A wrong code is refused and nothing is enrolled | ✅ | console: `a student was refused`; the refused agent's `settings.json` has no `"enrolled": true` |
+| The student reports health | ✅ | console: `health … uptime_secs=6` (every 2 s, logged every 5 s) |
+| A student that stops is noticed | ✅ | console: `device offline` **0.35 s** after the agent was killed |
+| A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
+| The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
+| The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
+| Zero tests failed | ✅ | 78 tests (`cargo test --workspace`) |
+| Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
+| A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
 ## Not in 2.0.0, and why
 

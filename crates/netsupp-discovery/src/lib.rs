@@ -8,6 +8,8 @@
 
 pub mod announce;
 pub mod peers;
+pub mod sockets;
 
-pub use announce::{Announce, DiscoveryError, ANNOUNCE_TTL};
+pub use announce::{ANNOUNCE_TTL, Announce, DISCOVERY_PORT, DiscoveryError};
 pub use peers::{Peer, PeerTable};
+pub use sockets::{Announcer, Listener};

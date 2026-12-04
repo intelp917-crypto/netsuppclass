@@ -48,13 +48,7 @@ impl AuditTrail {
 
     /// Append one action and return the entry, so the caller can log its hash
     /// next to the action itself.
-    pub fn append_at(
-        &mut self,
-        actor: &str,
-        action: &str,
-        detail: &str,
-        unix_ms: u128,
-    ) -> &Entry {
+    pub fn append_at(&mut self, actor: &str, action: &str, detail: &str, unix_ms: u128) -> &Entry {
         let seq = self.entries.len() as u64;
         let prev = self
             .entries
@@ -148,7 +142,9 @@ mod tests {
     #[test]
     fn a_fresh_trail_starts_at_genesis() {
         let mut trail = AuditTrail::new();
-        let entry = trail.append_at("teacher", "started", "version 2.0.0", 1_000).clone();
+        let entry = trail
+            .append_at("teacher", "started", "version 2.0.0", 1_000)
+            .clone();
         assert_eq!(entry.seq, 0);
         assert_eq!(entry.prev, GENESIS);
         assert_eq!(entry.hash.len(), 64);

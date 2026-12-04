@@ -64,6 +64,9 @@ pub struct Settings {
     pub role: Option<Role>,
     /// The six-character class code. A secret, never written to the log.
     pub class_code: Option<String>,
+    /// True once a student was accepted into a class, so it reconnects
+    /// without the code on the next start.
+    pub enrolled: bool,
     pub discovery_port: u16,
     pub control_port: u16,
     pub http_port: u16,
@@ -76,6 +79,7 @@ impl Default for Settings {
             data_dir: default_data_dir(),
             role: None,
             class_code: None,
+            enrolled: false,
             discovery_port: DEFAULT_DISCOVERY_PORT,
             control_port: DEFAULT_CONTROL_PORT,
             http_port: DEFAULT_HTTP_PORT,
@@ -138,10 +142,8 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "netsupp-settings-{}-{unique}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("netsupp-settings-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temp folder is writable");
         dir
     }

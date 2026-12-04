@@ -10,7 +10,7 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — M0 and the first screen (M1).**
+> **Status: 2.0 rewrite in progress — M0, the first screen (M1) and the classroom on one machine (M2).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
@@ -62,6 +62,35 @@ WebView2, which every supported Windows 10/11 machine already has.
 
 ---
 
+## 0.1 The classroom on one machine (M2)
+
+Two real processes, the real sockets and the real SQLite file:
+
+```bash
+cargo build -p netsupp
+bash tools/e2e.sh .tmp/m2
+```
+
+The run does this and checks each line in the programs' own logs:
+
+1. the console makes a six-character class code (`NKG48K` in the run above)
+   and keeps it in `settings.json`;
+2. the student's agent announces itself on real UDP sockets, is heard and
+   joins with the code — the console logs `device enrolled`;
+3. a second agent with a wrong code is refused, and its `settings.json` is
+   not marked enrolled;
+4. the student sends health every two seconds (`uptime_secs=6`);
+5. killing the agent makes the console log `device offline` **0.35 s** later;
+6. starting the agent again joins **without the code**, with the same device
+   id, because the seed is in `identity.dpapi` under DPAPI.
+
+Measured limits, kept in `docs/STATUS.md`: the console binds loopback only, so
+Windows Firewall is never opened and the real local network is a later
+milestone; the class code crosses the socket unencrypted and the hello is not
+signed yet.
+
+---
+
 ## 1. Layout
 
 ```text
@@ -97,9 +126,15 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 60 tests, plus the 800-line guard
+cargo test --workspace         # 78 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
+
+# the classroom, two processes on one machine
+cargo run -p netsupp -- teacher           # prints the class code
+cargo run -p netsupp -- code              # prints the saved code
+cargo run -p netsupp -- student --code ABC123
+cargo run -p netsupp -- devices           # what the console remembers
 
 # the window with the first screen
 cargo build -p netsupp-ui
@@ -107,8 +142,9 @@ NETSUPP_DATA_DIR=.tmp/ui-data ./target/debug/netsupp-ui.exe
 ```
 
 The data folder is `%LOCALAPPDATA%\NetSupp` unless `--data-dir`
-(`NETSUPP_DATA_DIR`) says otherwise. It holds `settings.json` and
-`netsupp.log`.
+(`NETSUPP_DATA_DIR`) says otherwise. It holds `settings.json`, the logs, the
+DPAPI-protected seed `identity.dpapi`, and — in the console's folder —
+`console.db` with the devices and the SQLite schema version.
 
 ```bash
 # the design tokens: regenerate the CSS and check nothing drifted
@@ -128,7 +164,7 @@ bash tools/app-shot.sh .tmp/app.png
 |---|---|---|
 | M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ measured |
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
-| M2 | Discovery sockets, enrollment with the class code, sessions, SQLite | ⬜ |
+| M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files | ⬜ |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | ⬜ |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |

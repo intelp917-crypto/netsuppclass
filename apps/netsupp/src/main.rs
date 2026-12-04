@@ -4,22 +4,34 @@
 //! never opens a command window behind it; starting it from a terminal still
 //! shows its output because it attaches to that console first.
 //!
-//! This milestone (M0) is the skeleton: it reads or writes `settings.json`,
-//! records one audit entry and reports where everything lives. The Persian
-//! right-to-left interface arrives in M1, the classroom itself in M2, and the
-//! MSI installer in M5.
+//! This milestone (M2) is the classroom: a teacher's console generates the
+//! class code, announces itself on loopback, accepts one student and keeps
+//! the device in SQLite; the student's agent announces itself, joins with
+//! the code once and reconnects without it afterwards. The window (M1) draws
+//! the first screen; the console window (M3), the tray (M4) and the MSI (M5)
+//! come later, and the firewall rule for the real local network is a
+//! milestone of its own.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use netsupp_audit::AuditTrail;
-use netsupp_core::config::{default_data_dir, Role, Settings};
-use netsupp_core::version::{AboutInfo, BUILD_NUMBER};
+use netsupp_core::config::{Role, Settings, default_data_dir};
+use netsupp_core::version::AboutInfo;
+use netsupp_store::{Devices, SqliteStore};
 use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
+
+mod agent;
+mod code;
+mod console;
+mod control;
+mod logging;
+mod pid;
+mod seed;
 
 #[derive(Parser)]
 #[command(
@@ -28,7 +40,7 @@ use tracing::{info, warn};
     about = "NetSupp Classroom 2.0 — classroom management for Windows teaching labs"
 )]
 struct Cli {
-    /// The data folder: settings, the log and later the database
+    /// The data folder: settings, the log and the database
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -41,6 +53,18 @@ enum Command {
     Run,
     /// Print the version, the build number and where the data lives
     Doctor,
+    /// Run the teacher's console here
+    Teacher,
+    /// Run the student's agent here; the class code is needed once
+    Student {
+        /// The six-character class code the teacher read aloud
+        #[arg(long)]
+        code: Option<String>,
+    },
+    /// Print the class code, or say that the console has not made one yet
+    Code,
+    /// Print the devices the console remembers
+    Devices,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -61,7 +85,40 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Run => run(&settings, &path),
+        Command::Teacher => console::run(&mut settings),
+        Command::Student { code } => agent::run(&mut settings, code),
+        Command::Code => {
+            match &settings.class_code {
+                Some(code) => println!("{code}"),
+                None => println!("no class code yet: run `netsupp teacher` first"),
+            }
+            Ok(())
+        }
+        Command::Devices => devices(&settings),
     }
+}
+
+fn devices(settings: &Settings) -> anyhow::Result<()> {
+    let store = SqliteStore::open(&settings.data_dir.join("console.db"))
+        .context("the console database could not be opened")?;
+    let devices = store.devices()?;
+    if devices.is_empty() {
+        println!("no devices yet");
+    }
+    for device in devices {
+        println!(
+            "{} {} {} {}",
+            device.device_id,
+            device.role,
+            if device.authorized {
+                "authorized"
+            } else {
+                "not authorized"
+            },
+            device.last_seen_ms
+        );
+    }
+    Ok(())
 }
 
 fn doctor(settings: &Settings) {
@@ -81,13 +138,14 @@ fn doctor(settings: &Settings) {
             "not enrolled"
         }
     );
+    println!("Enrolled: {}", if settings.enrolled { "yes" } else { "no" });
     println!("Interface: Persian right-to-left (M1)");
     println!("Installer: MSI (M5)");
     println!("Institute: {}", about.institute_fa);
 }
 
-fn run(settings: &Settings, path: &Path) -> anyhow::Result<()> {
-    init_logging(&settings.data_dir)?;
+fn run(settings: &Settings, path: &std::path::Path) -> anyhow::Result<()> {
+    logging::init(&settings.data_dir, "netsupp.log")?;
 
     if !path.exists() {
         settings
@@ -117,27 +175,6 @@ fn run(settings: &Settings, path: &Path) -> anyhow::Result<()> {
     }
     println!("Interface: the Persian right-to-left console is built in milestone M1.");
     println!("Installer: the MSI is built in milestone M5.");
-    Ok(())
-}
-
-fn init_logging(data_dir: &Path) -> anyhow::Result<()> {
-    use tracing_subscriber::EnvFilter;
-
-    let log_path = data_dir.join("netsupp.log");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)?;
-    let filter = EnvFilter::try_from_env("NETSUPP_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
-    // One subscriber per process: a second `init` here would be a bug, so the
-    // function is only called once, from `run`.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::sync::Mutex::new(file))
-        .with_ansi(false)
-        .with_target(false)
-        .init();
-    info!(path = %log_path.display(), build = BUILD_NUMBER, "program started");
     Ok(())
 }
 

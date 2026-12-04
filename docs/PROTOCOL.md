@@ -27,16 +27,44 @@ both the frame and the number of bytes it used.
 
 ## Messages
 
-Version 2 begins with one message pair:
+Version 2 so far:
 
 | kind | message | body |
 |---|---|---|
 | 1 | `Ping { nonce }` | `u8 kind`, `u64 nonce`, big endian |
 | 2 | `Pong { nonce }` | `u8 kind`, `u64 nonce`, big endian |
+| 10 | `Hello { version, device, name, code }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64), `u8 code length` + code (0 or 6) |
+| 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
+| 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 
-Every later message (hello, health, thumbnail, command, file chunk, policy,
-lesson) is added with its own test and its own row in this table, in the
-milestone that builds it. `docs/STATUS.md` lists what exists today.
+The hello carries the class code only on the first join. A student whose
+computer is already in the console's database sends an empty code, and the
+console accepts it only if the stored device is authorized.
+
+Every later message (thumbnail, command, file chunk, policy, lesson) is added
+with its own test and its own row in this table, in the milestone that builds
+it. `docs/STATUS.md` lists what exists today.
+
+## Ports
+
+| port | protocol | who listens |
+|---|---|---|
+| 47821 | UDP discovery | the teacher's console |
+| 47822 | TCP frames | the teacher's console |
+| 47830 | HTTP (reserved) | nothing yet |
+
+In M2 the console binds discovery and control on **loopback** only, so the
+Windows Firewall is never opened by a test. Binding every address is a
+separate decision with its own firewall rule, recorded in `docs/SECURITY.md`.
+
+## Security of the class code
+
+M2 compares the six-character code as text. That is enough to keep a student
+in the wrong room out, and it is not enough against a program that reads the
+network: the code crosses the socket unencrypted and the hello is not signed.
+The security milestone pins the teacher's public key at enrollment and signs
+the hello; until `docs/STATUS.md` says that row is ✅, this paragraph is the
+honest description.
 
 ## Discovery packet (separate from the frame)
 

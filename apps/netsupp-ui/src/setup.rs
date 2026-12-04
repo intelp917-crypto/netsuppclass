@@ -38,7 +38,10 @@ pub fn apply(settings: &mut Settings, role: &str, code: Option<&str>) -> Result<
 }
 
 fn is_code(code: &str) -> bool {
-    code.len() == CODE_LEN && code.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+    code.len() == CODE_LEN
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
 
 #[cfg(test)]

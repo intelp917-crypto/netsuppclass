@@ -144,7 +144,10 @@ mod tests {
         let mut session = Session::connect(peer());
         assert_eq!(
             session.agreed(),
-            Err(SessionError::WrongState(State::HelloSent, "agree to the hello"))
+            Err(SessionError::WrongState(
+                State::HelloSent,
+                "agree to the hello"
+            ))
         );
         assert_eq!(
             session.accepted(),

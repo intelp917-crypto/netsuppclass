@@ -1,10 +1,15 @@
 //! The few Windows details the program needs, kept in one small crate so the
 //! rest of the tree has no unsafe code and no Win32 types.
 //!
+//! The agent's seed is stored with DPAPI (`dpapi`), in machine scope, so one
+//! computer keeps one identity across Windows users.
+//!
 //! The program is a GUI-subsystem executable, so double-clicking a shortcut
 //! never opens a black command window behind it. A terminal that starts the
 //! program still gets its output because the program attaches to the console
 //! that started it.
+
+pub mod dpapi;
 
 /// Give the program a console when a terminal started it.
 ///
@@ -26,9 +31,7 @@ pub fn attach_parent_console() {}
 /// exists, so a double-click shows a sentence instead of nothing.
 #[cfg(windows)]
 pub fn message_box(title: &str, text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONINFORMATION, MB_OK, MessageBoxW,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
 
     let title = wide(title);
     let text = wide(text);

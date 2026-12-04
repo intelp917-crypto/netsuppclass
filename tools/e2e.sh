@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# The classroom run: one teacher's console and one student's agent, two real
+# processes on this machine, discovery on loopback, the real TCP control port
+# and the real SQLite file. It checks what the programs logged, not what they
+# were supposed to log.
+#
+#   bash tools/e2e.sh [data-folder]
+#
+# The console listens on loopback until the firewall milestone; a classroom on
+# the local network is a later measurement and STATUS.md says so.
+
+set -euo pipefail
+
+BIN=${NETSUPP_BIN:-./target/debug/netsupp.exe}
+DIR=${1:-.tmp/m2}
+WINDOWS=0
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) WINDOWS=1 ;;
+esac
+
+teacher_pid=""
+agent_pid=""
+
+stop() {
+    local pid=$1
+    [ -n "$pid" ] || return 0
+    if [ "$WINDOWS" = 1 ]; then
+        taskkill //F //T //PID "$pid" >/dev/null 2>&1 || true
+        for _ in $(seq 1 50); do
+            if ! tasklist //FI "PID eq $pid" 2>/dev/null | grep -q "$pid"; then
+                return 0
+            fi
+            sleep 0.1
+        done
+    else
+        kill "$pid" >/dev/null 2>&1 || true
+    fi
+}
+
+cleanup() {
+    stop "$agent_pid"
+    stop "$teacher_pid"
+}
+trap cleanup EXIT
+
+wait_for() {
+    wait_count "$1" "$2" 1 "${3:-200}"
+}
+
+wait_count() {
+    local file=$1
+    local text=$2
+    local wanted=$3
+    local tries=${4:-200}
+    for _ in $(seq 1 "$tries"); do
+        if [ -f "$file" ] && [ "$(grep -cF -- "$text" "$file" || true)" -ge "$wanted" ]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    echo "e2e: FAILED: '$text' never appeared in $file" >&2
+    echo "--- console.out ---" >&2
+    cat "$DIR/console.out" >&2 || true
+    echo "--- console.log ---" >&2
+    cat "$DIR/console/console.log" >&2 || true
+    echo "--- agent.log ---" >&2
+    cat "$DIR/agent/agent.log" >&2 || true
+    exit 1
+}
+
+BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
+[ -f "$BIN" ] || { echo "e2e: FAILED: $BIN does not exist; run cargo build -p netsupp" >&2; exit 1; }
+
+rm -rf "$DIR"
+mkdir -p "$DIR/console" "$DIR/agent"
+
+"$BIN" --data-dir "$DIR/console" teacher >"$DIR/console.out" 2>&1 &
+for _ in $(seq 1 100); do
+    [ -f "$DIR/console/netsupp.pid" ] && break
+    sleep 0.05
+done
+teacher_pid=$(cat "$DIR/console/netsupp.pid" 2>/dev/null || true)
+
+code=""
+for _ in $(seq 1 200); do
+    code=$("$BIN" --data-dir "$DIR/console" code 2>/dev/null | tr -d '\r' || true)
+    if [ "${#code}" = 6 ]; then
+        break
+    fi
+    code=""
+    sleep 0.1
+done
+if [ -z "$code" ]; then
+    echo "e2e: FAILED: the console never made a class code" >&2
+    cat "$DIR/console.out" >&2 || true
+    exit 1
+fi
+echo "e2e: class code $code"
+wait_for "$DIR/console/console.log" "the console listens for students"
+
+"$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+for _ in $(seq 1 100); do
+    [ -f "$DIR/agent/netsupp.pid" ] && break
+    sleep 0.05
+done
+agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+wait_for "$DIR/agent/agent.log" "joined the class"
+wait_for "$DIR/console/console.log" "device enrolled"
+wait_for "$DIR/console/console.log" "health"
+echo "e2e: the student joined and reported health"
+
+devices=$("$BIN" --data-dir "$DIR/console" devices)
+echo "$devices" | grep -q " student " || {
+    echo "e2e: FAILED: the console does not remember the student" >&2
+    echo "$devices" >&2
+    exit 1
+}
+echo "e2e: the console remembers the student"
+
+# A wrong code must be refused, and the refused student must not be enrolled.
+wrong_code=ZZZZZZ
+[ "$code" = "$wrong_code" ] && wrong_code=YYYYYY
+mkdir -p "$DIR/wrong"
+"$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
+for _ in $(seq 1 100); do
+    [ -f "$DIR/wrong/netsupp.pid" ] && break
+    sleep 0.05
+done
+wrong_pid=$(cat "$DIR/wrong/netsupp.pid" 2>/dev/null || true)
+wait_for "$DIR/console/console.log" "a student was refused"
+wait_for "$DIR/wrong/agent.log" "the teacher refused"
+if grep -q '"enrolled": true' "$DIR/wrong/settings.json" 2>/dev/null; then
+    echo "e2e: FAILED: a refused student was marked enrolled" >&2
+    exit 1
+fi
+stop "$wrong_pid"
+echo "e2e: a wrong class code was refused"
+
+stop "$agent_pid"
+agent_pid=""
+wait_for "$DIR/console/console.log" "device offline"
+echo "e2e: the console saw the student leave"
+
+"$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+for _ in $(seq 1 100); do
+    if [ -f "$DIR/agent/netsupp.pid" ] && [ "$(cat "$DIR/agent/netsupp.pid")" != "$agent_pid" ]; then
+        break
+    fi
+    sleep 0.05
+done
+agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+wait_for "$DIR/agent/agent.log" "the enrollment was saved"
+wait_for "$DIR/console/console.log" "device reconnected"
+wait_count "$DIR/agent/agent.log" "joined the class" 2 400
+echo "e2e: the student reconnected without the code"
+
+stop "$agent_pid"
+agent_pid=""
+stop "$teacher_pid"
+teacher_pid=""
+
+echo "--- console log ---"
+cat "$DIR/console/console.log"
+echo "--- agent log ---"
+cat "$DIR/agent/agent.log"
+echo "--- settings.json (agent) ---"
+cat "$DIR/agent/settings.json"
+echo
+echo "e2e: ok"

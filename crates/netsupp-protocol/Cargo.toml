@@ -7,4 +7,5 @@ license.workspace = true
 description = "Versioned wire format and messages of NetSupp Classroom"
 
 [dependencies]
+netsupp-core.workspace = true
 thiserror.workspace = true

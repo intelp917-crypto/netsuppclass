@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The key-value store the program keeps its state in"
+description = "The key-value and device store of NetSupp Classroom"
 
 [dependencies]
 thiserror.workspace = true
+rusqlite.workspace = true

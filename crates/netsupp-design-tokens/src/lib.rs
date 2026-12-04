@@ -162,7 +162,10 @@ impl Tokens {
         line("success", color.success[theme].clone());
         line("danger", color.danger[theme].clone());
         line("field", color.field[theme].clone());
-        line("font-family", format!("\"{}\", \"Segoe UI\", Tahoma, sans-serif", font.family));
+        line(
+            "font-family",
+            format!("\"{}\", \"Segoe UI\", Tahoma, sans-serif", font.family),
+        );
         line("font-caption", format!("{}px", font.caption));
         line("font-body", format!("{}px", font.body));
         line("font-title", format!("{}px", font.title));
@@ -213,9 +216,7 @@ impl Colors {
 
 fn is_hex(color: &str) -> bool {
     let bytes = color.as_bytes();
-    bytes.len() == 7
-        && bytes[0] == b'#'
-        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn luminance(color: &str) -> Result<f32, TokenError> {
@@ -238,7 +239,9 @@ mod tests {
     use super::*;
 
     fn tokens() -> Tokens {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(TOKENS_FILE);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(TOKENS_FILE);
         Tokens::load(&path).expect("the token file is in the repository")
     }
 
@@ -289,11 +292,19 @@ mod tests {
     #[test]
     fn a_bad_colour_is_refused() {
         let mut text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(TOKENS_FILE),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(TOKENS_FILE),
         )
         .expect("the token file");
-        text = text.replace("\"#FFFFFF\", \"#0B0F14\"],\n    \"surface\"", "\"#FFF\", \"#0B0F14\"],\n    \"surface\"");
-        assert!(matches!(Tokens::from_json(&text), Err(TokenError::Color(_))));
+        text = text.replace(
+            "\"#FFFFFF\", \"#0B0F14\"],\n    \"surface\"",
+            "\"#FFF\", \"#0B0F14\"],\n    \"surface\"",
+        );
+        assert!(matches!(
+            Tokens::from_json(&text),
+            Err(TokenError::Color(_))
+        ));
     }
 
     #[test]

@@ -12,7 +12,7 @@ mod setup;
 
 use std::path::PathBuf;
 
-use netsupp_core::config::{default_data_dir, Settings};
+use netsupp_core::config::{Settings, default_data_dir};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -51,9 +51,7 @@ fn save_setup(role: String, code: Option<String>) -> Result<(), String> {
     let path = settings_path();
     let mut settings = load();
     setup::apply(&mut settings, &role, code.as_deref()).map_err(|err| err.to_string())?;
-    settings
-        .save_to(&path)
-        .map_err(|err| err.to_string())?;
+    settings.save_to(&path).map_err(|err| err.to_string())?;
     Ok(())
 }
 

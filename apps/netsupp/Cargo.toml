@@ -12,9 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 netsupp-core.workspace = true
+netsupp-protocol.workspace = true
+netsupp-crypto.workspace = true
+netsupp-discovery.workspace = true
+netsupp-store.workspace = true
 netsupp-audit.workspace = true
 netsupp-win.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+getrandom.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
