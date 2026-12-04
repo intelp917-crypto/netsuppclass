@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-audit"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-classroom"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "getrandom 0.2.17",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-crypto"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -2095,7 +2095,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-design-tokens"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-discovery"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "netsupp-core",
  "thiserror 2.0.21",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-net"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "netsupp-core",
  "netsupp-protocol",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-protocol"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "netsupp-core",
  "thiserror 2.0.21",
@@ -2130,7 +2130,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-store"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-ui"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "netsupp-classroom",
  "netsupp-core",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-win"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "windows-sys 0.52.0",

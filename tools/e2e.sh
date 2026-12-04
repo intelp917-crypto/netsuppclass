@@ -233,6 +233,28 @@ echo "$attendance" | grep -q "minutes=" || {
 }
 echo "e2e: attendance kept $(echo "$attendance" | grep -c 'minutes=') session(s)"
 
+# The institute gets a CSV from the same table, through the same command.
+csv="$(pwd -W)/$DIR/attendance.csv"
+"$BIN" --data-dir "$DIR/console" attendance --days 7 --csv "$csv" >"$DIR/attendance.out" 2>&1 || {
+    echo "e2e: FAILED: the CSV report was not written" >&2
+    cat "$DIR/attendance.out" >&2
+    exit 1
+}
+head -1 "$csv" | grep -qx 'device_id,name,sessions,minutes' || {
+    echo "e2e: FAILED: the CSV header is wrong" >&2
+    head -1 "$csv" >&2
+    exit 1
+}
+[ "$(wc -l < "$csv")" -ge 2 ] || {
+    echo "e2e: FAILED: the CSV has no device row" >&2
+    exit 1
+}
+grep -q 'DESKTOP-3U3020C' "$csv" || {
+    echo "e2e: FAILED: the CSV lost the device name" >&2
+    exit 1
+}
+echo "e2e: the report has $(($(wc -l < "$csv") - 1)) device row(s)"
+
 echo "--- console log ---"
 cat "$DIR/console/console.log"
 echo "--- agent log ---"

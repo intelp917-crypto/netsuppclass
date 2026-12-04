@@ -29,6 +29,7 @@ mod agent;
 mod incoming;
 mod logging;
 mod pid;
+mod report;
 mod requests;
 
 #[derive(Parser)]
@@ -63,8 +64,15 @@ enum Command {
     Code,
     /// Print the devices the console remembers
     Devices,
-    /// Print the class sessions of the last 24 hours
-    Attendance,
+    /// Print the class sessions, and optionally write them as a CSV
+    Attendance {
+        /// How many days back to count
+        #[arg(long, default_value_t = 1)]
+        days: u32,
+        /// Write the same rows to this CSV file
+        #[arg(long)]
+        csv: Option<PathBuf>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -95,7 +103,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
-        Command::Attendance => attendance(&settings),
+        Command::Attendance { days, csv } => attendance(&settings, days, csv),
     }
 }
 
@@ -131,18 +139,19 @@ fn devices(settings: &Settings) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn attendance(settings: &Settings) -> anyhow::Result<()> {
+fn attendance(settings: &Settings, days: u32, csv_path: Option<PathBuf>) -> anyhow::Result<()> {
     let store = SqliteStore::open(&settings.data_dir.join("console.db"))
         .context("the console database could not be opened")?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0);
-    let sessions = store.sessions_all(now - 24 * 60 * 60 * 1000)?;
+    let since = now - i64::from(days.max(1)) * 24 * 60 * 60 * 1000;
+    let sessions = store.sessions_all(since)?;
     if sessions.is_empty() {
-        println!("no sessions in the last 24 hours");
+        println!("no sessions in the last {} day(s)", days.max(1));
     }
-    for session in sessions {
+    for session in &sessions {
         let left = session
             .left_ms
             .map(|left| left.to_string())
@@ -155,6 +164,22 @@ fn attendance(settings: &Settings) -> anyhow::Result<()> {
             left,
             session.minutes(now)
         );
+    }
+    let reports = report::summarize(&sessions, now);
+    let total_sessions: usize = reports.iter().map(|report| report.sessions).sum();
+    let total_minutes: i64 = reports.iter().map(|report| report.minutes).sum();
+    println!(
+        "{} device(s), {} session(s), {} minute(s) in the last {} day(s)",
+        reports.len(),
+        total_sessions,
+        total_minutes,
+        days.max(1)
+    );
+    if let Some(path) = csv_path {
+        let text = report::csv(&reports);
+        std::fs::write(&path, text)
+            .with_context(|| format!("the report could not be written to {}", path.display()))?;
+        println!("wrote {} ({} device(s))", path.display(), reports.len());
     }
     Ok(())
 }
