@@ -219,7 +219,7 @@ impl Ui {
         ui.percent = percent;
         ui.preview = true;
         if matches!(phase, Phase::Working) {
-            ui.status = "Installing…".into();
+            ui.status = "در حال نصب…".into();
         }
         ui
     }
@@ -288,11 +288,17 @@ unsafe fn text(
     w: f32,
     h: f32,
     align: Align,
-    _rtl: bool,
+    rtl: bool,
 ) {
     if value.is_empty() || w <= 0.0 || h <= 0.0 {
         return;
     }
+    // A Persian block keeps its alignment meaning: GDI+ swaps Near and Far for a
+    // right-to-left format string, which lands the text on the mirrored edge.
+    // A Latin block (version, port, class code) draws forwards and so has to
+    // swap its own alignment instead.
+    let x = mx(x, w);
+    let align = if rtl { align } else { mirrored_align(align) };
     // Persian below 12px reads as noise at Windows DPI; nothing in this window
     // may ask for it. Titles are well above the floor, so only captions move.
     let size = size.max(12.5);
@@ -312,7 +318,10 @@ unsafe fn text(
         let _ = GdipCreateStringFormat(0, 0, &mut format);
         // Wrap: a caption that does not fit should take a second line, not lose
         // its last words at the edge of the card.
-        let _ = GdipSetStringFormatFlags(format, 0);
+        // 0x00000001 is GDI+'s StringFormatFlagsDirectionRightToLeft: the
+        // paragraph runs right to left, so a mixed line (a number inside a
+        // Persian sentence) keeps its place instead of jumping to the wrong end.
+        let _ = GdipSetStringFormatFlags(format, if rtl { 1 } else { 0 });
         let alignment = match align {
             Align::Center => StringAlignmentCenter,
             Align::Right => StringAlignmentFar,
@@ -357,6 +366,7 @@ unsafe fn rounded(
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    let x = mx(x, w);
     unsafe {
         let mut path: *mut GpPath = std::ptr::null_mut();
         if GdipCreatePath(FillModeAlternate, &mut path).0 != 0 {
@@ -391,6 +401,7 @@ unsafe fn fill_rect(g: *mut GpGraphics, x: f32, y: f32, w: f32, h: f32, color: u
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    let x = mx(x, w);
     unsafe {
         let b = brush(color);
         let _ = GdipFillRectangle(g, b, x, y, w, h);
@@ -399,6 +410,7 @@ unsafe fn fill_rect(g: *mut GpGraphics, x: f32, y: f32, w: f32, h: f32, color: u
 }
 
 unsafe fn circle(g: *mut GpGraphics, x: f32, y: f32, d: f32, fill: u32) {
+    let x = mx(x, d);
     unsafe {
         let b = brush(fill);
         let _ = GdipFillEllipse(g, b, x, y, d, d);
@@ -407,6 +419,22 @@ unsafe fn circle(g: *mut GpGraphics, x: f32, y: f32, d: f32, fill: u32) {
 }
 
 unsafe fn line(
+    g: *mut GpGraphics,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    width: f32,
+    color: u32,
+) {
+    let x1 = mx(x1, 0.0);
+    let x2 = mx(x2, 0.0);
+    line_raw(g, x1, y1, x2, y2, width, color);
+}
+
+/// A line at exactly these pixel coordinates, with no mirroring applied. Used
+/// by the ticks, which keep their own shape and only move to the mirrored spot.
+unsafe fn line_raw(
     g: *mut GpGraphics,
     x1: f32,
     y1: f32,
@@ -468,6 +496,35 @@ pub const WORK_CENTER: f32 = RAIL_W + (LOGICAL_W - RAIL_W) / 2.0;
 /// Button row of the success screen.
 const DONE_BTN: (f32, f32, f32, f32) = (WORK_CENTER - 85.0, 372.0, 170.0, BTN_H);
 
+/// Mirror a rectangle into the right-to-left layout.
+///
+/// The window is written once, in left-to-right coordinates, and every shape is
+/// flipped when it is painted, so the Persian wizard gets its brand rail on the
+/// right without a second set of layout constants (and without the two copies
+/// drifting apart). Glyphs are never mirrored: text is placed at the mirrored
+/// rectangle and draws forwards.
+/// Width the painter is currently drawing into. Every helper receives pixel
+/// coordinates, so the mirror axis has to be the scaled width, not 900.
+thread_local! {
+    static FRAME_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+fn mx(x: f32, w: f32) -> f32 {
+    let scale = FRAME_SCALE.with(|s| s.get());
+    LOGICAL_W * scale - x - w
+}
+
+/// The alignment a Latin block needs after the mirror: a block that hugged the
+/// left edge now hugs the right one.
+
+fn mirrored_align(align: Align) -> Align {
+    match align {
+        Align::Left => Align::Right,
+        Align::Right => Align::Left,
+        Align::Center => Align::Center,
+    }
+}
+
 unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
     let k = |v: f32| v * scale;
     unsafe {
@@ -475,6 +532,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         if GdipCreateFromHDC(hdc, &mut g).0 != 0 {
             return;
         }
+        FRAME_SCALE.with(|s| s.set(scale));
         set_quality(g);
         let _ = GdipGraphicsClear(g, BG);
 
@@ -489,15 +547,15 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         // --- work area: title block -----------------------------------------
         let uninstall = ui.mode == Mode::Uninstall;
         let title = if uninstall {
-            "Uninstall NetSupp Classroom"
+            "حذف نت‌ساپ کلاس"
         } else {
-            "Install NetSupp Classroom"
+            "نصب نت‌ساپ کلاس"
         };
         text(g, title, k(23.0), true, INK, k(CONTENT_X), k(52.0), k(CONTENT_W - 96.0), k(32.0), Align::Left, true);
         let subtitle = if uninstall {
-            "Removes the program and the shortcuts from this computer."
+            "برنامه و میان‌برهای آن از این رایانه پاک می‌شود."
         } else {
-            "Choose what this computer does, then press Install."
+            "نقش این رایانه را انتخاب کنید، سپس «نصب» را بزنید."
         };
         text(g, subtitle, k(12.0), false, MUTED, k(CONTENT_X), k(92.0), k(CONTENT_W - 96.0), k(20.0), Align::Left, true);
         text(
@@ -519,7 +577,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
         } else {
             text(
                 g,
-                "WHAT DOES THIS COMPUTER DO?",
+                "این رایانه چه کاری انجام می‌دهد؟",
                 k(11.0),
                 true,
                 MUTED,
@@ -548,7 +606,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                 );
                 text(
                     g,
-                    "The teacher console runs on this computer.",
+                    "کنسول معلم روی این رایانه اجرا می‌شود.",
                     k(12.5),
                     true,
                     INK,
@@ -561,7 +619,7 @@ unsafe fn paint(hdc: HDC, _width: i32, _height: i32, scale: f32, ui: &Ui) {
                 );
                 text(
                     g,
-                    "Student computers are discovered automatically: screen broadcast, class lock, interaction and attendance are all in the console.",
+                    "رایانه‌های دانش‌آموز خودکار پیدا می‌شوند: پخش صفحه، قفل کلاس، تعامل و حضور و غیاب، همه از همین کنسول.",
                     k(11.0),
                     false,
                     MUTED,
@@ -633,15 +691,15 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         rounded(g, k(57.0), k(68.0), k(6.0), k(4.0), k(1.0), Some(RAIL), None);
         rounded(g, k(52.0), k(71.0), k(16.0), k(2.0), k(1.0), Some(RAIL), None);
 
-        text(g, "NetSupp", k(20.0), true, ON_RAIL, k(100.0), k(38.0), k(150.0), k(26.0), Align::Left, false);
-        text(g, "Classroom", k(12.0), false, ON_RAIL_MUTED, k(100.0), k(64.0), k(150.0), k(18.0), Align::Left, false);
+        text(g, "نت‌ساپ", k(20.0), true, ON_RAIL, k(100.0), k(36.0), k(150.0), k(28.0), Align::Left, true);
+        text(g, "کلاس", k(12.0), false, ON_RAIL_MUTED, k(100.0), k(64.0), k(150.0), k(18.0), Align::Left, true);
 
         fill_rect(g, k(36.0), k(120.0), k(RAIL_W - 72.0), k(1.0), RAIL_LINE);
 
         let uninstall = ui.mode == Mode::Uninstall;
         text(
             g,
-            if uninstall { "REMOVAL" } else { "SETUP STEPS" },
+            if uninstall { "حذف برنامه" } else { "مراحل نصب" },
             k(10.5),
             true,
             ON_RAIL_MUTED,
@@ -654,9 +712,9 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         );
 
         let steps: [&str; 3] = if uninstall {
-            ["Review", "Remove", "Finish"]
+            ["بازبینی", "حذف", "پایان"]
         } else {
-            ["Computer role", "Class code", "Install & finish"]
+            ["نقش رایانه", "کد کلاس", "نصب و پایان"]
         };
         let active = if uninstall {
             3
@@ -708,14 +766,14 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
                 k(RAIL_W - 106.0),
                 k(18.0),
                 Align::Left,
-                false,
+                true,
             );
         }
 
         fill_rect(g, k(36.0), k(504.0), k(RAIL_W - 72.0), k(1.0), RAIL_LINE);
         text(
             g,
-            "National University of Skills",
+            "دانشگاه ملی مهارت",
             k(10.5),
             false,
             ON_RAIL,
@@ -724,11 +782,11 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(RAIL_W - 72.0),
             k(16.0),
             Align::Left,
-            false,
+            true,
         );
         text(
             g,
-            "Local network only",
+            "فقط شبکهٔ محلی",
             k(10.5),
             false,
             ON_RAIL_MUTED,
@@ -737,11 +795,11 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(RAIL_W - 72.0),
             k(16.0),
             Align::Left,
-            false,
+            true,
         );
         text(
             g,
-            "No internet connection is used.",
+            "از اینترنت استفاده نمی‌شود.",
             k(10.5),
             false,
             ON_RAIL_MUTED,
@@ -750,7 +808,7 @@ unsafe fn draw_rail(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             k(RAIL_W - 72.0),
             k(16.0),
             Align::Left,
-            false,
+            true,
         );
     }
 }
@@ -760,7 +818,7 @@ unsafe fn draw_code_field(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
     unsafe {
         text(
             g,
-            "CLASS CODE",
+            "کد کلاس",
             k(11.0),
             true,
             MUTED,
@@ -785,9 +843,9 @@ unsafe fn draw_code_field(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         text(
             g,
             if invalid {
-                "The code must be exactly six English characters."
+                "کد باید دقیقاً شش نویسهٔ انگلیسی باشد."
             } else {
-                "Six characters, copied from the teacher console."
+                "شش نویسه، از کنسول معلم کپی کنید."
             },
             k(11.0),
             false,
@@ -824,7 +882,7 @@ unsafe fn draw_actions(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         );
         text(
             g,
-            "Cancel",
+            "انصراف",
             k(12.5),
             false,
             INK,
@@ -859,11 +917,11 @@ unsafe fn draw_actions(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             None,
         );
         let label = if working {
-            "Working…"
+            "در حال انجام…"
         } else if uninstall {
-            "Uninstall"
+            "حذف"
         } else {
-            "Install"
+            "نصب"
         };
         text(
             g,
@@ -914,8 +972,11 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
         let dot_y = y + CARD_H / 2.0 - dot / 2.0;
         if selected {
             circle(g, k(dot_x), k(dot_y), k(dot), ACCENT);
-            line(g, k(dot_x + 6.0), k(dot_y + 11.0), k(dot_x + 10.0), k(dot_y + 15.0), k(2.0), WHITE);
-            line(g, k(dot_x + 10.0), k(dot_y + 15.0), k(dot_x + 16.0), k(dot_y + 7.0), k(2.0), WHITE);
+            // A mirrored tick reads as a chevron, so only the tick's centre
+            // moves to the mirrored spot; its shape stays put.
+            let tick = LOGICAL_W - (dot_x + 11.0);
+            line_raw(g, k(tick - 5.0), k(dot_y + 11.0), k(tick - 1.0), k(dot_y + 15.0), k(2.0), WHITE);
+            line_raw(g, k(tick - 1.0), k(dot_y + 15.0), k(tick + 5.0), k(dot_y + 7.0), k(2.0), WHITE);
         } else {
             rounded(
                 g,
@@ -931,12 +992,12 @@ unsafe fn draw_card(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui, role: R
 
         let (title, desc) = match role {
             Role::Teacher => (
-                "Teacher",
-                "Runs the class console: live grid, screen broadcast, class lock, attendance.",
+                "معلم",
+                "کنسول کلاس را اجرا می‌کند: جدول زنده، پخش صفحه، قفل کلاس و حضور و غیاب.",
             ),
             Role::Student => (
-                "Student",
-                "Runs the agent in the system tray. No window, no menus, no tray pop-ups.",
+                "دانش‌آموز",
+                "عامل در سینی سیستم اجرا می‌شود؛ بدون پنجره، بدون منو و بدون اعلان بازشو.",
             ),
         };
         let text_x = CONTENT_X + 60.0;
@@ -960,7 +1021,7 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         );
         text(
             g,
-            "This program will be removed from this computer.",
+            "این برنامه از این رایانه پاک می‌شود.",
             k(12.5),
             true,
             INK,
@@ -973,7 +1034,7 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         );
         text(
             g,
-            "The agent, the console, the shortcuts and the firewall rules go with it.",
+            "عامل، کنسول، میان‌برها و قواعد فایروال هم با آن پاک می‌شوند.",
             k(11.5),
             false,
             MUTED,
@@ -987,9 +1048,9 @@ unsafe fn draw_uninstall(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         text(
             g,
             if ui.purge {
-                "Class data, the database and reports are deleted too."
+                "دادهٔ کلاس‌ها، پایگاه داده و گزارش‌ها هم حذف می‌شوند."
             } else {
-                "Class data and reports stay in ProgramData\\NetSupp."
+                "دادهٔ کلاس‌ها و گزارش‌ها در ProgramData\\NetSupp می‌مانند."
             },
             k(11.5),
             false,
@@ -1010,31 +1071,32 @@ unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
         let d = 88.0;
         let uninstall = ui.mode == Mode::Uninstall;
         circle(g, k(cx - d / 2.0), k(152.0), k(d), if uninstall { RED } else { GREEN });
-        line(g, k(cx - 17.0), k(194.0), k(cx - 5.0), k(206.0), k(5.0), WHITE);
-        line(g, k(cx - 5.0), k(206.0), k(cx + 19.0), k(182.0), k(5.0), WHITE);
+        let tick = LOGICAL_W - cx;
+        line_raw(g, k(tick - 17.0), k(194.0), k(tick - 5.0), k(206.0), k(5.0), WHITE);
+        line_raw(g, k(tick - 5.0), k(206.0), k(tick + 19.0), k(182.0), k(5.0), WHITE);
 
         let title = if uninstall {
-            "Uninstall complete"
+            "حذف کامل شد"
         } else {
-            "Installation complete"
+            "نصب کامل شد"
         };
-        text(g, title, k(23.0), true, INK, k(RAIL_W + 24.0), k(266.0), k(LOGICAL_W - RAIL_W - 48.0), k(34.0), Align::Center, false);
+        text(g, title, k(23.0), true, INK, k(RAIL_W + 24.0), k(266.0), k(LOGICAL_W - RAIL_W - 48.0), k(34.0), Align::Center, true);
 
         let body = match (ui.mode, ui.role) {
             (Mode::Uninstall, _) => {
-                "Removed. Data you chose to keep is still in ProgramData\\NetSupp.".to_string()
+                "حذف شد. داده‌هایی که انتخاب کردید بمانند، هنوز در ProgramData\\NetSupp هستند.".to_string()
             }
             (_, Role::Teacher) => {
-                "The teacher console is installed. Start “NetSupp Classroom” from the desktop.".to_string()
+                "کنسول معلم نصب شد. «نت‌ساپ کلاس» را از دسکتاپ اجرا کنید.".to_string()
             }
             (_, Role::Student) => {
-                "The student agent is installed and running in the system tray.".to_string()
+                "عامل دانش‌آموز نصب شد و در سینی سیستم اجرا می‌شود.".to_string()
             }
         };
         text(g, &body, k(12.0), false, MUTED, k(RAIL_W + 48.0), k(310.0), k(LOGICAL_W - RAIL_W - 96.0), k(44.0), Align::Center, true);
         text(
             g,
-            "Press Finish to close this window.",
+            "برای بستن این پنجره «پایان» را بزنید.",
             k(11.0),
             false,
             FAINT,
@@ -1057,7 +1119,7 @@ unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
             Some(if hovered { ACCENT_HOVER } else { ACCENT }),
             None,
         );
-        text(g, "Finish", k(13.0), true, WHITE, k(DONE_BTN.0), k(DONE_BTN.1 + 12.0), k(DONE_BTN.2), k(20.0), Align::Center, false);
+        text(g, "پایان", k(13.0), true, WHITE, k(DONE_BTN.0), k(DONE_BTN.1 + 12.0), k(DONE_BTN.2), k(20.0), Align::Center, true);
 
         fill_rect(g, k(RAIL_W), k(FOOTER_LINE_Y), k(LOGICAL_W - RAIL_W), k(1.0), LINE);
     }
@@ -1068,6 +1130,9 @@ unsafe fn draw_done(g: *mut GpGraphics, k: impl Fn(f32) -> f32, ui: &Ui) {
 // ---------------------------------------------------------------------------
 
 fn hit_at(ui: &Ui, x: f32, y: f32) -> Option<Hit> {
+    // Clicks arrive in window coordinates; the hit rectangles are laid out in the
+    // mirrored coordinate system, so the cursor is mirrored once, here.
+    let x = LOGICAL_W - x;
     if ui.phase == Phase::Working {
         return None;
     }
@@ -1127,7 +1192,7 @@ unsafe fn sync_edit(ui: &mut Ui, hwnd: HWND) {
         let _ = ShowWindow(ui.edit, if visible { SW_SHOW } else { SW_HIDE });
         if visible {
             let rect = (
-                ((CONTENT_X + 14.0) * scale) as i32,
+                (mx(CONTENT_X + 14.0, CONTENT_W - 28.0) * scale) as i32,
                 ((FIELD_Y + 12.0) * scale) as i32,
                 ((CONTENT_W - 28.0) * scale) as i32,
                 ((FIELD_H - 22.0) * scale) as i32,
@@ -1152,9 +1217,9 @@ unsafe fn start_job(ui: &mut Ui, hwnd: HWND) {
     ui.percent = 0;
     ui.error = None;
     ui.status = if ui.mode == Mode::Uninstall {
-        "Uninstalling…".into()
+        "در حال حذف…".into()
     } else {
-        "Installing…".into()
+        "در حال نصب…".into()
     };
     if let Ok(mut job) = ui.job.lock() {
         *job = Job {
@@ -1562,9 +1627,9 @@ pub fn run(mut ui: Ui) -> Result<(), String> {
         let y = ((screen_h - height) / 2).max(0);
 
         let title = if ui.mode == Mode::Uninstall {
-            "Uninstall NetSupp Classroom"
+            "حذف نت‌ساپ کلاس"
         } else {
-            "Install NetSupp Classroom"
+            "نصب نت‌ساپ کلاس"
         };
         let title_w = crate::sys::wide(title);
         let pointer = Box::into_raw(Box::new(ui));
@@ -1582,7 +1647,7 @@ pub fn run(mut ui: Ui) -> Result<(), String> {
             Some(windows::Win32::Foundation::HINSTANCE(instance.0)),
             Some(pointer as *const core::ffi::c_void),
         )
-        .map_err(|err| format!("Could not create the installer window: {err}"))?;
+        .map_err(|err| format!("ساخت پنجرهٔ نصب ممکن نشد: {err}"))?;
 
         let mut titled = false;
         if let Some(path) = icon_path {
@@ -1672,9 +1737,10 @@ mod tests {
                 .expect("an off-screen frame buffer");
             paint(frame.hdc, LOGICAL_W as i32, LOGICAL_H as i32, 1.0, &ui);
             // COLORREF is 0x00BBGGRR.
-            let rail = GetPixel(frame.hdc, 130, 300).0;
-            let sheet = GetPixel(frame.hdc, 700, 460).0;
-            let accent = GetPixel(frame.hdc, CONTENT_X as i32 + 33, 332).0;
+            // The frame is mirrored, so the probes sit on the opposite side.
+            let rail = GetPixel(frame.hdc, (LOGICAL_W as i32) - 130, 300).0;
+            let sheet = GetPixel(frame.hdc, (LOGICAL_W as i32) - 700, 460).0;
+            let accent = GetPixel(frame.hdc, (LOGICAL_W as i32) - (CONTENT_X as i32 + 33), 332).0;
             assert_eq!(rail, 0x004B_1B1E, "rail pixel came back {rail:06X}");
             assert_eq!(sheet, 0x00FF_FFFF, "sheet pixel came back {sheet:06X}");
             assert_eq!(accent, 0x00CA_3843, "accent pixel came back {accent:06X}");

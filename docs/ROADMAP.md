@@ -201,10 +201,10 @@ defects that real use exposed:
 | Closing it from Task Manager in a standard account | ⬜ untested |
 | Tests on real Windows 7/8/10 | ⬜ **no claim is made about untested support** |
 | One shared palette for wizard and console, with a guard test over `ui.rs` | ✅ built ([`DESIGN.md`](DESIGN.md)) |
-| Persian, right-to-left console with a bundled Vazirmatn font and one design scale | ✅ built and reviewed with real renders and screenshots (`1.9.0`) |
+| Persian, right-to-left console with a bundled Vazirmatn font and one design scale | ✅ built and reviewed with real renders and screenshots (`1.10.0`) |
 | Persian console window, audit log, CSV, tray notifications and help catalog | ✅ built; audit actions, details and toasts are Persian, the chain stays verifiable |
-| Persian web dashboard (markup, client strings, RTL layout, `?view=` deep links) | ✅ built and photographed from the running console at `1.9.0` |
-| Persian installer wizard (GDI+ strings, RTL string format, mirrored brand rail) | 🔴 not started — the wizard still draws English text; the console and the agent tray are done |
+| Persian web dashboard (markup, client strings, RTL layout, `?view=` deep links) | ✅ built and photographed from the running console at `1.10.0` |
+| Persian installer wizard (GDI+ strings, RTL string format, mirrored brand rail) | ✅ built; the five screens are rendered with `--render-preview` and reviewed by eye (`1.10.0`) |
 
 ---
 
@@ -221,7 +221,6 @@ defects that real use exposed:
 5. **Privileged SYSTEM helper** and then program/internet policy (phase 7).
 6. **Real input lock** in a signed driver; today there is only the full-screen overlay and
    software-level control.
-7. **Persian installer wizard** — the last English surface. Work through `apps/netsupp-setup`:
-   translate `ui.rs` strings, set `StringFormatFlagsDirectionRightToLeft` in the GDI+ text path,
-   mirror the brand rail to the right of the work area, then re-render the five screens with
-   `--render-preview` and replace `docs/screenshots/setup-*.png`.
+7. **Persian agent tray menu** — the last English surface. The student agent's tray menu is
+   drawn by Win32 and still draws English; translate its items, then check it in a real session
+   (the tray icon is not part of `--render-preview`).

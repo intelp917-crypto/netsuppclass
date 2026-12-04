@@ -95,7 +95,7 @@ fn ensure_elevated(args: &[String], silent: bool) -> bool {
                     "Administrator rights were not granted, so the program installs for this user only.
 
 Firewall rules and the system watchdog are not registered in that case; the teacher has to set them up by hand before running the console.",
-                    "Installing without administrator rights",
+                    "نصب بدون دسترسی مدیر سیستم",
                     sys::MB_OK | sys::MB_ICONINFORMATION,
                 );
             }
@@ -115,7 +115,7 @@ fn stage_and_elevate(args: &[String]) -> Result<i32, String> {
         // A locked-down ProgramData still lets the user write to their own TEMP.
         stage = std::env::temp_dir().join("NetSuppSetup").join(&name);
         std::fs::create_dir_all(&stage)
-            .map_err(|err| format!("Could not create the temporary install folder: {err}"))?;
+            .map_err(|err| format!("ساخت پوشهٔ موقت نصب ممکن نشد: {err}"))?;
     }
     for name in [
         "netsupp-setup.exe",
@@ -128,7 +128,7 @@ fn stage_and_elevate(args: &[String]) -> Result<i32, String> {
         let from = source.join(name);
         if from.is_file() {
             std::fs::copy(&from, stage.join(name))
-                .map_err(|err| format!("Could not prepare the install files: {err}"))?;
+                .map_err(|err| format!("آماده‌سازی فایل‌های نصب ممکن نشد: {err}"))?;
         }
     }
 
@@ -221,7 +221,7 @@ fn run_wizard(args: &[String]) -> i32 {
     let result = ui::run(app);
     if let Err(err) = result {
         log_failure(&err);
-        sys::message_box(&err, "Installation stopped", sys::MB_OK | sys::MB_ICONERROR);
+        sys::message_box(&err, "نصب متوقف شد", sys::MB_OK | sys::MB_ICONERROR);
         return 1;
     }
     let completed = job
@@ -282,7 +282,7 @@ fn render_preview(path: &Path, scene: &str, scale: f32) -> Result<(), String> {
         };
         let mut bits = std::ptr::null_mut();
         let dib = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)
-            .map_err(|err| format!("Could not build the preview image: {err}"))?;
+            .map_err(|err| format!("ساخت تصویر پیش‌نمایش ممکن نشد: {err}"))?;
         let old = SelectObject(memory, dib.into());
         ui::paint_for_preview(
             memory,
@@ -307,10 +307,10 @@ fn render_preview(path: &Path, scene: &str, scale: f32) -> Result<(), String> {
             );
             let _ = GdipDisposeImage(bitmap);
             if status.0 != 0 {
-                return Err("Could not save the preview image.".to_string());
+                return Err("ذخیرهٔ تصویر پیش‌نمایش ممکن نشد.".to_string());
             }
         } else {
-            return Err("Could not convert the window to an image.".to_string());
+            return Err("تبدیل پنجره به تصویر ممکن نشد.".to_string());
         }
         let _ = SelectObject(memory, old);
         let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(dib.0));

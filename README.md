@@ -10,14 +10,14 @@ A classroom management, monitoring and remote-control platform for Windows teach
 
 A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.9.0` — the console opens as a **Persian, right-to-left dashboard**
+> **Status:** release `1.10.0` — every window opens as a **Persian, right-to-left application**
 > in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
 > with no Persian font installed), and the same executable still carries the native GPUI window
 > as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
 > console share one design: dark brand rail, white sheets, hairline borders, one indigo accent,
 > nothing below 12.5 px. No cmd window opens behind the program (GUI subsystem + attach to
 > the parent console), the application icon is embedded in the executables, and the installer
-> draws a two-panel wizard (brand rail + work area, five screens — see §0.1). Phase 6A (class interaction) was already built on protocol v4
+> draws a two-panel wizard (brand rail on the right + work area, five screens, all Persian — see §0.1). Phase 6A (class interaction) was already built on protocol v4
 > (hand, got it / not yet, poll, ticker) and is exercised by `tools/e2e.ps1`. The end-to-end path
 > "automatic discovery → enrollment with a code → automatic approval → health report → live
 > thumbnail → remote control → file transfer → teacher screen broadcast → class lock and bulk
@@ -64,9 +64,11 @@ left-to-right inside its own span so it reads the way it is typed.
 > «این ج وری». Latin-only fields (IP addresses, ports, the class code, version numbers) sit in a
 > `.ltr` monospace span; everything else is shaped by the browser's Persian text stack.
 >
-> The installer wizard and the agent's tray menu still draw English text — converting the
-> native GDI+ installer (strings, right-to-left formatting and a mirrored rail) is the next
-> item in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> The installer wizard is Persian now too: its GDI+ strings are translated, every Persian block
+> is drawn with `StringFormatFlagsDirectionRightToLeft` and the brand rail is mirrored to the
+> right, so a tick keeps its shape while the layout flips. The agent's tray menu still draws
+> English text — the one remaining English surface, the next item in
+> [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -101,7 +103,7 @@ left-to-right inside its own span so it reads the way it is typed.
 | Installer without flicker + automatic per-user fallback without UAC | ✅ built | [`docs/INSTALLER.md`](docs/INSTALLER.md) |
 | Application icon (projector and class) in exe, shortcut and tray | ✅ tested | `resources/netsupp.ico`, 7 sizes (16–256) |
 | No cmd window when started from a shortcut or after install | ✅ tested | Windows subsystem + `attach_parent_console` |
-| English interface on one design scale, both windows | ✅ unit guard + visual review | [`docs/DESIGN.md`](docs/DESIGN.md) |
+| Persian, right-to-left interface on one design scale, every window | ✅ unit guard + visual review | [`docs/DESIGN.md`](docs/DESIGN.md) |
 | Session mode: free/practice/exam/presentation + timer with automatic end | ✅ tested (E2E) | Exam mode locks the devices and unlocks them at the end; presentation starts the broadcast |
 | Media (webcam/audio/MP4), program/internet/USB policy | ⬜ phases 6C–8 | Design in `docs/ROADMAP.md` |
 | Full keyboard/mouse input lock and hiding from Task Manager for an admin user | ⬜ | Needs a signed driver; today only the full-screen overlay exists |

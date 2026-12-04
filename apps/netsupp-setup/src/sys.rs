@@ -98,9 +98,9 @@ pub fn relaunch_elevated(exe: &Path, args: &[String]) -> Result<i32, String> {
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }
-        .map_err(|err| format!("The administrator request failed: {err}"))?;
+        .map_err(|err| format!("درخواست دسترسی مدیر سیستم شکست خورد: {err}"))?;
     if info.hProcess.is_invalid() {
-        return Err("The administrator request was declined.".to_string());
+        return Err("درخواست دسترسی مدیر سیستم رد شد.".to_string());
     }
     unsafe {
         WaitForSingleObject(info.hProcess, INFINITE);
@@ -117,7 +117,7 @@ fn output_of(program: &str, args: &[String]) -> Result<(bool, String), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .output()
-        .map_err(|err| format!("Could not run {program}: {err}"))?;
+        .map_err(|err| format!("اجرای {program} ممکن نشد: {err}"))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -157,34 +157,34 @@ pub fn create_shortcut(
 ) -> Result<(), String> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)
-            .map_err(|err| format!("Could not create the shortcut: {err}"))?;
+            .map_err(|err| format!("ساخت میان‌بر ممکن نشد: {err}"))?;
         let target_w = wide_path(target);
         link.SetPath(PCWSTR(target_w.as_ptr()))
-            .map_err(|err| format!("Invalid shortcut path: {err}"))?;
+            .map_err(|err| format!("مسیر میان‌بر معتبر نیست: {err}"))?;
         let args_w = wide(arguments);
         link.SetArguments(PCWSTR(args_w.as_ptr()))
-            .map_err(|err| format!("Invalid shortcut arguments: {err}"))?;
+            .map_err(|err| format!("پارامترهای میان‌بر معتبر نیستند: {err}"))?;
         let dir_w = wide_path(workdir);
         link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
-            .map_err(|err| format!("Invalid shortcut working folder: {err}"))?;
+            .map_err(|err| format!("پوشهٔ کاری میان‌بر معتبر نیست: {err}"))?;
         if let Some(icon) = icon {
             let icon_w = wide_path(icon);
             link.SetIconLocation(PCWSTR(icon_w.as_ptr()), 0)
-                .map_err(|err| format!("Invalid shortcut icon: {err}"))?;
+                .map_err(|err| format!("نشان میان‌بر معتبر نیست: {err}"))?;
         }
         let desc_w = wide(description);
         let _ = link.SetDescription(PCWSTR(desc_w.as_ptr()));
         let _ = link.SetShowCmd(SW_SHOWNORMAL);
         if let Some(parent) = lnk.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|err| format!("Could not create the shortcut folder: {err}"))?;
+                .map_err(|err| format!("ساخت پوشهٔ میان‌بر ممکن نشد: {err}"))?;
         }
         let lnk_w = wide_path(lnk);
         let file: windows::Win32::System::Com::IPersistFile = link
             .cast()
-            .map_err(|err| format!("Could not save the shortcut: {err}"))?;
+            .map_err(|err| format!("ذخیرهٔ میان‌بر ممکن نشد: {err}"))?;
         file.Save(PCWSTR(lnk_w.as_ptr()), true)
-            .map_err(|err| format!("Could not write the shortcut \"{}\": {err}", lnk.display()))?;
+            .map_err(|err| format!("نوشتن میان‌بر «{}» ممکن نشد: {err}", lnk.display()))?;
         Ok(())
     }
 }
@@ -196,7 +196,7 @@ fn registry_set_string(key: HKEY, name: PCWSTR, value: &str) -> Result<(), Strin
     };
     let status = unsafe { RegSetValueExW(key, name, None, REG_SZ, Some(bytes)) };
     if status != ERROR_SUCCESS {
-        return Err(format!("Could not write \"{value}\" to the registry."));
+        return Err(format!("نوشتن «{value}» در رجیستری ممکن نشد."));
     }
     Ok(())
 }
@@ -205,7 +205,7 @@ fn registry_set_dword(key: HKEY, name: PCWSTR, value: u32) -> Result<(), String>
     let bytes = value.to_le_bytes();
     let status = unsafe { RegSetValueExW(key, name, None, REG_DWORD, Some(&bytes)) };
     if status != ERROR_SUCCESS {
-        return Err("Could not write a numeric registry value.".to_string());
+        return Err("نوشتن مقدار عددی در رجیستری ممکن نشد.".to_string());
     }
     Ok(())
 }
@@ -244,10 +244,10 @@ pub fn write_uninstall_entry(info: &UninstallInfo<'_>, machine: bool) -> Result<
         )
     };
     if status != ERROR_SUCCESS {
-        return Err("Could not register the program in Apps & features.".to_string());
+        return Err("ثبت برنامه در فهرست برنامه‌ها ممکن نشد.".to_string());
     }
     let result = (|| {
-        registry_set_string(key, w!("DisplayName"), &format!("NetSupp Classroom — {}", info.label))?;
+        registry_set_string(key, w!("DisplayName"), &format!("نت‌ساپ کلاس — {}", info.label))?;
         registry_set_string(key, w!("DisplayVersion"), info.version)?;
         registry_set_string(key, w!("Publisher"), info.publisher)?;
         registry_set_string(
