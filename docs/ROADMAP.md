@@ -171,7 +171,8 @@ defects that real use exposed:
 | Foreground tracking every 1 s as an activity timeline | 🟡 polls instead of using a `WinEventHook`; one sample a second, folded into spans, reported at most every 10 s ([`ACTIVITY.md`](ACTIVITY.md)); the timeline unit tests pass and a real agent filled the console |
 | Activity timeline | 🟡 last hour kept in agent memory, newest 12 spans shown per device as «فعالیت اخیر» in the device panel; nothing is persisted |
 | Banned-program list, `TerminateProcess`, reactions | 🟡 deny list only (no allow-list mode): the console stores it, every agent enforces it at start-up and every 2 s, closes matches and reports them ([`POLICY.md`](POLICY.md)); unit tests plus a real stop, a real violation and a restart persistence check |
-| Policy signed with the console key and stored in the agent's SQLite | ⚠️ stored in a JSON file next to the agent's data (`policy.json`), unsigned; SQLite and signing are still open |
+| Policy signed with the console key | ✅ Ed25519 over `netsupp-policy-v1` + issue time + list, verified against the key pinned at enrollment; a foreign signature or an older issue time is refused and audited (`policy_rejected`); unit tests for a good signature, another list, another moment and another key |
+| Policy stored in the agent's SQLite | ⚠️ stored in `policy.json` next to the agent's data, with its issue time; the signature makes an edit detectable, SQLite storage is still open |
 | Per-program firewall with `INetFwPolicy2` | ⬜ |
 | "Only allowed sites" through a forced proxy (DoH/QUIC limits documented) | ⬜ |
 | Privileged SYSTEM helper for USB/Bluetooth/optical | ⬜ |

@@ -219,8 +219,43 @@ pub enum AgentCommand {
         seconds: u32,
     },
     AssignmentStop { run: u64 },
-    /// The class's banned-program list (Phase 7B). Empty lifts the policy.
-    SetProcessPolicy { banned: Vec<String> },
+    /// The class's banned-program list (Phase 7B), signed by the console
+    /// (Phase 7C). `signature` covers [`policy_payload`]; an agent that does not
+    /// recognise the signature refuses the list instead of enforcing it.
+    SetProcessPolicy {
+        banned: Vec<String>,
+        issued_ms: i64,
+        signature: Vec<u8>,
+    },
+}
+
+/// The exact bytes a policy signature covers: the domain, the issue time and the
+/// list in order. Both ends build it from these inputs only, so a signature
+/// cannot be lifted onto another list or another moment.
+pub fn policy_payload(issued_ms: i64, banned: &[String]) -> Vec<u8> {
+    format!("netsupp-policy-v1\n{issued_ms}\n{}", banned.join("\n")).into_bytes()
+}
+
+#[cfg(test)]
+mod policy_signature_tests {
+    use super::*;
+
+    #[test]
+    fn the_signed_payload_names_the_time_and_the_list() {
+        let payload = policy_payload(1_700, &["telegram".into(), "steam".into()]);
+        assert_eq!(
+            String::from_utf8(payload).unwrap(),
+            "netsupp-policy-v1\n1700\ntelegram\nsteam"
+        );
+        assert_ne!(
+            policy_payload(1_700, &["telegram".into()]),
+            policy_payload(1_700, &["telegram".into(), "steam".into()])
+        );
+        assert_ne!(
+            policy_payload(1_700, &["telegram".into()]),
+            policy_payload(1_701, &["telegram".into()])
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

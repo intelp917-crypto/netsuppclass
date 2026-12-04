@@ -36,6 +36,10 @@ const PROTECTED: &[&str] = &[
 pub struct Policy {
     /// Normalised stems, no duplicates, at most [`MAX_NAMES`].
     pub banned: Vec<String>,
+    /// When the console issued this list. A signed list older than the one already
+    /// stored is a replay and is refused, so an old `policy.json` cannot be paired
+    /// with an old signature to bring a lifted policy back.
+    pub issued_ms: i64,
 }
 
 /// `Telegram.EXE` → `telegram`. `None` for an empty or unusable name.
@@ -96,6 +100,17 @@ impl Policy {
         banned
     }
 
+    /// Install a signed list. The signature is checked before this is called; the
+    /// only question here is whether the list is newer than what is already kept.
+    pub fn accept(&mut self, banned: &[String], issued_ms: i64) -> bool {
+        if issued_ms < self.issued_ms {
+            return false;
+        }
+        self.set(banned);
+        self.issued_ms = issued_ms;
+        true
+    }
+
     pub fn matches(&self, exe_name: &str) -> bool {
         let stem = stem_of(exe_name);
         !is_protected(&stem) && self.banned.contains(&stem)
@@ -134,11 +149,14 @@ impl Policy {
         struct Stored {
             #[serde(default)]
             banned: Vec<String>,
+            #[serde(default)]
+            issued_ms: i64,
         }
         match serde_json::from_str::<Stored>(&text) {
             Ok(stored) => {
                 let mut policy = Self::default();
                 policy.set(&stored.banned);
+                policy.issued_ms = stored.issued_ms;
                 policy
             }
             Err(_) => Self::default(),
@@ -146,7 +164,10 @@ impl Policy {
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let payload = serde_json::json!({ "banned": self.banned });
+        let payload = serde_json::json!({
+            "banned": self.banned,
+            "issued_ms": self.issued_ms
+        });
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join(POLICY_FILE), payload.to_string())
     }
@@ -238,6 +259,50 @@ mod tests {
         assert_eq!(targets[0].app, "telegram");
         assert_eq!(targets[0].pid, 100);
         assert!(!targets[0].terminated, "targets are only selected, not stopped");
+    }
+
+    #[test]
+    fn an_older_signed_list_is_refused_and_a_newer_one_wins() {
+        let mut policy = Policy::default();
+        assert!(policy.accept(&["telegram".into()], 1_000));
+        assert_eq!(policy.issued_ms, 1_000);
+        assert!(!policy.accept(&["steam".into()], 900), "older list is a replay");
+        assert_eq!(policy.banned, vec!["telegram".to_string()]);
+        assert!(policy.accept(&["steam".into()], 1_500));
+        assert_eq!(policy.banned, vec!["steam".to_string()]);
+    }
+
+    #[test]
+    fn a_signed_payload_verifies_only_for_the_console_that_signed_it() {
+        let console = netsupp_security::Identity::generate().unwrap();
+        let banned = vec!["telegram".to_string(), "steam".to_string()];
+        let issued_ms = 1_700;
+        let payload = netsupp_protocol::policy_payload(issued_ms, &banned);
+        let signature = console.sign(&payload);
+        assert!(netsupp_security::verify_detached(
+            &console.public_key_bytes(),
+            &payload,
+            &signature
+        ));
+        // Another list, another moment, another key: all rejected.
+        let other_list = netsupp_protocol::policy_payload(issued_ms, &["telegram".to_string()]);
+        assert!(!netsupp_security::verify_detached(
+            &console.public_key_bytes(),
+            &other_list,
+            &signature
+        ));
+        let later = netsupp_protocol::policy_payload(issued_ms + 1, &banned);
+        assert!(!netsupp_security::verify_detached(
+            &console.public_key_bytes(),
+            &later,
+            &signature
+        ));
+        let stranger = netsupp_security::Identity::generate().unwrap();
+        assert!(!netsupp_security::verify_detached(
+            &stranger.public_key_bytes(),
+            &payload,
+            &signature
+        ));
     }
 
     #[test]

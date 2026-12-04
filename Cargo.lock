@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-agent"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4391,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-audit"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "netsupp-core",
  "serde",
@@ -4402,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-console"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4431,7 +4431,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-core"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-discovery"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "if-addrs",
  "netsupp-core",
@@ -4456,14 +4456,14 @@ dependencies = [
 
 [[package]]
 name = "netsupp-localization"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "netsupp-core",
 ]
 
 [[package]]
 name = "netsupp-network"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-protocol"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "netsupp-core",
  "postcard",
@@ -4490,7 +4490,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-security"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-setup"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "embed-resource",
  "serde_json",
@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-storage"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "netsupp-core",
  "rusqlite",
@@ -4530,7 +4530,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-windows-compat"
-version = "1.15.0"
+version = "1.16.0"
 dependencies = [
  "if-addrs",
  "image",

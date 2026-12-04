@@ -1087,13 +1087,9 @@ async fn policy_set(State(state): State<AppState>, Json(payload): Json<PolicyBod
         Ok(kept) => kept,
         Err(message) => return bad_request(&message),
     };
-    let (sent, failed) = send_to_class(
-        &state,
-        AgentCommand::SetProcessPolicy {
-            banned: kept.clone(),
-        },
-    )
-    .await;
+    // The list is signed, so a device only enforces it after checking the key it
+    // pinned at enrollment.
+    let (sent, failed) = send_to_class(&state, state.policy_command()).await;
     Json(serde_json::json!({
         "ok": true,
         "banned": kept,

@@ -36,11 +36,30 @@ written to the agent's audit log and sent to the console as
 `Message::PolicyViolation`, which the console records in its own audit log, shows as a toast and
 lists per device under «تخلف‌های اخیر» (program, pid and «بسته شد» / «بسته نشد»).
 
+## Signature
+
+Every list is signed with the console's Ed25519 key before it leaves:
+
+- the signed bytes are `netsupp-policy-v1
+<issued_ms>
+<name>
+<name>…` — the domain, the issue
+  time and the list in order (`netsupp_protocol::policy_payload`);
+- the agent checks the signature against the **console key it pinned at enrollment**; a missing or
+  foreign signature is refused and audited as `policy_rejected`, and nothing is enforced;
+- an issue time older than the one already stored is a replay and is refused too, so an old
+  `policy.json` cannot be paired with an old signature to bring a lifted list back.
+
+The list is still written to `policy.json` next to the agent's data rather than to SQLite: the
+signature is what makes an edit detectable, and a JSON file needs no migration machinery in the
+agent for one blob. A user with administrator rights can still replace the file — the signature
+means the console would see a mismatch on the next list, not that the file is tamper-proof.
+
 ## Limits, stated plainly
 
-- **Not signed.** The list is a JSON file next to the agent's data; it is not signed with the
-  console key (the roadmap row for that is still open). A user with administrator rights can edit
-  it.
+- **Administrator can still edit the file.** The signature makes a hand-edited list detectable
+  (the next signed list replaces it, and the file itself carries no valid signature for its own
+  contents), but it does not stop a local administrator from removing the agent's protection.
 - **Access denied is normal.** A program running as another user or at a higher integrity level
   cannot be stopped by an agent running as the student; the violation is still reported, with
   «بسته نشد».
@@ -61,4 +80,7 @@ With a temporary data folder on this machine, a headless console and a real agen
    «netsupp-policytest — بسته شد • همین حالا» with the pid;
 4. the agent was restarted, and a fresh copy of the program was stopped again **without** the
    console sending anything, which is the persisted-policy check;
-5. the card and the «تخلف‌های اخیر» list were opened in a browser and read back.
+5. the card and the «تخلف‌های اخیر» list were opened in a browser and read back;
+6. with the signature in place the same flow still worked end to end: the console signed the list,
+   the agent verified it against the pinned key, stopped the program and replied
+   `1 banned, 1 running handled`; the stored file carried `issued_ms` next to the names.

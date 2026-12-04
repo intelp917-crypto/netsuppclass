@@ -29,7 +29,7 @@ pub mod keystore;
 pub mod ratelimit;
 pub mod session;
 
-pub use identity::{Identity, Role, enrollment_proof, verify_enrollment};
+pub use identity::{Identity, Role, enrollment_proof, verify_detached, verify_enrollment};
 pub use keystore::Keystore;
 pub use ratelimit::FailureLimiter;
 pub use session::{SessionCrypto, SessionKeys};

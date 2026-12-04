@@ -983,11 +983,10 @@ impl Inner {
                         let _ = sender.send(Message::Command(request)).await;
                         // A device that arrives after the teacher saved the banned
                         // list gets it without a second press of «اعمال».
-                        let banned = self.process_policy();
-                        if !banned.is_empty() {
+                        if !self.process_policy().is_empty() {
                             let request = CommandRequest {
                                 id: next_command_id(),
-                                command: AgentCommand::SetProcessPolicy { banned },
+                                command: self.policy_command(),
                             };
                             let _ = sender.send(Message::Command(request)).await;
                         }
@@ -1374,6 +1373,22 @@ impl Inner {
             .flatten()
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// Sign the class's list with the console key. An agent pins that key when it
+    /// enrolls, so only this console can change what a student's machine enforces.
+    pub fn policy_command(&self) -> AgentCommand {
+        let banned = self.process_policy();
+        let issued_ms = now_ms() as i64;
+        let signature = self
+            .identity
+            .sign(&netsupp_protocol::policy_payload(issued_ms, &banned))
+            .to_vec();
+        AgentCommand::SetProcessPolicy {
+            banned,
+            issued_ms,
+            signature,
+        }
     }
 
     /// Keep only usable names: lower-case stems, no paths, at most 32.

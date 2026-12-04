@@ -88,6 +88,7 @@ pub enum AuditAction {
     AssignmentRefused,
     AssignmentClosed,
     PolicyUpdated,
+    PolicyRejected,
 }
 
 impl AuditAction {
@@ -134,6 +135,7 @@ impl AuditAction {
             AuditAction::AssignmentRefused => "assignment_refused",
             AuditAction::AssignmentClosed => "assignment_closed",
             AuditAction::PolicyUpdated => "policy_updated",
+            AuditAction::PolicyRejected => "policy_rejected",
         }
     }
 
@@ -180,6 +182,7 @@ impl AuditAction {
             AuditAction::AssignmentRefused => "تحویل تکلیف رد شد",
             AuditAction::AssignmentClosed => "تکلیف کلاسی بسته شد",
             AuditAction::PolicyUpdated => "سیاست برنامه‌های ممنوع به‌روز شد",
+            AuditAction::PolicyRejected => "سیاست امضانشده یا قدیمی رد شد",
         }
     }
 }

@@ -49,7 +49,7 @@ use netsupp_protocol::{
 };
 use sha2::{Digest, Sha256};
 use netsupp_security::keystore::{DpapiScope, Keystore};
-use netsupp_security::Identity;
+use netsupp_security::{Identity, TrustStore as _};
 use netsupp_windows_compat as win;
 use tokio::net::TcpListener;
 use tracing::{error, info, warn};
@@ -1088,12 +1088,41 @@ async fn handle_command(
             crate::assignment::start(run, &title);
             Ok(format!("Assignment run {run} is open"))
         }
-        AgentCommand::SetProcessPolicy { banned } => {
+        AgentCommand::SetProcessPolicy {
+            banned,
+            issued_ms,
+            signature,
+        } => {
+            // A labelled block lets each refusal end the arm with a reply instead of
+            // returning from `handle_command`, whose return type is a `CommandResult`.
+            let outcome = 'policy: {
+            // Phase 7C: a policy is only enforced when it carries the pinned
+            // console's signature. An unsigned list is refused and audited, not
+            // quietly applied — otherwise anything that can reach the session
+            // could edit the list.
+            let payload = netsupp_protocol::policy_payload(issued_ms, &banned);
+            let verified = context
+                .trust
+                .console_public_key()
+                .map(|key| netsupp_security::verify_detached(&key, &payload, &signature))
+                .unwrap_or(false);
+            if !verified {
+                let _ = context.audit.append(
+                    "Console",
+                    AuditAction::PolicyRejected,
+                    Some(&context.identity.device_id().to_hex()),
+                    &format!("issue {issued_ms}: signature missing or not from the enrolled console"),
+                );
+                break 'policy Ok(
+                    "Policy refused: the signature is not from the enrolled console".to_string(),
+                );
+            }
             // The whole update runs in one scope so the lock never lives across an
             // await (the session future has to stay `Send`).
-            let (kept, save_error, violations, entries) = {
+            let (kept, save_error, violations, entries, accepted) = {
                 let mut policy = context.policy.lock().expect("policy lock");
-                let kept = policy.set(&banned);
+                let accepted = policy.accept(&banned, issued_ms);
+                let kept = policy.banned.clone();
                 // A failed save keeps the list in memory for this session; the reply
                 // says why it will not survive a restart.
                 let save_error = policy.save(&context.config.data_dir).err();
@@ -1105,8 +1134,19 @@ async fn handle_command(
                     policy.enforce()
                 };
                 let entries = policy.entries(&violations, now_ms() as i64);
-                (kept, save_error, violations, entries)
+                (kept, save_error, violations, entries, accepted)
             };
+            if !accepted {
+                let _ = context.audit.append(
+                    "Console",
+                    AuditAction::PolicyRejected,
+                    Some(&context.identity.device_id().to_hex()),
+                    &format!("issue {issued_ms}: older than the stored policy"),
+                );
+                break 'policy Ok(format!(
+                    "Policy ignored: issue {issued_ms} is older than the stored one"
+                ));
+            }
             match save_error {
                 Some(err) => Ok(format!(
                     "{} banned, but the policy could not be saved: {err}",
@@ -1144,6 +1184,8 @@ async fn handle_command(
                     ))
                 }
             }
+            };
+            outcome
         }
         AgentCommand::AssignmentStop { run } => {
             audit_issued(&format!("class assignment closed: run {run}"));
