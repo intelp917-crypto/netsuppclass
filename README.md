@@ -282,7 +282,13 @@ bash tools/msi-e2e.sh .tmp/msi
 | M3 | Teacher console: devices, live thumbnail, control, files, lessons | 🟡 window, devices, 1 fps live view, the `info` command, one file and one lesson measured; policy is not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
-| M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ (the audit trail on disk is in place; the final release comes with M6) |
+| M6 | End-to-end run, screenshots, release `2.0.0` | ✅ build `20261204.11`: 122 tests, `e2e.sh`, `console-shot.sh` and `msi-e2e.sh` green; [release `v2.0.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.0.0) ships both `2.0.0.11` MSIs |
+
+2.0.0 is the classroom on one Windows lab: the window, discovery and
+enrollment, the console with devices and the 1 fps picture, commands, files
+with a checked SHA-256, lessons, attendance in SQLite, the audit trail on disk
+and the MSI installer. Every claim in `docs/STATUS.md` has a test, a real run
+or a screenshot behind it.
 
 Not in 2.0.0, with the reason in `docs/STATUS.md`: per-program firewall,
 USB/Bluetooth policy, media capture, a full hardware input lock (needs a
