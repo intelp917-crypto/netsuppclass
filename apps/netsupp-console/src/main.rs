@@ -20,6 +20,7 @@
 
 mod api;
 mod broadcast;
+mod collect;
 mod native;
 mod snapshot;
 mod state;

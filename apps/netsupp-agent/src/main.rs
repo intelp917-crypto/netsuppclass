@@ -14,6 +14,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod broadcast;
+mod collect;
 mod files;
 mod interactive;
 mod overlay;
@@ -38,10 +39,11 @@ use netsupp_network::handshake::ServerOptions;
 use netsupp_network::session::SessionSender;
 use netsupp_network::{NetworkError, Session};
 use netsupp_protocol::{
-    AgentCommand, CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept,
-    FileResume, HealthReport, InputAck, InputBatch, InteractiveReply, InventoryReport, Message,
-    ScreenFrame,
+    AgentCommand, CommandRequest, CommandResult, ControlMode, FileAbort, FileAccept, FileChunk,
+    FileComplete, FileOffer, FileResume, HealthReport, InputAck, InputBatch, InteractiveReply,
+    InventoryReport, Message, ScreenFrame,
 };
+use sha2::{Digest, Sha256};
 use netsupp_security::keystore::{DpapiScope, Keystore};
 use netsupp_security::Identity;
 use netsupp_windows_compat as win;
@@ -991,6 +993,28 @@ async fn handle_command(
                 Err(err) => Err(err.to_string()),
             }
         }
+        AgentCommand::CollectAssignments { folder } => {
+            audit_issued(&format!("جمع‌آوری تکالیف: {folder}"));
+            let root = context.config.data_dir.join("assignments");
+            match tokio::task::spawn_blocking(move || crate::collect::collect(&root, &folder))
+                .await
+            {
+                Ok(Ok(bundle)) => {
+                    let name = bundle.name.clone();
+                    let files = bundle.files;
+                    let size = netsupp_core::persian::format_bytes_fa(bundle.bytes.len() as u64);
+                    // The stream runs on its own clone of the sender so the
+                    // message loop keeps answering heartbeats while 256 KiB
+                    // chunks are in flight.
+                    let sender = sender.clone();
+                    let id = now_ms();
+                    tokio::spawn(async move { send_bundle(sender, id, bundle).await });
+                    Ok(format!("بستهٔ «{name}» با {files} فایل ({size}) برای معلم فرستاده شد"))
+                }
+                Ok(Err(reason)) => Err(reason),
+                Err(err) => Err(format!("بسته‌بندی تکالیف ممکن نشد: {err}")),
+            }
+        }
     };
 
     let (ok, detail) = match outcome {
@@ -1008,6 +1032,41 @@ async fn handle_command(
         &detail,
     );
     CommandResult { id, ok, detail }
+}
+
+/// Stream one collected bundle back to the console on the `Files` channel.
+///
+/// The agent pushes after the offer (the console accepts implicitly instead of
+/// waiting for a round trip on a folder that already exists), chunks are 256 KiB
+/// with a small pause so the console's writer keeps up, and a failed send stops
+/// the stream: the console records the transfer as failed.
+async fn send_bundle(sender: SessionSender, id: u64, bundle: collect::Bundle) {
+    let digest = Sha256::digest(&bundle.bytes).to_vec();
+    let offer = FileOffer {
+        id,
+        name: bundle.name.clone(),
+        size: bundle.bytes.len() as u64,
+        sha256: digest.clone(),
+    };
+    if sender.send(Message::FileOffer(offer)).await.is_err() {
+        return;
+    }
+    let chunk_size = netsupp_core::files::FILE_CHUNK_SIZE as usize;
+    for (index, data) in bundle.bytes.chunks(chunk_size).enumerate() {
+        let chunk = FileChunk {
+            id,
+            index: index as u32,
+            crc32: netsupp_core::files::crc32(data),
+            data: data.to_vec(),
+        };
+        if sender.send(Message::FileChunk(chunk)).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let _ = sender
+        .send(Message::FileComplete(FileComplete { id, sha256: digest }))
+        .await;
 }
 
 // ---------------------------------------------------------------------------

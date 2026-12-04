@@ -64,11 +64,39 @@ Received files are stored in `<data_dir>/received`.
 An empty `blocked_file_extensions` disables the filter (for an administrator distributing an
 installer). The filter is one layer of defence, not a replacement for antivirus.
 
-**Not built yet:** collecting files from students, ZIP packaging, and a shared file cache for
-fan-out without re-reading the disk. The `transfer_chunks` table records delivered chunks; resume
-works through an agent-side checkpoint.
+**Not built yet:** a shared file cache for fan-out without re-reading the disk, and a control in
+the dashboard (collection is an API call today, see §5). The `transfer_chunks` table records
+delivered chunks; resume works through an agent-side checkpoint.
 
-## 4.1 Bulk send
+## 4.1 Collecting assignments (teacher → student ← console)
+
+The agent packs one folder from its assignments area into a ZIP bundle and streams it back on the
+same `Files` channel, in the opposite direction:
+
+```text
+POST /api/device/{id}/command {"command":"collect","folder":"درس اول"}
+  ── Command(CollectAssignments {folder}) ─────────▶  validate, read, pack
+  ◀────────── FileOffer {name: "درس اول.zip", sha256}  console accepts implicitly
+  ◀────────── FileChunk (256 KiB, CRC-32) × n ─────  write .part, check each chunk
+  ◀────────── FileComplete {sha256} ─────────────  verify, rename under received/<device>/
+```
+
+* The agent only reads `<agent data dir>/assignments/<folder>`; the folder name is validated
+  here (one component, no separators, no `..`, no leading dot), so a request cannot name an
+  arbitrary directory. Symlinks are skipped and the walk is depth-limited.
+* One bundle is capped at **64 MiB** and 500 files, on both sides; the files are packed in
+  memory and written with the store method (no compressor dependency).
+* The console writes to `received/<device>/.parts/<id>.part` and only renames after the
+  whole-bundle SHA-256 matches, so a half-written bundle never appears under its final name.
+* `GET /api/assignments` lists what was collected; `GET /api/assignments.zip` returns every
+  bundle in one archive, grouped per device, packed by the same writer.
+* `POST /api/group/command {"command":"collect","folder":…}` collects the same folder from
+  every selected device (or the whole class with an empty `ids`).
+
+The dashboard card for assignments is not built yet; today this is an API call (documented here)
+and the files land in `ProgramData\NetSupp\received`.
+
+## 4.2 Bulk send
 
 `POST /api/group/share {"name": ..., "ids": [...]}` sends the same file to every selected device
 (or, with an empty `ids`, to every approved device) and returns `sent` / `queued` / `failed`

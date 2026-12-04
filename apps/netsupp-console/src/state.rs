@@ -189,6 +189,8 @@ pub struct DeviceRuntime {
     pub last_command: Option<String>,
     pub control: Option<ControlState>,
     pub transfer: Option<TransferProgress>,
+    /// A bundle a student is sending back right now.
+    pub collecting: Option<crate::collect::Receiver>,
 }
 
 impl Default for DeviceRuntime {
@@ -209,6 +211,7 @@ impl Default for DeviceRuntime {
             last_command: None,
             control: None,
             transfer: None,
+            collecting: None,
         }
     }
 }
@@ -416,6 +419,16 @@ pub struct SharedFileView {
     pub size_fa: String,
 }
 
+/// One assignment bundle a student sent back (Phase 5 collection).
+#[derive(Debug, Clone, Serialize)]
+pub struct CollectedView {
+    /// Device id, used to name the student in the list.
+    pub device: String,
+    pub name: String,
+    pub size: u64,
+    pub size_fa: String,
+}
+
 /// Broadcast quality/size settings. Defaults are chosen for a 100 Mbit classroom
 /// switch: 1024 px at 2 fps is roughly 60–120 KB/s in total, regardless of how
 /// many students are watching, because the frame is encoded once.
@@ -552,6 +565,8 @@ pub struct Inner {
     pub shutdown: AtomicBool,
     control_generation: AtomicU64,
     pub share_dir: std::path::PathBuf,
+    /// Where collected assignment bundles land: `received/<device>/`.
+    pub received_dir: std::path::PathBuf,
     file_waiters: Mutex<HashMap<u64, oneshot::Sender<FileReply>>>,
     file_seq: AtomicU64,
     /// Serialises queued-delivery kicks. The receiver is taken once by `main`,
@@ -579,6 +594,8 @@ impl Inner {
         let (events, _) = broadcast::channel(512);
         let share_dir = config.data_dir.join("share");
         let _ = std::fs::create_dir_all(&share_dir);
+        let received_dir = config.data_dir.join("received");
+        let _ = std::fs::create_dir_all(&received_dir);
         let (deliver_tx, deliver_rx) = tokio::sync::mpsc::unbounded_channel();
         let ticker_text = store.setting("ticker_text").ok().flatten().unwrap_or_default();
         let ticker_revision = store
@@ -627,6 +644,7 @@ impl Inner {
             shutdown: AtomicBool::new(false),
             control_generation: AtomicU64::new(1),
             share_dir,
+            received_dir,
             file_waiters: Mutex::new(HashMap::new()),
             file_seq: AtomicU64::new(1),
             deliver_tx,
@@ -655,6 +673,7 @@ impl Inner {
                 (
                     *id,
                     DeviceRuntime {
+                        collecting: None,
                         addr: rt.addr,
                         presence: rt.presence,
                         sender: rt.sender.clone(),
@@ -1013,11 +1032,113 @@ impl Inner {
                 Message::FileResume(resume) => {
                     self.note_file_reply(FileReply::Resume(resume));
                 }
+                Message::FileOffer(offer) => {
+                    // An offer from a student is a collected assignment
+                    // bundle: the console accepts it implicitly and checks the
+                    // whole archive before it appears under its final name.
+                    let dir = self.collect_dir(device);
+                    match crate::collect::Receiver::open(&dir, &offer).await {
+                        Ok(receiver) => {
+                            let _ = self.audit.append(
+                                "Student",
+                                AuditAction::FileTransferStarted,
+                                Some(&device.to_hex()),
+                                &format!("{} — جمع‌آوری تکلیف", offer.name),
+                            );
+                            self.with_runtime(device, |rt| rt.collecting = Some(receiver));
+                            self.broadcast_device(*device);
+                        }
+                        Err(reason) => {
+                            let _ = self.audit.append(
+                                "Student",
+                                AuditAction::FileTransferFailed,
+                                Some(&device.to_hex()),
+                                &format!("{} — {reason}", offer.name),
+                            );
+                            self.toast(ToastLevel::Error, &reason);
+                        }
+                    }
+                }
+                Message::FileChunk(chunk) => {
+                    let receiver = self
+                        .with_runtime(device, |rt| rt.collecting.take())
+                        .flatten();
+                    let Some(mut receiver) = receiver else {
+                        continue;
+                    };
+                    match receiver.write_chunk(&chunk).await {
+                        Ok(()) => {
+                            self.with_runtime(device, |rt| rt.collecting = Some(receiver));
+                        }
+                        Err(reason) => {
+                            let name = receiver.name.clone();
+                            receiver.abort().await;
+                            let _ = self.audit.append(
+                                "Student",
+                                AuditAction::FileTransferFailed,
+                                Some(&device.to_hex()),
+                                &format!("{name} — {reason}"),
+                            );
+                            self.toast(ToastLevel::Error, &reason);
+                            self.broadcast_device(*device);
+                        }
+                    }
+                }
                 Message::FileComplete(complete) => {
-                    self.note_file_complete(device, complete);
+                    let collecting = self
+                        .with_runtime(device, |rt| rt.collecting.take())
+                        .flatten();
+                    let Some(receiver) = collecting else {
+                        self.note_file_complete(device, complete);
+                        continue;
+                    };
+                    let name = receiver.name.clone();
+                    match receiver.finish(&complete.sha256).await {
+                        Ok(path) => {
+                            let _ = self.audit.append(
+                                "Student",
+                                AuditAction::FileTransferCompleted,
+                                Some(&device.to_hex()),
+                                &format!("{name} → {}", path.display()),
+                            );
+                            self.toast(
+                                ToastLevel::Success,
+                                &format!(
+                                    "بستهٔ تکالیف {name} از {} دریافت شد",
+                                    device.short_hex()
+                                ),
+                            );
+                        }
+                        Err(reason) => {
+                            let _ = self.audit.append(
+                                "Student",
+                                AuditAction::FileTransferFailed,
+                                Some(&device.to_hex()),
+                                &format!("{name} — {reason}"),
+                            );
+                            self.toast(ToastLevel::Error, &reason);
+                        }
+                    }
+                    self.broadcast_device(*device);
                 }
                 Message::FileAbort(abort) => {
-                    self.note_file_abort(device, abort);
+                    let collecting = self
+                        .with_runtime(device, |rt| rt.collecting.take())
+                        .flatten();
+                    let Some(receiver) = collecting else {
+                        self.note_file_abort(device, abort);
+                        continue;
+                    };
+                    let name = receiver.name.clone();
+                    receiver.abort().await;
+                    let _ = self.audit.append(
+                        "Student",
+                        AuditAction::FileTransferFailed,
+                        Some(&device.to_hex()),
+                        &format!("{name} — {}", abort.reason),
+                    );
+                    self.toast(ToastLevel::Error, &abort.reason);
+                    self.broadcast_device(*device);
                 }
                 Message::InteractiveReply(reply) => {
                     self.note_interactive_reply(device, reply);
@@ -1694,6 +1815,47 @@ impl Inner {
                 })
             })
             .collect();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        files
+    }
+
+    /// `received/<device>/`: where one student's collected bundles land.
+    pub fn collect_dir(&self, device: &DeviceId) -> std::path::PathBuf {
+        self.received_dir.join(device.to_hex())
+    }
+
+    /// Every collected bundle on disk, for the list and the ZIP download.
+    pub fn collected_files(&self) -> Vec<CollectedView> {
+        let mut files = Vec::new();
+        let Ok(devices) = std::fs::read_dir(&self.received_dir) else {
+            return files;
+        };
+        for entry in devices.flatten() {
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_dir() {
+                continue;
+            }
+            let device = entry.file_name().to_string_lossy().to_string();
+            let Ok(inner) = std::fs::read_dir(entry.path()) else {
+                continue;
+            };
+            for file in inner.flatten() {
+                let Ok(meta) = file.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                files.push(CollectedView {
+                    device: device.clone(),
+                    name: file.file_name().to_string_lossy().to_string(),
+                    size: meta.len(),
+                    size_fa: persian::format_bytes_fa(meta.len()),
+                });
+            }
+        }
         files.sort_by(|a, b| a.name.cmp(&b.name));
         files
     }

@@ -14,6 +14,7 @@ pub mod jalali;
 pub mod persian;
 pub mod platform;
 pub mod version;
+pub mod zip;
 
 pub use error::{CoreError, Result};
 pub use ids::{ClassroomId, DeviceId};

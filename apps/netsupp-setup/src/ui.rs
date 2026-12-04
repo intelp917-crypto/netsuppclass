@@ -418,20 +418,6 @@ unsafe fn circle(g: *mut GpGraphics, x: f32, y: f32, d: f32, fill: u32) {
     }
 }
 
-unsafe fn line(
-    g: *mut GpGraphics,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-    width: f32,
-    color: u32,
-) {
-    let x1 = mx(x1, 0.0);
-    let x2 = mx(x2, 0.0);
-    line_raw(g, x1, y1, x2, y2, width, color);
-}
-
 /// A line at exactly these pixel coordinates, with no mirroring applied. Used
 /// by the ticks, which keep their own shape and only move to the mirrored spot.
 unsafe fn line_raw(
@@ -496,6 +482,12 @@ pub const WORK_CENTER: f32 = RAIL_W + (LOGICAL_W - RAIL_W) / 2.0;
 /// Button row of the success screen.
 const DONE_BTN: (f32, f32, f32, f32) = (WORK_CENTER - 85.0, 372.0, 170.0, BTN_H);
 
+// Width the painter is currently drawing into. Every helper receives pixel
+// coordinates, so the mirror axis has to be the scaled width, not 900.
+thread_local! {
+    static FRAME_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
 /// Mirror a rectangle into the right-to-left layout.
 ///
 /// The window is written once, in left-to-right coordinates, and every shape is
@@ -503,12 +495,6 @@ const DONE_BTN: (f32, f32, f32, f32) = (WORK_CENTER - 85.0, 372.0, 170.0, BTN_H)
 /// right without a second set of layout constants (and without the two copies
 /// drifting apart). Glyphs are never mirrored: text is placed at the mirrored
 /// rectangle and draws forwards.
-/// Width the painter is currently drawing into. Every helper receives pixel
-/// coordinates, so the mirror axis has to be the scaled width, not 900.
-thread_local! {
-    static FRAME_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
-}
-
 fn mx(x: f32, w: f32) -> f32 {
     let scale = FRAME_SCALE.with(|s| s.get());
     LOGICAL_W * scale - x - w
@@ -516,7 +502,6 @@ fn mx(x: f32, w: f32) -> f32 {
 
 /// The alignment a Latin block needs after the mirror: a block that hugged the
 /// left edge now hugs the right one.
-
 fn mirrored_align(align: Align) -> Align {
     match align {
         Align::Left => Align::Right,

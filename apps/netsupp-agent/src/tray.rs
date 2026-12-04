@@ -100,7 +100,7 @@ pub fn spawn(data_dir: PathBuf) {
                     hIcon: load_icon(),
                     ..Default::default()
                 };
-                fill(&mut data.szTip, "NetSupp Classroom — Student agent");
+                fill(&mut data.szTip, "نت‌ساپ کلاس — عامل دانش‌آموز");
                 if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
                     let _ = DestroyWindow(hwnd);
                     return;
@@ -177,14 +177,14 @@ fn status_text() -> String {
     let sessions = SESSIONS.load(Ordering::Relaxed);
     let broadcast = BROADCASTING.load(Ordering::Relaxed);
     let mut text = if sessions > 0 {
-        "This device is connected to the class.".to_string()
+        "این دستگاه به کلاس وصل است.".to_string()
     } else {
-        "Waiting for the teacher to connect…".to_string()
+        "در انتظار اتصال معلم…".to_string()
     };
     if broadcast {
-        text.push_str("\nThe teacher screen is being shown.");
+        text.push_str("\nصفحهٔ معلم نمایش داده می‌شود.");
     }
-    text.push_str("\n\nNetSupp Classroom — National University of Skills");
+    text.push_str("\n\nنت‌ساپ کلاس — دانشگاه ملی مهارت");
     text
 }
 
@@ -214,7 +214,7 @@ fn about_text() -> String {
         about.developer_fa,
         about.supervisor_fa,
         about.copyright_fa,
-        "This device is managed by the teacher. Contact the lab administrator to exit the program."
+        "این دستگاه توسط معلم مدیریت می‌شود. برای بستن برنامه با مدیر آزمایشگاه تماس بگیرید."
     )
 }
 
@@ -224,12 +224,12 @@ unsafe fn show_menu(hwnd: HWND) {
     };
     // SAFETY: menu is a valid HMENU created above.
     unsafe {
-        let _ = AppendMenuW(menu, MF_STRING, MENU_STATUS, w!("Connection status"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_STATUS, w!("وضعیت اتصال"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("About"));
-        let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("Log folder"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_ABOUT, w!("درباره"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_FOLDER, w!("پوشهٔ لاگ"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_HAND, w!("Raise hand"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_HAND, w!("دست بلند کردن"));
     }
     let mut point = POINT::default();
     // SAFETY: standard menu tracking; `point` is a stack value.
@@ -251,7 +251,7 @@ unsafe fn show_menu(hwnd: HWND) {
     let _ = unsafe { DestroyMenu(menu) };
 
     match command.0 as usize {
-        MENU_STATUS => balloon(hwnd, "NetSupp status", &status_text()),
+        MENU_STATUS => balloon(hwnd, "وضعیت نت‌ساپ", &status_text()),
         MENU_ABOUT => {
             let text: Vec<u16> = about_text().encode_utf16().chain(std::iter::once(0)).collect();
             // SAFETY: NUL-terminated UTF-16 buffer, valid for the call.
@@ -259,16 +259,16 @@ unsafe fn show_menu(hwnd: HWND) {
                 MessageBoxW(
                     Some(hwnd),
                     PCWSTR(text.as_ptr()),
-                    w!("About NetSupp Classroom"),
+                    w!("دربارهٔ نت‌ساپ کلاس"),
                     Default::default(),
                 );
             }
         }
         MENU_HAND => {
             if crate::interactive::raise_hand() {
-                balloon(hwnd, "Hand raised", "Your request was sent to the teacher.");
+                balloon(hwnd, "دست بلند شد", "درخواست شما برای معلم فرستاده شد.");
             } else {
-                balloon(hwnd, "Not connected", "You are not connected to the class yet.");
+                balloon(hwnd, "وصل نیست", "هنوز به کلاس وصل نیستید.");
             }
         }
         MENU_FOLDER => {

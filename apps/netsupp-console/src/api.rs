@@ -59,6 +59,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/share", get(list_shared_files))
         .route("/api/device/{id}/share", post(send_shared_file))
         .route("/api/group/share", post(group_shared_file))
+        .route("/api/assignments", get(list_assignments))
+        .route("/api/assignments.zip", get(assignments_zip))
         .route("/api/interactive", post(interactive_start))
         .route("/api/interactive/close", post(interactive_close))
         .route("/api/hands/clear", post(clear_hands))
@@ -490,6 +492,38 @@ async fn list_shared_files(State(state): State<AppState>) -> impl IntoResponse {
     }))
 }
 
+async fn list_assignments(State(state): State<AppState>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "dir": state.received_dir.display().to_string(),
+        "files": state.collected_files(),
+    }))
+}
+
+/// Everything the class sent back in one archive, grouped per device.
+///
+/// The bundles are already ZIP files; nesting them keeps the student folder
+/// visible when the teacher unpacks the class archive with Explorer.
+async fn assignments_zip(State(state): State<AppState>) -> Response {
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for file in state.collected_files() {
+        let path = state.received_dir.join(&file.device).join(&file.name);
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            continue;
+        };
+        let device: String = file.device.chars().take(8).collect();
+        entries.push((format!("{device}/{}", file.name), bytes));
+    }
+    let zip = netsupp_core::zip::zip_store(&entries);
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/zip"),
+        )],
+        zip,
+    )
+        .into_response()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -813,6 +847,8 @@ struct CommandBody {
     body: Option<String>,
     timeout_secs: Option<u32>,
     delay_secs: Option<u32>,
+    /// Assignment folder on the student's computer (`collect`).
+    folder: Option<String>,
 }
 
 async fn device_command(
@@ -982,6 +1018,9 @@ fn build_command(name: &str, payload: &CommandBody) -> Result<AgentCommand, Stri
             delay_secs: payload.delay_secs.unwrap_or(0),
         },
         "inventory" => AgentCommand::RequestInventory,
+        "collect" => AgentCommand::CollectAssignments {
+            folder: payload.folder.clone().unwrap_or_default(),
+        },
         "ping" => AgentCommand::Ping,
         other => return Err(format!("فرمان ناشناخته است: {other}")),
     };
@@ -998,6 +1037,8 @@ struct GroupBody {
     body: Option<String>,
     timeout_secs: Option<u32>,
     delay_secs: Option<u32>,
+    /// Assignment folder (`collect`).
+    folder: Option<String>,
 }
 
 /// One teacher click applies an action to many students at once. The command is
@@ -1015,6 +1056,7 @@ async fn group_command(State(state): State<AppState>, Json(payload): Json<GroupB
             body: payload.body.clone(),
             timeout_secs: payload.timeout_secs,
             delay_secs: payload.delay_secs,
+            folder: payload.folder.clone(),
         },
     ) {
         Ok(command) => command,

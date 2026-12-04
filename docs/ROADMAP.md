@@ -93,7 +93,7 @@ in this test so the host desktop is untouched; **real injection on a desktop is 
 | Bulk send to selected/all devices | ✅ E2E |
 | Durable offline queue in SQLite + automatic delivery on connect | ✅ E2E (agent closed and restarted) |
 | Resume from a checkpoint after a mid-file cut | ✅ E2E (12 MiB cut mid-flight) |
-| Collecting assignments back from students and zipping them | ⬜ |
+| Collecting assignments back from students and zipping them | ✅ built; unit-tested (agent packer, core ZIP writer, console receiver, independent `zip` reader on our archive); a real LAN collection is untested, and the dashboard has no button yet |
 | File cache and fan-out without re-reading the disk | ⬜ |
 | 500 MB to 20 devices with one disconnect | ⬜ field test needed |
 
@@ -221,6 +221,8 @@ defects that real use exposed:
 5. **Privileged SYSTEM helper** and then program/internet policy (phase 7).
 6. **Real input lock** in a signed driver; today there is only the full-screen overlay and
    software-level control.
-7. **Persian agent tray menu** — the last English surface. The student agent's tray menu is
-   drawn by Win32 and still draws English; translate its items, then check it in a real session
-   (the tray icon is not part of `--render-preview`).
+7. **Assignment collection in the dashboard** — the protocol, the agent packer and the console
+   receiver are built (see `FILE_TRANSFER.md` §4.1), but the teacher can only start it with the
+   API today; a card listing `GET /api/assignments` with a download button is the next step.
+8. **Persian agent tray menu** — strings are translated (`tray.rs`); it is drawn by Win32 and
+   still unchecked in a real session (the tray icon is not part of `--render-preview`).

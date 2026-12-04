@@ -164,6 +164,9 @@ pub enum AgentCommand {
     DismissOverlay,
     /// Idempotent system mute through the documented Core Audio endpoint API.
     MuteAudio { mute: bool },
+    /// Pack the student's assignment folder and send it back over the `Files`
+    /// channel as one ZIP bundle (protocol 5, assignment collection).
+    CollectAssignments { folder: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

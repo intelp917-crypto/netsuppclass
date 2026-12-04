@@ -10,7 +10,7 @@ A classroom management, monitoring and remote-control platform for Windows teach
 
 A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.10.0` — every window opens as a **Persian, right-to-left application**
+> **Status:** release `1.11.0` — every window opens as a **Persian, right-to-left application**
 > in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
 > with no Persian font installed), and the same executable still carries the native GPUI window
 > as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
@@ -66,9 +66,9 @@ left-to-right inside its own span so it reads the way it is typed.
 >
 > The installer wizard is Persian now too: its GDI+ strings are translated, every Persian block
 > is drawn with `StringFormatFlagsDirectionRightToLeft` and the brand rail is mirrored to the
-> right, so a tick keeps its shape while the layout flips. The agent's tray menu still draws
-> English text — the one remaining English surface, the next item in
-> [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> right, so a tick keeps its shape while the layout flips. The agent's tray menu (status, About,
+> log folder, raise hand and its balloons) is Persian too; it is drawn by Win32, so it is checked
+> by building, not by the off-screen renderer.
 
 ---
 
@@ -86,6 +86,7 @@ left-to-right inside its own span so it reads the way it is typed.
 | Remote mouse/keyboard control (scan codes, three modes, instant stop, 60 s timeout) | 🟡 E2E with test mode | Protocol v2; real injection on a LAN/desktop is untested; UIPI limits documented |
 | File transfer with 256 KiB chunks, per-chunk CRC and whole-file SHA-256, extension/size policy | ✅ tested | Console share folder; 700 KiB in 3 chunks with matching hashes; `.exe` refused |
 | Bulk send and durable offline queue with automatic delivery after reconnect | ✅ tested | `POST /api/group/share`; queue in SQLite; agent restart tested |
+| Assignment collection: the agent packs one folder as a verified ZIP bundle and the console stores it per device | ✅ unit-tested (packer, core ZIP writer, independent `zip` reader, console receiver); a real LAN collection is untested and the dashboard has no card yet | `POST /api/device/{id}/command {"command":"collect","folder":…}`; see [`docs/FILE_TRANSFER.md`](docs/FILE_TRANSFER.md) |
 | Transfer resume after a disconnect (protocol v3) | ✅ tested | Checkpoint every 8 chunks in `.parts`; E2E cut a 12 MiB transfer mid-flight and resumed |
 | Management commands: message, lock, sign out, shut down, restart, system inventory | ✅ tested (lock/message/inventory) | No prompt or message on the student device |
 | "In front" on every device — the process and window title the student has focused | ✅ tested | One sample per 5 s health report, title flattened and capped at 80 characters; protocol v5 |
