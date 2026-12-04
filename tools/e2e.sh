@@ -139,23 +139,59 @@ fi
 stop "$wrong_pid"
 echo "e2e: a wrong class code was refused"
 
-stop "$agent_pid"
+old_pid=$agent_pid
+stop "$old_pid"
 agent_pid=""
 wait_for "$DIR/console/console.log" "device offline"
 echo "e2e: the console saw the student leave"
 
 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
-    if [ -f "$DIR/agent/netsupp.pid" ] && [ "$(cat "$DIR/agent/netsupp.pid")" != "$agent_pid" ]; then
+    pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
         break
     fi
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
-wait_for "$DIR/agent/agent.log" "the enrollment was saved"
 wait_for "$DIR/console/console.log" "device reconnected"
 wait_count "$DIR/agent/agent.log" "joined the class" 2 400
 echo "e2e: the student reconnected without the code"
+
+# A help request made while the teacher is away waits on the student's own
+# disk and leaves on the next join; the tray will be the real caller.
+ASK=./target/debug/examples/ask.exe
+[ -f "$ASK" ] || {
+    echo "e2e: FAILED: $ASK is not built; run cargo build -p netsupp-classroom --example ask" >&2
+    exit 1
+}
+old_pid=$agent_pid
+stop "$old_pid"
+agent_pid=""
+wait_for "$DIR/console/console.log" "device offline"
+"$ASK" "$DIR/agent" "کمک در تمرین" >/dev/null
+"$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
+[ -f "$DIR/agent/asks.queue" ] || {
+    echo "e2e: FAILED: the help requests did not wait" >&2
+    exit 1
+}
+"$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-3.out" 2>&1 &
+for _ in $(seq 1 100); do
+    pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
+        break
+    fi
+    sleep 0.05
+done
+agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+wait_count "$DIR/agent/agent.log" "a waiting help request was sent" 2 400
+wait_for "$DIR/console/console.log" "help request"
+wait_for "$DIR/console/console.log" "پرینتر کار نمی‌کند"
+if [ -s "$DIR/agent/asks.queue" ]; then
+    echo "e2e: FAILED: the queue was not emptied" >&2
+    exit 1
+fi
+echo "e2e: the help requests waited and reached the console"
 
 stop "$agent_pid"
 agent_pid=""

@@ -39,6 +39,13 @@ pub struct CommandView {
     pub at_ms: i64,
 }
 
+/// A request for help that arrived from a student.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpView {
+    pub text: String,
+    pub at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceView {
     pub id: String,
@@ -48,6 +55,7 @@ pub struct DeviceView {
     pub thumbnail: Option<Thumbnail>,
     pub transfer: Option<Transfer>,
     pub command: Option<CommandView>,
+    pub help: Option<HelpView>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +66,7 @@ struct DeviceEntry {
     thumbnail: Option<Thumbnail>,
     transfer: Option<Transfer>,
     command: Option<CommandView>,
+    help: Option<HelpView>,
 }
 
 #[derive(Debug, Default)]
@@ -80,6 +89,7 @@ impl ClassroomState {
             thumbnail: None,
             transfer: None,
             command: None,
+            help: None,
         });
         entry.name = name.to_string();
         entry.online = online;
@@ -139,6 +149,12 @@ impl ClassroomState {
         }
     }
 
+    pub fn set_help(&mut self, id: &str, help: HelpView) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.help = Some(help);
+        }
+    }
+
     /// The devices, sorted the way the window draws them: by name, then id,
     /// so two refreshes never swap two cards for no reason.
     pub fn snapshot(&self) -> Vec<DeviceView> {
@@ -153,6 +169,7 @@ impl ClassroomState {
                 thumbnail: entry.thumbnail.clone(),
                 transfer: entry.transfer.clone(),
                 command: entry.command.clone(),
+                help: entry.help.clone(),
             })
             .collect();
         devices.sort_by(|left, right| {
@@ -265,6 +282,23 @@ mod tests {
                 .expect("an answer")
                 .detail,
             "uptime=3"
+        );
+    }
+
+    #[test]
+    fn a_help_request_stays_with_its_device() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.set_help(
+            "aa",
+            HelpView {
+                text: "پرینتر کار نمی‌کند".to_string(),
+                at_ms: 7,
+            },
+        );
+        assert_eq!(
+            state.snapshot()[0].help.as_ref().expect("a request").text,
+            "پرینتر کار نمی‌کند"
         );
     }
 

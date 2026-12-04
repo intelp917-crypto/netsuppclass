@@ -43,6 +43,7 @@ Version 2 so far:
 | 23 | `FileChunk { id, offset, data }` | `u8 kind`, `u64 id`, `u64 offset`, `u16 length`, data (<=48 KiB) |
 | 24 | `FileDone { id }` | `u8 kind`, `u64 id` |
 | 25 | `FileResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 26 | `AskHelp { text }` | `u8 kind`, `u8 text length` + text (<=255) |
 
 The hello carries the class code only on the first join. A student whose
 computer is already in the console's database sends an empty code, and the
@@ -67,6 +68,13 @@ The `Command` id lets the answer be matched to the order, and `ok=false`
 carries the reason as text the teacher reads on the device card. In this
 milestone the only command is `info`; a lock, a message overlay and a policy
 are later commands with their own window work.
+
+`AskHelp` is the student asking the teacher for help. A request made while
+the teacher is away waits on the student's own disk (`asks.queue`), so a
+classroom that is away for a while loses nothing; the student sends them in
+order on the next join, and the teacher shows the last one on the device
+card. The student asks; the teacher sees the request and acts.
+
 
 Every later message (command, file chunk, policy, lesson) is added
 with its own test and its own row in this table, in the milestone that builds

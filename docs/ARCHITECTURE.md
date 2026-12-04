@@ -77,6 +77,13 @@ interleave on the wire. `ConsoleHandle` keeps a sender per device, which is
 how the window's `device_command` and `send_file_to_online` reach a student
 without owning the socket.
 
+A request for help (`AskHelp`) can be made while the teacher is away: the
+student's agent writes it into `asks.queue` beside its settings through
+`netsupp-classroom::asks` and sends it on the next join, and the console
+keeps the last one in `ClassroomState` for the window to draw. The tray icon,
+the real caller, is the next part of M4; the queue and the console row are
+what it will call.
+
 A file is sent by `netsupp-classroom::transfer` as one offer (name, size,
 SHA-256), many 48 KiB chunks and one `FileDone`. The student writes into
 `.part` under its own `received/` folder (`apps/netsupp/src/incoming.rs`),

@@ -127,6 +127,26 @@ cmp -s "$DIR/lesson.txt" "$DIR/agent/received/lesson.txt" || {
 }
 echo "console-shot: the student received the same bytes"
 
+# The tray will queue a help request while the teacher is away; this puts
+# one in the same queue while the agent is stopped, then restarts it.
+ASK=./target/debug/examples/ask.exe
+[ -f "$ASK" ] || {
+    echo "console-shot: build first (cargo build -p netsupp-classroom --example ask)" >&2
+    exit 2
+}
+stop "$agent_pid"
+agent_pid=""
+rm -f "$DIR/agent/netsupp.pid"
+"$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
+"$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+for _ in $(seq 1 100); do
+    [ -f "$DIR/agent/netsupp.pid" ] && break
+    sleep 0.05
+done
+agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+wait_for "$DIR/teacher/console.log" "help request device=$device"
+echo "console-shot: the window got a help request"
+
 node tools/screenshot.mjs --port "$PORT" --out "$LIGHT" --wait 1500
 node tools/screenshot.mjs --port "$PORT" --out "$DARK" --scheme dark --wait 1200
 

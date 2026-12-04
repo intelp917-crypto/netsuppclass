@@ -21,6 +21,7 @@ const KIND_FILE_OFFER: u8 = 22;
 const KIND_FILE_CHUNK: u8 = 23;
 const KIND_FILE_DONE: u8 = 24;
 const KIND_FILE_RESULT: u8 = 25;
+const KIND_ASK_HELP: u8 = 26;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -110,6 +111,11 @@ pub enum Message {
         ok: bool,
         detail: String,
     },
+    /// A request for help that waited on the student's own disk while the
+    /// teacher was away; it leaves when the class is reachable again.
+    AskHelp {
+        text: String,
+    },
 }
 
 impl Message {
@@ -195,6 +201,10 @@ impl Message {
                 out.extend_from_slice(&id.to_be_bytes());
                 out.push(u8::from(*ok));
                 put_str(&mut out, detail);
+            }
+            Message::AskHelp { text } => {
+                out.push(KIND_ASK_HELP);
+                put_str(&mut out, text);
             }
         }
         out
@@ -298,6 +308,9 @@ impl Message {
                 id: number(rest, &mut at)?,
                 ok: byte(rest, &mut at)? != 0,
                 detail: string(rest, &mut at, MAX_DETAIL)?,
+            },
+            KIND_ASK_HELP => Message::AskHelp {
+                text: string(rest, &mut at, MAX_TEXT)?,
             },
             _ => return Err(ProtocolError::Message("the message kind is unknown")),
         };
@@ -419,6 +432,9 @@ mod tests {
             id: 8,
             ok: false,
             detail: "the hash does not match".to_string(),
+        });
+        round_trip(Message::AskHelp {
+            text: "پرینتر کار نمی‌کند".to_string(),
         });
     }
 

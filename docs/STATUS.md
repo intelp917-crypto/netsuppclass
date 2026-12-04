@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A student must bring six letters or digits; a teacher clears the code | ✅ | tests in `apps/netsupp-ui/src/setup.rs` |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
 | Release binary size of the window | ⬜ | measured in M5 with the installer |
-| Tray icon, overlay, other screens | ⬜ | M3 |
+| Tray icon, overlay, other screens | ⬜ | M4 |
 | Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
 
 ## M2 — the classroom on one machine
@@ -83,6 +83,21 @@ Measured with the real window and a real student process started by
 | The file's SHA-256 is checked before it is kept | ✅ | tests in `apps/netsupp/src/incoming.rs` (a wrong hash is refused and no `.part` is left) |
 | A name from the network cannot escape `received/` | ✅ | `netsupp-classroom::files` tests; `Incoming` test: `../evil.exe` lands as `received/evil.exe` |
 | Lock, message overlay, lessons and policy | ⬜ | a lock or an overlay belongs to the student's M4 window; lessons and policy need their own protocol and rows |
+
+## M4 — the student's offline help and the watchdog
+
+Measured with `bash tools/e2e.sh .tmp/m2` (class code `DEBZ5K`; the run
+printed `e2e: ok`) and `bash tools/console-shot.sh .tmp/m3ui` (the run
+printed `console-shot: ok`).
+
+| Item | State | Evidence |
+|---|---|---|
+| A help request waits while the teacher is away | ✅ | `netsupp-classroom::asks` tests (bounded at 32, a newline cannot split one); e2e: both requests waited in `agent/asks.queue` |
+| The requests leave on the next join | ✅ | e2e: `a waiting help request was sent` twice and `help request … text=…` in the console log; the queue file is empty afterwards |
+| The window shows the request | ✅ | `console-shot`: `docs/screenshots/console-live.png` and `console-live-dark.png` show «درخواست کمک: پرینتر کار نمی‌کند» under the card, 0 page errors |
+| A student whose teacher is away keeps trying | ✅ | agent log: `the teacher is still away; the help waits` once every ten attempts (the watchdog), while the queue waits on disk |
+| Tray icon | ⬜ | the next part of M4; a notification-area icon needs its own window and a `Shell_NotifyIconGetRect` check |
+| A lock or a message on the student's screen | ⬜ | the next part of M4: it needs the student's own window; M3 has only the teacher's window |
 
 ## Not in 2.0.0, and why
 

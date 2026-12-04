@@ -39,6 +39,12 @@ pub struct CommandViewJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct HelpViewJson {
+    text: String,
+    at_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceView {
     id: String,
     name: String,
@@ -50,6 +56,7 @@ pub struct DeviceView {
     rgb: Option<Vec<u8>>,
     transfer: Option<TransferView>,
     command: Option<CommandViewJson>,
+    help: Option<HelpViewJson>,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +126,10 @@ pub fn console_state() -> Result<ConsoleView, String> {
                     ok: command.ok,
                     detail: command.detail,
                     at_ms: command.at_ms,
+                }),
+                help: device.help.map(|help| HelpViewJson {
+                    text: help.text,
+                    at_ms: help.at_ms,
                 }),
             }
         })

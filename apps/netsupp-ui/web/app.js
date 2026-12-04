@@ -222,8 +222,23 @@ function createCard() {
   const transferText = document.createElement('p');
   transferText.className = 'transfer-text';
   transfer.append(bar, transferText);
-  el.append(shot, meta, actions, commandLine, transfer);
-  return { el, canvas, empty, name, stateText, info, commandLine, transfer, fill, transferText };
+  const helpLine = document.createElement('p');
+  helpLine.className = 'device-help';
+  helpLine.hidden = true;
+  el.append(shot, meta, actions, commandLine, transfer, helpLine);
+  return {
+    el,
+    canvas,
+    empty,
+    name,
+    stateText,
+    info,
+    commandLine,
+    transfer,
+    fill,
+    transferText,
+    helpLine,
+  };
 }
 
 function draw(canvas, device) {
@@ -265,6 +280,10 @@ function render(view) {
         ? `پاسخ: ${device.command.detail}`
         : `خطا: ${device.command.detail}`
       : '';
+    card.helpLine.hidden = !device.help;
+    if (device.help) {
+      card.helpLine.textContent = `درخواست کمک: ${device.help.text}`;
+    }
     card.transfer.hidden = !device.transfer;
     card.el.dataset.transfer = device.transfer ? device.transfer.state : '';
     if (device.transfer) {

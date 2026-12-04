@@ -7,12 +7,11 @@
 //! commands and file chunks.
 
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use netsupp_classroom::wire;
+use netsupp_classroom::{asks, wire};
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, Announcer, DISCOVERY_PORT};
@@ -40,10 +39,24 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
         );
     }
 
+    // The watchdog is this loop: a student whose teacher is away keeps
+    // trying, and says so once every ten attempts so the log stays readable.
+    // A help request waits on disk in the meantime, never in memory only.
+    let mut away = 0u32;
     loop {
         match join(settings, &identity, code.as_deref()) {
-            Ok(()) => info!("the session ended"),
-            Err(err) => warn!(%err, "the teacher could not be reached"),
+            Ok(()) => {
+                away = 0;
+                info!("the session ended");
+            }
+            Err(err) => {
+                away += 1;
+                if away % 10 == 0 {
+                    warn!(attempts = away, %err, "the teacher is still away; the help waits");
+                } else {
+                    warn!(%err, "the teacher could not be reached");
+                }
+            }
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -113,7 +126,7 @@ fn join(
     session(stream, settings, Instant::now())
 }
 
-fn session(mut stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::Result<()> {
+fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::Result<()> {
     let mut reader = stream
         .try_clone()
         .context("the teacher connection could not be shared")?;
@@ -131,6 +144,19 @@ fn session(mut stream: TcpStream, settings: &Settings, started: Instant) -> anyh
             }
         }
     });
+
+    // A help request made while the teacher was away waited in the
+    // student's own folder. It leaves now, through the same queue as
+    // health and pictures, so the teacher sees it in the window.
+    match asks::take(&settings.data_dir) {
+        Ok(texts) => {
+            for text in texts {
+                info!(%text, "a waiting help request was sent");
+                let _ = tx.send(Message::AskHelp { text });
+            }
+        }
+        Err(err) => warn!(%err, "the waiting help requests could not be read"),
+    }
 
     let reporter = tx.clone();
     let reporter_name = settings.display_name.clone();
@@ -262,11 +288,6 @@ fn run_command(kind: &str, started: Instant, settings: &Settings) -> (bool, Stri
         ),
         other => (false, format!("unknown command {other}")),
     }
-}
-
-/// Where a received file lands, for a caller that wants to show the folder.
-pub fn received_dir(settings: &Settings) -> PathBuf {
-    settings.data_dir.join("received")
 }
 
 #[cfg(test)]

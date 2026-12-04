@@ -22,7 +22,7 @@ use netsupp_protocol::Message;
 use netsupp_store::{DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
-use crate::state::{ClassroomState, CommandView, Thumbnail};
+use crate::state::{ClassroomState, CommandView, HelpView, Thumbnail};
 use crate::wire;
 
 /// The console binds loopback until the firewall rule of the local-network
@@ -418,6 +418,22 @@ fn read_session(
                         &format!("file failed device={device} id={id} {detail}"),
                     );
                 }
+            }
+            Message::AskHelp { text } => {
+                {
+                    let mut state = lock(state);
+                    state.set_help(
+                        key,
+                        HelpView {
+                            text: text.clone(),
+                            at_ms: now_ms(),
+                        },
+                    );
+                }
+                log_line(
+                    data_dir,
+                    &format!("help request device={device} text={text}"),
+                );
             }
             _ => {}
         }

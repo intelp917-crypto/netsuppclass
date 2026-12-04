@@ -527,6 +527,15 @@ body {
   font-size: var(--font-caption);
 }
 
+.device-help {
+  margin: 0;
+  padding: var(--space-s) var(--space-m) var(--space-m);
+  border-top: 1px solid var(--line);
+  background: var(--highlight, var(--surface));
+  color: var(--ink);
+  font-size: var(--font-caption);
+}
+
 .device-name {
   font-size: var(--font-body);
   overflow: hidden;

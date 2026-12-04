@@ -6,6 +6,7 @@
 //! window and the command line start the same console instead of two
 //! implementations that disagree.
 
+pub mod asks;
 pub mod console;
 pub mod files;
 pub mod identity;
