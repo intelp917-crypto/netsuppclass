@@ -10,6 +10,7 @@ members = [
     "crates/netsupp-audit",
     "crates/netsupp-win",
     "crates/netsupp-design-tokens",
+    "crates/netsupp-classroom",
     "apps/netsupp",
     "apps/netsupp-ui",
 ]
@@ -30,6 +31,7 @@ netsupp-net = { path = "crates/netsupp-net" }
 netsupp-store = { path = "crates/netsupp-store" }
 netsupp-audit = { path = "crates/netsupp-audit" }
 netsupp-win = { path = "crates/netsupp-win" }
+netsupp-classroom = { path = "crates/netsupp-classroom" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -43,6 +45,7 @@ ed25519-dalek = "3"
 getrandom = "0.2"
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security_Cryptography",
     "Win32_System_Console",
     "Win32_UI_WindowsAndMessaging",

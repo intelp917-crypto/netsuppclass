@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 78 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 87 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -58,9 +58,27 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 78 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 87 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
+
+## M3 — the teacher's window (first part)
+
+Measured with the real window and a real student process started by
+`bash tools/console-shot.sh .tmp/m3ui` (class code `ZUP3QU`; the run printed
+`console-shot: ok`).
+
+| Item | State | Evidence |
+|---|---|---|
+| The window opens the console when the saved role is teacher | ✅ | `start_console` on bootstrap; screenshots show the console without the first screen |
+| The console draws the class code it is really using | ✅ | `ZUP3QU` in the window, in `settings.json` and in the agent's join |
+| The device list comes from live sessions, not a fixture | ✅ | card `DESKTOP-3U3020C`, online, drawn from `ClassroomState` |
+| Live picture at one frame per second | ✅ | agent sends `Thumbnail` every second; console log `thumbnail device=… 160x90`; canvas in the screenshot |
+| The picture is not a saved image | ✅ | the screenshot inside the card shows this desktop (the student ran on this machine) |
+| No page error in either theme | ✅ | screenshot tool: `page errors: 0` for light and dark |
+| The CLI console and the window share one runtime | ✅ | both call `netsupp-classroom`; `tools/e2e.sh` still passes |
+| Thumbnail in JPEG | ⬜ | a raw 160×90 picture (43,200 bytes) fits the 64 KiB frame without bundling an encoder; JPEG is a bandwidth decision for the local-network milestone |
+| Control (lock, message), files, lessons, policy | ⬜ | the rest of M3; a lock overlay is the student's M4 work, and the protocol and window get it then |
 
 ## Not in 2.0.0, and why
 

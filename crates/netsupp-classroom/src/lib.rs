@@ -1,0 +1,15 @@
+//! The classroom runtime behind the window.
+//!
+//! The teacher's console is not a drawing: it owns the class code, the
+//! discovery listener, one session per student and the database. This crate
+//! keeps that runtime and the state a window draws in one place, so the
+//! window and the command line start the same console instead of two
+//! implementations that disagree.
+
+pub mod console;
+pub mod identity;
+pub mod state;
+pub mod wire;
+
+pub use console::{ConsoleHandle, start};
+pub use state::{ClassroomState, DeviceView, Thumbnail};

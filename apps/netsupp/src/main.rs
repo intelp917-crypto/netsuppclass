@@ -26,12 +26,8 @@ use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
 
 mod agent;
-mod code;
-mod console;
-mod control;
 mod logging;
 mod pid;
-mod seed;
 
 #[derive(Parser)]
 #[command(
@@ -85,7 +81,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Run => run(&settings, &path),
-        Command::Teacher => console::run(&mut settings),
+        Command::Teacher => teacher(&mut settings),
         Command::Student { code } => agent::run(&mut settings, code),
         Command::Code => {
             match &settings.class_code {
@@ -95,6 +91,15 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
+    }
+}
+
+fn teacher(settings: &mut Settings) -> anyhow::Result<()> {
+    let handle = netsupp_classroom::start(settings)?;
+    println!("class code {}", handle.class_code);
+    println!("control port {}", handle.control_port);
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
 

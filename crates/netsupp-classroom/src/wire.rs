@@ -1,5 +1,5 @@
-//! One framed message over a TCP connection, with a bounded wait so a
-//! silent peer cannot hold a session open forever.
+//! One framed message over a TCP connection, with a bounded wait so a silent
+//! peer cannot hold a session open forever.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use netsupp_protocol::{Frame, ProtocolError, VERSION};
 
-/// How long one frame may take before the connection is given up.
+/// How long the handshake may take before the connection is given up.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn read(stream: &mut TcpStream) -> anyhow::Result<Frame> {

@@ -36,12 +36,20 @@ Version 2 so far:
 | 10 | `Hello { version, device, name, code }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64), `u8 code length` + code (0 or 6) |
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
+| 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
 
 The hello carries the class code only on the first join. A student whose
 computer is already in the console's database sends an empty code, and the
 console accepts it only if the stored device is authorized.
 
-Every later message (thumbnail, command, file chunk, policy, lesson) is added
+The thumbnail is deliberately plain RGB, not JPEG: one frame has to fit the
+64 KiB body limit, so the student samples the screen to 160 × 90 (43,200
+bytes) and sends it once a second. The size is implied by the two dimensions,
+so a thumbnail whose byte count disagrees with its own header is refused. A
+JPEG encoder is a bandwidth decision for the local-network milestone, where
+more than one student is on the wire.
+
+Every later message (command, file chunk, policy, lesson) is added
 with its own test and its own row in this table, in the milestone that builds
 it. `docs/STATUS.md` lists what exists today.
 

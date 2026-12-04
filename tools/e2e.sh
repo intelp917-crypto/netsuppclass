@@ -109,6 +109,9 @@ wait_for "$DIR/console/console.log" "device enrolled"
 wait_for "$DIR/console/console.log" "health"
 echo "e2e: the student joined and reported health"
 
+wait_for "$DIR/console/console.log" "thumbnail"
+echo "e2e: the teacher sees a live picture"
+
 devices=$("$BIN" --data-dir "$DIR/console" devices)
 echo "$devices" | grep -q " student " || {
     echo "e2e: FAILED: the console does not remember the student" >&2

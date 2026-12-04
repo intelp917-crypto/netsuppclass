@@ -8,6 +8,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod console_bridge;
 mod setup;
 
 use std::path::PathBuf;
@@ -31,7 +32,7 @@ fn settings_path() -> PathBuf {
     Settings::path_in(&data_dir())
 }
 
-fn load() -> Settings {
+pub(crate) fn load() -> Settings {
     let mut settings = Settings::load_or_default(&settings_path()).unwrap_or_default();
     settings.data_dir = data_dir();
     settings
@@ -58,8 +59,15 @@ fn save_setup(role: String, code: Option<String>) -> Result<(), String> {
 fn main() {
     let started = std::time::Instant::now();
     std::fs::create_dir_all(data_dir()).ok();
+    // A script or the tray can stop exactly this window, not a guessed id.
+    let _ = std::fs::write(data_dir().join("ui.pid"), std::process::id().to_string());
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![read_setup, save_setup])
+        .invoke_handler(tauri::generate_handler![
+            read_setup,
+            save_setup,
+            console_bridge::start_console,
+            console_bridge::console_state
+        ])
         .on_page_load(move |_webview, _payload| {
             log_line(&format!(
                 "interface ready in {} ms",

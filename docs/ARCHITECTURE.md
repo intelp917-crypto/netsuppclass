@@ -57,6 +57,19 @@ loopback until the firewall milestone, so a test never opens a Windows
 Firewall prompt; `docs/STATUS.md` records that measurement as a limit, not as
 a finished network feature.
 
+The runtime lives in `crates/netsupp-classroom`, not in either program: it
+owns the class code, the discovery listener, the sessions, the database and
+the live `ClassroomState` (each device, whether it is online and its last
+picture). `apps/netsupp` calls it for `netsupp teacher`; `apps/netsupp-ui`
+calls the same `start` and reads `state().snapshot()` once a second through
+`console_state`. That is why the window cannot show a device the runtime does
+not have, and why the command line and the window cannot disagree.
+
+The live picture is captured by the student with GDI in
+`netsupp-win::screen`, sampled to 160 pixels wide as RGB, and sent as one
+`Thumbnail` frame; the console keeps the newest one per device in memory and
+the window paints it on a canvas. Nothing writes the picture to disk.
+
 ## Windows rules
 
 - The release binary is a GUI-subsystem executable, so no command window opens

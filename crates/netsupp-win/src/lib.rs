@@ -10,6 +10,7 @@
 //! that started it.
 
 pub mod dpapi;
+pub mod screen;
 
 /// Give the program a console when a terminal started it.
 ///

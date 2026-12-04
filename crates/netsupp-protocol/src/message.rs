@@ -14,11 +14,16 @@ const KIND_PONG: u8 = 2;
 const KIND_HELLO: u8 = 10;
 const KIND_WELCOME: u8 = 11;
 const KIND_HEALTH: u8 = 12;
+const KIND_THUMBNAIL: u8 = 13;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
 const MAX_REASON: usize = 255;
 const CODE_LEN: usize = 6;
+
+/// The largest raw picture one frame may carry: 200 × 105 × 3 = 63,000 bytes,
+/// under the frame's 64 KiB body limit.
+pub const MAX_THUMBNAIL: usize = 63_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -45,6 +50,14 @@ pub enum Message {
     Health {
         uptime_secs: u64,
         user: String,
+    },
+    /// One small live picture of the student's screen: raw RGB, no JPEG yet.
+    /// The size is fixed by width × height × 3, so the message needs no extra
+    /// length field and a frame that disagrees with itself is refused.
+    Thumbnail {
+        width: u16,
+        height: u16,
+        rgb: Vec<u8>,
     },
 }
 
@@ -84,6 +97,12 @@ impl Message {
                 out.push(KIND_HEALTH);
                 out.extend_from_slice(&uptime_secs.to_be_bytes());
                 put_str(&mut out, user);
+            }
+            Message::Thumbnail { width, height, rgb } => {
+                out.push(KIND_THUMBNAIL);
+                out.extend_from_slice(&width.to_be_bytes());
+                out.extend_from_slice(&height.to_be_bytes());
+                out.extend_from_slice(rgb);
             }
         }
         out
@@ -129,6 +148,23 @@ impl Message {
                 uptime_secs: number(rest, &mut at)?,
                 user: string(rest, &mut at, MAX_NAME)?,
             },
+            KIND_THUMBNAIL => {
+                let width = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let height = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let expected = usize::from(width) * usize::from(height) * 3;
+                if expected == 0 || expected > MAX_THUMBNAIL {
+                    return Err(ProtocolError::Message("the thumbnail size is out of range"));
+                }
+                let end = at + expected;
+                let rgb = rest
+                    .get(at..end)
+                    .ok_or(ProtocolError::Message(
+                        "the thumbnail is shorter than it says",
+                    ))?
+                    .to_vec();
+                at = end;
+                Message::Thumbnail { width, height, rgb }
+            }
             _ => return Err(ProtocolError::Message("the message kind is unknown")),
         };
         if at != rest.len() {
@@ -218,6 +254,42 @@ mod tests {
             uptime_secs: 9,
             user: "دانش‌آموز".to_string(),
         });
+        round_trip(Message::Thumbnail {
+            width: 2,
+            height: 1,
+            rgb: vec![1, 2, 3, 4, 5, 6],
+        });
+    }
+
+    #[test]
+    fn a_thumbnail_must_match_its_own_size() {
+        let mut bytes = Message::Thumbnail {
+            width: 2,
+            height: 2,
+            rgb: vec![0; 12],
+        }
+        .encode();
+        bytes.pop();
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(ProtocolError::Message(
+                "the thumbnail is shorter than it says"
+            ))
+        );
+    }
+
+    #[test]
+    fn an_empty_thumbnail_is_refused() {
+        let bytes = Message::Thumbnail {
+            width: 0,
+            height: 0,
+            rgb: Vec::new(),
+        }
+        .encode();
+        assert_eq!(
+            Message::decode(&bytes),
+            Err(ProtocolError::Message("the thumbnail size is out of range"))
+        );
     }
 
     #[test]

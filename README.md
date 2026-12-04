@@ -10,7 +10,7 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — M0, the first screen (M1) and the classroom on one machine (M2).**
+> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2) and the teacher's live window (M3, first part).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
@@ -91,6 +91,29 @@ signed yet.
 
 ---
 
+## 0.2 The teacher's console window (M3, first part)
+
+| | |
+|---|---|
+| ![Console](docs/screenshots/console-live.png)<br>**The console** — class code `ZUP3QU`, one student online, and the student's screen as it is, one frame a second | ![Console dark](docs/screenshots/console-live-dark.png)<br>**The same window in dark** — same tokens, no page errors |
+
+The screenshot above is not a mock-up: `tools/console-shot.sh` starts the real
+window as the teacher, reads the code the window made, starts a real student
+agent with that code in another folder, and waits until the console has drawn
+a picture. The picture inside the card shows this desktop, because the student
+ran on this machine.
+
+The runtime is one crate (`netsupp-classroom`): `netsupp teacher` and the
+window start the same console, so there is no second implementation to drift.
+The picture is 160 pixels wide and plain RGB (43,200 bytes), which fits one
+protocol frame without bundling a JPEG encoder.
+
+Not here yet, and said so in `docs/STATUS.md`: control commands, file
+transfer, lessons and policy — the rest of M3. A lock belongs with the
+student's overlay in M4.
+
+---
+
 ## 1. Layout
 
 ```text
@@ -126,7 +149,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 78 tests, plus the 800-line guard
+cargo test --workspace         # 87 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -154,6 +177,9 @@ cargo run -p netsupp-design-tokens --bin netsupp-tokens -- apps/netsupp-ui/web/t
 # itself for the first screen)
 bash tools/ui-shot.sh .tmp/ui.png
 bash tools/app-shot.sh .tmp/app.png
+
+# the console window with a real student and a live picture
+bash tools/console-shot.sh .tmp/m3ui
 ```
 
 ---
@@ -165,7 +191,7 @@ bash tools/app-shot.sh .tmp/app.png
 | M0 | Workspace, small crates, the 800-line guard, `doctor` and `run` | ✅ measured |
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
-| M3 | Teacher console: devices, live thumbnail, control, files | ⬜ |
+| M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices and 1 fps live view measured; control and files next |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | ⬜ |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
