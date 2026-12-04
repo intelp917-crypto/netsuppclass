@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use netsupp_classroom::{asks, wire};
+use netsupp_classroom::wire;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, Announcer, DISCOVERY_PORT};
@@ -31,12 +31,27 @@ pub const SHOT_WIDTH: u32 = 160;
 pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> {
     crate::logging::init(&settings.data_dir, "agent.log")?;
     crate::pid::write(&settings.data_dir)?;
+    crate::requests::set_data_dir(settings.data_dir.clone());
     let identity = netsupp_classroom::identity::load_or_create(&settings.data_dir)?;
     info!(device = %identity.device_id(), "the agent started");
     if !settings.enrolled && code.is_none() {
         anyhow::bail!(
             "this computer is not enrolled yet: run `netsupp student --code <class code>` once"
         );
+    }
+
+    // The tray icon is the student's one way in while the agent runs. A
+    // script stops the agent with a kill, so `NETSUPP_NO_TRAY=1` keeps the
+    // icon out of a test run instead of leaving a dead icon behind.
+    if std::env::var_os(netsupp_win::tray::NO_TRAY_ENV).is_none() {
+        match netsupp_win::tray::start(Box::new(|| {
+            if let Err(err) = crate::requests::ask("کمک می‌خواهم") {
+                warn!(%err, "the help request from the tray was not queued");
+            }
+        })) {
+            Ok(_tray) => info!("the tray icon is in the notification area"),
+            Err(err) => warn!(%err, "the tray icon could not be started"),
+        }
     }
 
     // The watchdog is this loop: a student whose teacher is away keeps
@@ -48,6 +63,7 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
             Ok(()) => {
                 away = 0;
                 info!("the session ended");
+                netsupp_win::tray::set_status(false, "معلم در دسترس نیست");
             }
             Err(err) => {
                 away += 1;
@@ -122,6 +138,7 @@ fn join(
     }
     println!("joined the class");
     info!(device = %identity.device_id(), "joined the class");
+    netsupp_win::tray::set_status(true, &settings.display_name);
 
     session(stream, settings, Instant::now())
 }
@@ -145,17 +162,12 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
         }
     });
 
-    // A help request made while the teacher was away waited in the
-    // student's own folder. It leaves now, through the same queue as
-    // health and pictures, so the teacher sees it in the window.
-    match asks::take(&settings.data_dir) {
-        Ok(texts) => {
-            for text in texts {
-                info!(%text, "a waiting help request was sent");
-                let _ = tx.send(Message::AskHelp { text });
-            }
-        }
-        Err(err) => warn!(%err, "the waiting help requests could not be read"),
+    // The tray and the queue go through one channel: the session keeps it
+    // while the connection lasts, and everything that waited leaves now.
+    match crate::requests::install(tx.clone()) {
+        Ok(0) => {}
+        Ok(sent) => info!(sent, "the waiting help requests were sent"),
+        Err(err) => warn!(%err, "the waiting help requests were not sent"),
     }
 
     let reporter = tx.clone();
@@ -201,67 +213,43 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
         }
     });
 
-    let received = settings.data_dir.join("received");
-    let mut incoming: Option<Incoming> = None;
-    loop {
-        let frame = wire::read(&mut reader)?;
-        match Message::from_frame(&frame)? {
-            Message::Command { id, kind, .. } => {
-                let (ok, detail) = run_command(&kind, started, settings);
-                let _ = tx.send(Message::CommandResult { id, ok, detail });
-            }
-            Message::FileOffer {
-                id,
-                name,
-                size,
-                sha256,
-            } => match Incoming::begin(id, &name, size, &sha256, &received) {
-                Ok(file) => {
-                    info!(name = %name, size, "receiving a file");
-                    incoming = Some(file);
+    let outcome = (|| -> anyhow::Result<()> {
+        let received = settings.data_dir.join("received");
+        let mut incoming: Option<Incoming> = None;
+        loop {
+            let frame = wire::read(&mut reader)?;
+            match Message::from_frame(&frame)? {
+                Message::Command { id, kind, .. } => {
+                    let (ok, detail) = run_command(&kind, started, settings);
+                    let _ = tx.send(Message::CommandResult { id, ok, detail });
                 }
-                Err(reason) => {
-                    let _ = tx.send(Message::FileResult {
-                        id,
-                        ok: false,
-                        detail: reason,
-                    });
-                }
-            },
-            Message::FileChunk { id, offset, data } => {
-                let Some(file) = incoming.as_mut() else {
-                    continue;
-                };
-                if file.id() != id {
-                    continue;
-                }
-                if let Err(reason) = file.write_chunk(offset, &data) {
-                    incoming = None;
-                    let _ = tx.send(Message::FileResult {
-                        id,
-                        ok: false,
-                        detail: reason,
-                    });
-                }
-            }
-            Message::FileDone { id } => {
-                let Some(file) = incoming.take() else {
-                    continue;
-                };
-                if file.id() != id {
-                    continue;
-                }
-                match file.finish() {
-                    Ok(name) => {
-                        info!(name = %name, "file received");
-                        let _ = tx.send(Message::FileResult {
-                            id,
-                            ok: true,
-                            detail: format!("saved to received/{name}"),
-                        });
+                Message::FileOffer {
+                    id,
+                    name,
+                    size,
+                    sha256,
+                } => match Incoming::begin(id, &name, size, &sha256, &received) {
+                    Ok(file) => {
+                        info!(name = %name, size, "receiving a file");
+                        incoming = Some(file);
                     }
                     Err(reason) => {
-                        warn!(%reason, "a file was refused");
+                        let _ = tx.send(Message::FileResult {
+                            id,
+                            ok: false,
+                            detail: reason,
+                        });
+                    }
+                },
+                Message::FileChunk { id, offset, data } => {
+                    let Some(file) = incoming.as_mut() else {
+                        continue;
+                    };
+                    if file.id() != id {
+                        continue;
+                    }
+                    if let Err(reason) = file.write_chunk(offset, &data) {
+                        incoming = None;
                         let _ = tx.send(Message::FileResult {
                             id,
                             ok: false,
@@ -269,10 +257,38 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
                         });
                     }
                 }
+                Message::FileDone { id } => {
+                    let Some(file) = incoming.take() else {
+                        continue;
+                    };
+                    if file.id() != id {
+                        continue;
+                    }
+                    match file.finish() {
+                        Ok(name) => {
+                            info!(name = %name, "file received");
+                            let _ = tx.send(Message::FileResult {
+                                id,
+                                ok: true,
+                                detail: format!("saved to received/{name}"),
+                            });
+                        }
+                        Err(reason) => {
+                            warn!(%reason, "a file was refused");
+                            let _ = tx.send(Message::FileResult {
+                                id,
+                                ok: false,
+                                detail: reason,
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
-    }
+    })();
+    crate::requests::clear();
+    outcome
 }
 
 fn run_command(kind: &str, started: Instant, settings: &Settings) -> (bool, String) {

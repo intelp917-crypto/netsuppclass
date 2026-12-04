@@ -11,6 +11,7 @@
 
 pub mod dpapi;
 pub mod screen;
+pub mod tray;
 
 /// Give the program a console when a terminal started it.
 ///

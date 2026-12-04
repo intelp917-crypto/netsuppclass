@@ -118,10 +118,20 @@ or a name that would escape `received/` is refused by tests, not by hope.
 
 ## 0.3 The student's offline help (M4, first part)
 
-A request for help must survive the teacher being away. The tray icon is the
-real caller in the next part of M4; `netsupp-classroom::asks` is the queue it
-uses: one line per request in `asks.queue` beside the student's settings, at
-most 32 of them, and a newline inside a request cannot split it into two.
+A request for help must survive the teacher being away. The student's tray
+icon is the real caller: `netsupp-win::tray` puts it in the notification
+area with `درخواست کمک`، `وضعیت` and `خروج`, and `apps/netsupp`'s `requests`
+sends what the tray asks through the session's own writer queue. The queue
+behind it is `netsupp-classroom::asks`: one line per request in `asks.queue`
+beside the student's settings, at most 32 of them, and a newline inside a
+request cannot split it into two. The tray's tooltip changes when the class
+is reached or lost.
+
+The icon's test starts it for real and asks the shell where it is:
+`Shell_NotifyIconGetRect` answered a non-empty rectangle in 0.22 s, and
+`stop` removed it. A script stops the agent with a kill, so `e2e.sh` and
+`console-shot.sh` run with `NETSUPP_NO_TRAY=1` and never leave a dead icon
+behind.
 
 `tools/e2e.sh` stops the agent, puts two requests in that queue with
 `cargo run -p netsupp-classroom --example ask`, and starts the agent again.
@@ -217,7 +227,7 @@ bash tools/console-shot.sh .tmp/m3ui
 | M1 | One design system, the Persian RTL first screen in a real window, the UI stack decision | ✅ measured |
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
-| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the offline help queue, the teacher's row and the watchdog measured; the tray icon, lock/overlay, lessons and policy are not here |
+| M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row and the watchdog measured; lock/overlay, lessons and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ⬜ |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
 

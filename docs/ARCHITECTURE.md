@@ -78,11 +78,13 @@ how the window's `device_command` and `send_file_to_online` reach a student
 without owning the socket.
 
 A request for help (`AskHelp`) can be made while the teacher is away: the
-student's agent writes it into `asks.queue` beside its settings through
-`netsupp-classroom::asks` and sends it on the next join, and the console
-keeps the last one in `ClassroomState` for the window to draw. The tray icon,
-the real caller, is the next part of M4; the queue and the console row are
-what it will call.
+student's tray icon (`netsupp-win::tray`) calls `apps/netsupp`'s `requests`,
+which writes it into `asks.queue` beside its settings through
+`netsupp-classroom::asks` and sends it on the next join; the console keeps
+the last one in `ClassroomState` for the window to draw. The tray owns no
+socket: `requests::install` hands it the session's writer queue, and a
+request made while connected leaves at once, so the icon and the queue
+cannot disagree about what was sent.
 
 A file is sent by `netsupp-classroom::transfer` as one offer (name, size,
 SHA-256), many 48 KiB chunks and one `FileDone`. The student writes into

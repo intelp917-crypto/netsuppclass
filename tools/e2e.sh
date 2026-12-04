@@ -98,7 +98,9 @@ fi
 echo "e2e: class code $code"
 wait_for "$DIR/console/console.log" "the console listens for students"
 
-"$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+# The tray icon belongs to the student's desktop; a script stops the agent
+# with a kill and would leave a dead icon, so the tests keep it away.
+NETSUPP_NO_TRAY=1 "$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -124,7 +126,7 @@ echo "e2e: the console remembers the student"
 wrong_code=ZZZZZZ
 [ "$code" = "$wrong_code" ] && wrong_code=YYYYYY
 mkdir -p "$DIR/wrong"
-"$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
+NETSUPP_NO_TRAY=1 "$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/wrong/netsupp.pid" ] && break
     sleep 0.05
@@ -145,7 +147,7 @@ agent_pid=""
 wait_for "$DIR/console/console.log" "device offline"
 echo "e2e: the console saw the student leave"
 
-"$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+NETSUPP_NO_TRAY=1 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
     pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
     if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
@@ -175,7 +177,7 @@ wait_for "$DIR/console/console.log" "device offline"
     echo "e2e: FAILED: the help requests did not wait" >&2
     exit 1
 }
-"$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-3.out" 2>&1 &
+NETSUPP_NO_TRAY=1 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-3.out" 2>&1 &
 for _ in $(seq 1 100); do
     pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
     if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
@@ -184,7 +186,7 @@ for _ in $(seq 1 100); do
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
-wait_count "$DIR/agent/agent.log" "a waiting help request was sent" 2 400
+wait_for "$DIR/agent/agent.log" "the waiting help requests were sent"
 wait_for "$DIR/console/console.log" "help request"
 wait_for "$DIR/console/console.log" "پرینتر کار نمی‌کند"
 if [ -s "$DIR/agent/asks.queue" ]; then

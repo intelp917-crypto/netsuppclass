@@ -85,7 +85,9 @@ done
 [ -n "$code" ] || { echo "console-shot: FAILED: the console made no code" >&2; cat "$DIR/ui.out" >&2; exit 1; }
 echo "console-shot: class code $code"
 
-"$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+# The tray icon belongs to the student's desktop; a script stops the agent
+# with a kill and would leave a dead icon, so this run keeps it away.
+NETSUPP_NO_TRAY=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -138,7 +140,7 @@ stop "$agent_pid"
 agent_pid=""
 rm -f "$DIR/agent/netsupp.pid"
 "$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
-"$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+NETSUPP_NO_TRAY=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05

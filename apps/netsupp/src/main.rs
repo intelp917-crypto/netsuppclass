@@ -29,6 +29,7 @@ mod agent;
 mod incoming;
 mod logging;
 mod pid;
+mod requests;
 
 #[derive(Parser)]
 #[command(

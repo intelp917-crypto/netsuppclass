@@ -6,5 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 description = "The few Windows details NetSupp needs: a console and one message box"
 
+[dependencies]
+anyhow.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
