@@ -738,3 +738,10 @@ button { cursor: pointer; }
   background: var(--accent);
   transition: width 0.3s ease;
 }
+
+.readiness-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 4px}
+.readiness-bar .chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip.readiness-ready{color:#047857;border-color:#a7f3d0;background:#ecfdf5}
+.chip.readiness-warn{color:#92400e;border-color:#fde68a;background:#fffbeb}
+.chip.readiness-error{color:#b91c1c;border-color:#fecaca;background:#fef2f2}
+#lesson-panel .share-list{margin-top:8px}

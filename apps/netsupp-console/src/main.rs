@@ -21,6 +21,8 @@
 mod api;
 mod broadcast;
 mod collect;
+mod lesson;
+mod readiness;
 mod native;
 mod snapshot;
 mod state;

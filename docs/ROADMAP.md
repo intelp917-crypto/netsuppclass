@@ -180,6 +180,20 @@ defects that real use exposed:
 | Privileged SYSTEM helper for USB/Bluetooth/optical | ⬜ |
 | Acceptance: closing a banned program < 2 s, policy survives a restart, violation panel | ✅ measured on this machine: `ping.exe` copied as `netsupp-policytest.exe` was stopped within 2–3 s (immediately on apply), the policy survived an agent restart and stopped a fresh copy with no console action, and «تخلف‌های اخیر» showed the program, pid and «بسته شد» |
 
+## Phase 10 — Lesson sessions (v1.18.0) 🟡
+
+A lesson is one object around the other features, so the teacher starts and ends one thing and
+gets a file at the end, instead of switching five cards. [`LESSON.md`](LESSON.md)
+
+| Item | State |
+|---|---|
+| Lesson object: start/close, SQLite schema 5 (`lessons`, `lesson_events`), audit | ✅ |
+| Lesson timeline of joins, hand-ins, violations, broadcast and policy | ✅ |
+| Workshop readiness per device with Persian reasons and «بررسی همه» | ✅ |
+| Printable report (HTML, RTL, offline font) and CSV with BOM | ✅ |
+| Student HUD (timer, own place, message) and class wall | ⬜ M2 |
+| Lesson history and a term export | ⬜ |
+
 ## Phase 8 — Security and delivery (v1.0.0) ⬜
 | Item | State |
 |---|---|

@@ -10,12 +10,14 @@ A classroom management, monitoring and remote-control platform for Windows teach
 
 A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.17.0` — every window opens as a **Persian, right-to-left application**
+> **Status:** release `1.18.0` — every window opens as a **Persian, right-to-left application**
 > in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
 > with no Persian font installed), and the same executable still carries the native GPUI window
 > as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
 > console share one design: dark brand rail, white sheets, hairline borders, one indigo accent,
-> nothing below 12.5 px. The agent and the class code survive Faronics Deep Freeze: the identity
+> nothing below 12.5 px. A lesson is now one object: start it, see whether the room is ready,
+> work, close it, and hand over the report it wrote (`docs/LESSON.md`). The agent and the class
+> code survive Faronics Deep Freeze: the identity
 > is derived from the machine, and the code lives next to the executable, so a frozen lab needs no
 > reinstall and no new enrollment after every reboot ([`docs/DEEPFREEZE.md`](docs/DEEPFREEZE.md)).
 > No cmd window opens behind the program (GUI subsystem + attach to
@@ -46,6 +48,14 @@ class code and reporting over the same protocol the classroom uses.
 |---|---|
 | ![Computer role: student](docs/screenshots/setup-student.png)<br>**Computer role** — student selected, the class-code field and its hint are ready | ![Computer role: teacher](docs/screenshots/setup-teacher.png)<br>**Computer role** — teacher selected, the card explains what the console does |
 | ![Install progress](docs/screenshots/setup-progress.png)<br>**Install** — real percentage in the status line and a progress bar; the primary button locks to “Working…” | ![Installation complete](docs/screenshots/setup-success.png)<br>**Finish** — the success screen owns the page: check, message, Finish |
+
+### 0.2 Lesson card — «جلسهٔ درس»
+
+![Lesson card](docs/screenshots/lesson-panel.png)
+
+One card starts the lesson, shows the class readiness («۱ آماده · ۰ هشدار · ۰ ایراد»),
+the timeline with offsets and the two report downloads. The same run is a real console
+with a real agent enrolled by code; the assignment timer in it was started from the API.
 | ![Uninstall](docs/screenshots/setup-uninstall.png)<br>**Uninstall** — what leaves the computer and what stays in `ProgramData\NetSupp` | |
 
 ### 0.2 Teacher console

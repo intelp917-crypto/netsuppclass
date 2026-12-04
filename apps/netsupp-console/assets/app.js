@@ -495,8 +495,15 @@ function renderDetail() {
     placeholder.textContent = device.authorized ? 'برای دیدن صفحه، «نمایش زنده» را بزنید' : 'این دستگاه هنوز تأیید نشده است';
   }
 
+  const readiness = (state.snapshot?.readiness || []).find(
+    (row) => row.device === device.id,
+  );
   const rows = [
     ['وضعیت', device.presence_fa],
+    ['آمادگی کارگاه', readiness ? readiness.state_fa : '—'],
+    ...(readiness && readiness.reasons.length
+      ? [['دلیل آمادگی', readiness.reasons.join('، ')]]
+      : []),
     ['نشانی شبکه', `${device.ip || '—'}:${device.port}`],
     ['کاربر واردشده', device.user],
     [
@@ -961,6 +968,8 @@ function renderAll() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   });
   renderBroadcast(state.snapshot.broadcast);
+  renderLesson(state.snapshot.lesson);
+  renderReadiness(state.snapshot);
   renderAssignment(state.snapshot.assignment);
   renderPolicy(state.snapshot.policy);
   renderTargets();
@@ -1529,3 +1538,110 @@ async function init() {
 }
 
 init();
+
+
+/* ------------------------------------------------------------------ */
+/* lesson session (M1)                                                 */
+/* ------------------------------------------------------------------ */
+
+function renderLesson(lesson) {
+  const pill = $('#lesson-state');
+  const stateText = $('#lesson-state-text');
+  const start = $('#lesson-start');
+  const close = $('#lesson-close');
+  const report = $('#lesson-report');
+  const summary = $('#lesson-summary');
+  const timeline = $('#lesson-timeline');
+  if (!pill) return;
+  const open = Boolean(lesson && lesson.open);
+  pill.className = `pill ${open ? 'is-on' : 'is-off'}`;
+  stateText.textContent = lesson ? (open ? 'در جریان' : 'پایان یافته') : 'شروع نشده';
+  start.hidden = open;
+  close.hidden = !open;
+  report.setAttribute('aria-disabled', lesson ? 'false' : 'true');
+  summary.textContent = lesson
+    ? [lesson.title, lesson.date_fa, lesson.duration_fa, lesson.note]
+        .filter(Boolean)
+        .join(' · ')
+    : 'عنوان و زمان درس اینجا می‌آید.';
+  timeline.replaceChildren();
+  if (!lesson) return;
+  // The newest six, oldest first, so the list reads like a clock.
+  for (const event of lesson.events.slice(-6)) {
+    const item = el('li');
+    item.append(
+      el('b', { text: event.at_fa }),
+      document.createTextNode(
+        ` ${event.kind_fa}${event.detail ? ` — ${event.detail}` : ''}`,
+      ),
+    );
+    timeline.append(item);
+  }
+}
+
+function renderReadiness(snapshot) {
+  const summary = $('#readiness-summary');
+  const chips = $('#readiness-chips');
+  if (!summary || !chips) return;
+  const rows = snapshot.readiness || [];
+  const [ready, warn, error] = snapshot.readiness_counts || [0, 0, 0];
+  summary.textContent = `آمادگی کارگاه: ${fa(ready)} آماده · ${fa(warn)} هشدار · ${fa(error)} ایراد`;
+  chips.replaceChildren();
+  for (const level of ['error', 'warn', 'ready']) {
+    for (const row of rows.filter((item) => item.state === level).slice(0, 8)) {
+      chips.append(
+        el('span', {
+          class: `chip readiness-${row.state}`,
+          text: `${row.name} — ${row.state_fa}`,
+          title: row.reasons.join('\n'),
+        }),
+      );
+    }
+  }
+}
+
+async function startLesson() {
+  const title = $('#lesson-title').value.trim();
+  if (!title) {
+    toast('error', 'عنوان درس را بنویسید');
+    return;
+  }
+  try {
+    await api('/api/lesson/start', { title });
+    $('#lesson-title').value = '';
+    toast('success', 'جلسهٔ درس شروع شد');
+    await refresh();
+  } catch (error) {
+    // `api` already showed the message.
+  }
+}
+
+async function closeLesson() {
+  try {
+    await api('/api/lesson/close', {});
+    toast('success', 'جلسهٔ درس بسته شد');
+    await refresh();
+  } catch (error) {
+    // `api` already showed the message.
+  }
+}
+
+async function checkReadiness() {
+  try {
+    const data = await api('/api/readiness/refresh', {});
+    if (state.snapshot) {
+      state.snapshot.readiness = data.devices || [];
+    }
+    renderReadiness(state.snapshot || {});
+    toast('success', 'فهرست تازه از کلاس خواسته شد');
+  } catch (error) {
+    // `api` already showed the message.
+  }
+}
+
+$('#lesson-start')?.addEventListener('click', startLesson);
+$('#lesson-close')?.addEventListener('click', closeLesson);
+$('#readiness-refresh')?.addEventListener('click', checkReadiness);
+$('#lesson-title')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') startLesson();
+});

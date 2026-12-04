@@ -198,6 +198,8 @@ pub struct DeviceRuntime {
     pub activity: Vec<ActivityRowView>,
     /// Banned programs this device stopped (Phase 7B), newest first.
     pub violations: Vec<ViolationView>,
+    /// Console clock minus the device's clock, in seconds (M1).
+    pub clock_skew_secs: i64,
 }
 
 impl Default for DeviceRuntime {
@@ -222,6 +224,7 @@ impl Default for DeviceRuntime {
             collecting: None,
             activity: Vec::new(),
             violations: Vec::new(),
+            clock_skew_secs: 0,
         }
     }
 }
@@ -262,6 +265,10 @@ pub struct DeviceView {
     pub agent_version: String,
     /// The agent reported a restore-on-reboot disk (Deep Freeze).
     pub deep_freeze: bool,
+    /// Free disk space on the device's system volume, MB (M1).
+    pub disk_free_mb: u32,
+    /// Console clock minus the device's clock, seconds (M1).
+    pub clock_skew_secs: i64,
     /// Programming toolchains reported by the agent (Phase 9): `python`,
     /// `gcc`, `javac`, … Empty until the first inventory arrives.
     pub toolchains: Vec<String>,
@@ -534,6 +541,48 @@ pub struct Snapshot {
     pub session: SessionView,
     /// True when a freshly enrolled device is admitted without a teacher click.
     pub auto_accept: bool,
+    /// The latest lesson session, open or closed (M1).
+    pub lesson: Option<LessonView>,
+    /// «آمادگی کارگاه» for every known device (M1).
+    pub readiness: Vec<ReadinessView>,
+    /// `(ready, warn, error)` so the dashboard needs no second pass.
+    pub readiness_counts: (usize, usize, usize),
+}
+
+/// One lesson session as the dashboard shows it (M1).
+#[derive(Debug, Clone, Serialize)]
+pub struct LessonView {
+    pub id: i64,
+    pub title: String,
+    pub note: String,
+    pub open: bool,
+    /// The lesson day, `۱۴۰۵/۰۹/۱۴`.
+    pub date_fa: String,
+    pub duration_fa: String,
+    pub status_fa: String,
+    /// Oldest first, at most twelve.
+    pub events: Vec<LessonEventView>,
+    pub report_html: String,
+    pub report_csv: String,
+}
+
+/// One event on the lesson timeline.
+#[derive(Debug, Clone, Serialize)]
+pub struct LessonEventView {
+    /// «۰:۰۲» from the start.
+    pub at_fa: String,
+    pub kind_fa: String,
+    pub detail: String,
+}
+
+/// One machine's readiness verdict.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReadinessView {
+    pub device: String,
+    pub name: String,
+    pub state: String,
+    pub state_fa: String,
+    pub reasons: Vec<String>,
 }
 
 /// One stopped program as the dashboard shows it.
@@ -764,6 +813,7 @@ impl Inner {
                         toolchains: rt.toolchains.clone(),
                         activity: rt.activity.clone(),
                         violations: rt.violations.clone(),
+                        clock_skew_secs: rt.clock_skew_secs,
                     },
                 )
             })
@@ -958,6 +1008,7 @@ impl Inner {
                         rt.connected_since = Some(Instant::now());
                     });
                     self.broadcast_device(device);
+                    self.note_lesson_event("device_joined", Some(&device), "");
 
                     if enrolled_now {
                         let _ = self.audit.append(
@@ -1110,7 +1161,9 @@ impl Inner {
                 }
                 Message::Health(health) => {
                     let now = netsupp_core::jalali::unix_seconds_now();
+                    let clock_skew_secs = health.ts_unix - now;
                     self.with_runtime(device, |rt| {
+                        rt.clock_skew_secs = clock_skew_secs;
                         rt.health = Some(health);
                         rt.last_contact_unix = now;
                         rt.presence = if self.is_authorized(device) {
@@ -1422,6 +1475,7 @@ impl Inner {
             None,
             &format!("{} banned programs", kept.len()),
         );
+        self.note_lesson_event("policy_applied", None, &format!("{} برنامه", kept.len()));
         self.broadcast_snapshot();
         Ok(kept)
     }
@@ -1461,11 +1515,299 @@ impl Inner {
             Some(&device.to_hex()),
             &summary,
         );
+        self.note_lesson_event("policy_violation", Some(&device), &summary);
         self.toast(
             ToastLevel::Warning,
             &format!("{}: برنامهٔ ممنوع بسته شد — {summary}", device.short_hex()),
         );
         self.broadcast_device(device);
+    }
+
+    /// Start a lesson session. Only one lesson can be open at a time.
+    pub fn start_lesson(&self, title: &str, note: &str) -> Result<i64, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("عنوان درس را بنویسید".into());
+        }
+        if title.chars().count() > 120 {
+            return Err("عنوان درس از ۱۲۰ نویسه بیشتر است".into());
+        }
+        if self
+            .store
+            .lesson_active()
+            .map_err(|err| err.to_string())?
+            .is_some()
+        {
+            return Err("یک درس باز است؛ اول آن را ببندید".into());
+        }
+        let note = note.trim();
+        let started = now_ms() as i64;
+        let id = self
+            .store
+            .lesson_start(title, note, started)
+            .map_err(|err| err.to_string())?;
+        let _ = self.audit.append(
+            "Teacher",
+            AuditAction::LessonStarted,
+            None,
+            title,
+        );
+        let _ = self.store.lesson_event(id, "lesson_started", None, started, title);
+        self.broadcast_snapshot();
+        Ok(id)
+    }
+
+    /// Close the open lesson; an error when none is open.
+    pub fn close_lesson(&self) -> Result<(), String> {
+        let lesson = self
+            .store
+            .lesson_active()
+            .map_err(|err| err.to_string())?
+            .ok_or("هیچ درسی باز نیست")?;
+        let ended = now_ms() as i64;
+        self.store
+            .lesson_close(lesson.id, ended)
+            .map_err(|err| err.to_string())?;
+        let _ = self.audit.append(
+            "Teacher",
+            AuditAction::LessonClosed,
+            None,
+            &lesson.title,
+        );
+        let _ = self.store.lesson_event(lesson.id, "lesson_closed", None, ended, &lesson.title);
+        self.broadcast_snapshot();
+        Ok(())
+    }
+
+    /// Add one event to the open lesson; silently nothing when none is open.
+    pub fn note_lesson_event(&self, kind: &str, device: Option<&DeviceId>, detail: &str) {
+        let Ok(Some(lesson)) = self.store.lesson_active() else {
+            return;
+        };
+        let device = device.map(|device| device.to_hex());
+        let _ = self.store.lesson_event(
+            lesson.id,
+            kind,
+            device.as_deref(),
+            now_ms() as i64,
+            detail,
+        );
+    }
+
+    pub fn lesson_view(&self) -> Option<LessonView> {
+        let lesson = self.store.lesson_latest().ok().flatten()?;
+        let started = lesson.started_ms;
+        let end = lesson.ended_ms.unwrap_or_else(|| now_ms() as i64);
+        let open = lesson.ended_ms.is_none();
+        let mut events: Vec<LessonEventView> = self
+            .store
+            .lesson_events(lesson.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| {
+                let device = row
+                    .device_id
+                    .as_deref()
+                    .map(|id| id.chars().take(8).collect::<String>());
+                let detail = match device {
+                    Some(device) if !row.detail.is_empty() => format!("{device} — {}", row.detail),
+                    Some(device) => device,
+                    None => row.detail.clone(),
+                };
+                LessonEventView {
+                    at_fa: crate::lesson::offset_fa(row.ts_ms - started),
+                    kind_fa: crate::lesson::event_fa(&row.kind),
+                    detail,
+                }
+            })
+            .collect();
+        events = events.into_iter().rev().take(12).collect::<Vec<_>>();
+        events.reverse();
+        Some(LessonView {
+            id: lesson.id,
+            title: lesson.title.clone(),
+            note: lesson.note.clone(),
+            open,
+            date_fa: crate::lesson::date_fa(started),
+            duration_fa: netsupp_core::persian::format_duration_fa(
+                ((end - started).max(0) / 1000) as u64,
+            ),
+            status_fa: if open { "در جریان" } else { "پایان یافته" }.to_string(),
+            events,
+            report_html: "/api/lesson/report.html".into(),
+            report_csv: "/api/lesson/report.csv".into(),
+        })
+    }
+
+    /// One verdict per known device, with the reason in plain Persian.
+    pub fn readiness_views(&self) -> Vec<ReadinessView> {
+        let expected = netsupp_core::version::AboutInfo::official();
+        let now = netsupp_core::jalali::unix_seconds_now();
+        self.device_views()
+            .into_iter()
+            .map(|device| {
+                let silence = if device.last_seen_unix > 0 {
+                    Some(now - device.last_seen_unix)
+                } else {
+                    None
+                };
+                let input = crate::readiness::Input {
+                    connected: device.connected,
+                    authorized: device.authorized,
+                    agent_version: &device.agent_version,
+                    clock_skew_secs: device.clock_skew_secs,
+                    toolchains: device.toolchains.len(),
+                    disk_free_mb: device.disk_free_mb,
+                    silence_secs: silence,
+                };
+                let (level, reasons) = input.evaluate(&expected.version);
+                ReadinessView {
+                    device: device.id.clone(),
+                    name: device.name.clone(),
+                    state: level.as_str().to_string(),
+                    state_fa: level.fa().to_string(),
+                    reasons,
+                }
+            })
+            .collect()
+    }
+
+    /// The printable report of the latest lesson, if one exists.
+    pub fn lesson_report(&self) -> Option<crate::lesson::ReportData> {
+        let lesson = self.store.lesson_latest().ok().flatten()?;
+        let started = lesson.started_ms;
+        let end = lesson.ended_ms.unwrap_or_else(|| now_ms() as i64);
+        let devices = self.device_views();
+        let readiness = self.readiness_views();
+        let mut ready = 0;
+        let mut warn = 0;
+        let mut error = 0;
+        for row in &readiness {
+            match row.state.as_str() {
+                "ready" => ready += 1,
+                "warn" => warn += 1,
+                _ => error += 1,
+            }
+        }
+        let names: HashMap<String, String> = devices
+            .iter()
+            .map(|device| (device.id.clone(), device.name.clone()))
+            .collect();
+
+        let ranking = self
+            .store
+            .assignment_latest()
+            .ok()
+            .flatten()
+            .map(|run| {
+                self.store
+                    .assignment_ranking(run.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|row| {
+                        format!(
+                            "{}. {} — {}",
+                            row.rank,
+                            names
+                                .get(&row.device_id)
+                                .cloned()
+                                .unwrap_or_else(|| row.device_id.chars().take(8).collect()),
+                            netsupp_core::persian::format_duration_fa(
+                                ((row.submitted_ms - run.started_ms).max(0) / 1000) as u64,
+                            )
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let violations = devices
+            .iter()
+            .flat_map(|device| {
+                device.violations.iter().map(move |violation| {
+                    format!("{} — {} — {}", device.name, violation.app, violation.result_fa)
+                })
+            })
+            .collect::<Vec<_>>();
+
+        let events = self
+            .store
+            .lesson_events(lesson.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| {
+                let device = row
+                    .device_id
+                    .as_ref()
+                    .and_then(|id| names.get(id).cloned());
+                let detail = match device {
+                    Some(device) if !row.detail.is_empty() => {
+                        format!("{device} — {}", row.detail)
+                    }
+                    Some(device) => device,
+                    None => row.detail.clone(),
+                };
+                (
+                    crate::lesson::offset_fa(row.ts_ms - started),
+                    crate::lesson::event_fa(&row.kind),
+                    detail,
+                )
+            })
+            .collect();
+
+        let assignment = self.assignment_view().map(|view| {
+            format!(
+                "{} — {}",
+                view.title,
+                if view.open {
+                    view.remaining_fa.clone()
+                } else {
+                    "پایان یافته".to_string()
+                }
+            )
+        });
+
+        Some(crate::lesson::ReportData {
+            title: lesson.title.clone(),
+            note: lesson.note.clone(),
+            date: crate::lesson::date_fa(started),
+            started: crate::lesson::offset_fa(0),
+            duration: netsupp_core::persian::format_duration_fa(
+                ((end - started).max(0) / 1000) as u64,
+            ),
+            open: lesson.ended_ms.is_none(),
+            devices: devices
+                .iter()
+                .map(|device| {
+                    let row = readiness.iter().find(|row| row.device == device.id);
+                    crate::lesson::DeviceReport {
+                        name: device.name.clone(),
+                        student: device.student.clone(),
+                        state: row
+                            .map(|row| row.state_fa.clone())
+                            .unwrap_or_else(|| "—".into()),
+                        reasons: row.map(|row| row.reasons.clone()).unwrap_or_default(),
+                        toolchains: if device.toolchains.is_empty() {
+                            "—".into()
+                        } else {
+                            device.toolchains.join("، ")
+                        },
+                        top: device
+                            .activity
+                            .iter()
+                            .take(3)
+                            .map(|span| format!("{} — {}", span.app, span.seconds_fa))
+                            .collect(),
+                    }
+                })
+                .collect(),
+            ranking,
+            violations,
+            events,
+            assignment,
+            readiness: (ready, warn, error),
+            expected_version: netsupp_core::version::AboutInfo::official().version,
+        })
     }
 
     pub fn assignment_view(&self) -> Option<AssignmentView> {
@@ -1566,6 +1908,7 @@ impl Inner {
             None,
             &format!("{title} — {seconds}s ({language}), run {run}"),
         );
+        self.note_lesson_event("assignment_started", None, title);
         self.broadcast_snapshot();
         Ok(run)
     }
@@ -1590,6 +1933,7 @@ impl Inner {
             None,
             &format!("run {}", run.id),
         );
+        self.note_lesson_event("assignment_closed", None, &format!("run {}", run.id));
         self.broadcast_snapshot();
         Some(run.id)
     }
@@ -1630,6 +1974,11 @@ impl Inner {
                 self.toast(
                     ToastLevel::Success,
                     &format!("{}: رتبهٔ {} ثبت شد", device.short_hex(), rank),
+                );
+                self.note_lesson_event(
+                    "assignment_submitted",
+                    Some(&device),
+                    &format!("رتبهٔ {rank}"),
                 );
                 self.broadcast_snapshot();
             }
@@ -3071,6 +3420,8 @@ impl Inner {
             last_seen_unix: last_seen,
             agent_version: record.agent_version.clone().unwrap_or_default(),
             deep_freeze: health.map(|h| h.deep_freeze).unwrap_or(false),
+            disk_free_mb: health.map(|h| h.disk_free_mb).unwrap_or(0),
+            clock_skew_secs: runtime.map(|rt| rt.clock_skew_secs).unwrap_or(0),
             toolchains: runtime
                 .map(|rt| rt.toolchains.clone())
                 .unwrap_or_default(),
@@ -3161,6 +3512,12 @@ impl Inner {
     pub fn snapshot(&self) -> Snapshot {
         let devices = self.device_views();
         let stats = self.stats(&devices);
+        let readiness = self.readiness_views();
+        let readiness_counts = (
+            readiness.iter().filter(|row| row.state == "ready").count(),
+            readiness.iter().filter(|row| row.state == "warn").count(),
+            readiness.iter().filter(|row| row.state == "error").count(),
+        );
         let classroom_count = self.classrooms();
         Snapshot {
             about: netsupp_core::version::AboutInfo::official(),
@@ -3197,6 +3554,9 @@ impl Inner {
             broadcast: self.broadcast_view(),
             interactive: self.interaction_view(),
             assignment: self.assignment_view(),
+            lesson: self.lesson_view(),
+            readiness: self.readiness_views(),
+            readiness_counts: readiness_counts,
             policy: self.process_policy(),
             ticker: self.ticker_view(),
             session: self.session_view(),

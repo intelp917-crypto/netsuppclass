@@ -19,10 +19,11 @@ use serde::{Deserialize, Serialize};
 
 /// Current schema. Version 2 adds remote-control session metadata and the file
 /// transfer journal (Phase 5); version 3 adds classroom interactions (Phase 6A);
-/// version 4 adds programming assignment runs and their hand-ins (Phase 9B).
+/// version 4 adds programming assignment runs and their hand-ins (Phase 9B);
+/// version 5 adds lesson sessions and their event timeline (M1).
 /// Every step is applied in order so an existing classroom database is upgraded
 /// in place, never recreated.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -53,6 +54,26 @@ pub struct AssignmentSubmissionRow {
     pub device_id: String,
     pub submitted_ms: i64,
     pub rank: u32,
+}
+
+/// One lesson session (M1). `ended_ms` is `None` while it is open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LessonRow {
+    pub id: i64,
+    pub title: String,
+    pub note: String,
+    pub started_ms: i64,
+    pub ended_ms: Option<i64>,
+}
+
+/// One event inside a lesson. `device_id` is `None` for class-wide events.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LessonEventRow {
+    pub id: i64,
+    pub kind: String,
+    pub device_id: Option<String>,
+    pub ts_ms: i64,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -346,6 +367,31 @@ impl Store {
                     submitted_ms INTEGER NOT NULL,
                     PRIMARY KEY (run_id, device_id)
                 );
+                "#,
+            )?;
+        }
+
+        // Step 4 -> 5: lesson sessions (M1). One row per lesson, one per event.
+        if current < 5 {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS lessons (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title      TEXT NOT NULL,
+                    note       TEXT NOT NULL DEFAULT '',
+                    started_ms INTEGER NOT NULL,
+                    ended_ms   INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS lesson_events (
+                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+                    kind      TEXT NOT NULL,
+                    device_id TEXT,
+                    ts_ms     INTEGER NOT NULL,
+                    detail    TEXT NOT NULL DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_lesson_events_lesson
+                    ON lesson_events(lesson_id, ts_ms);
                 "#,
             )?;
         }
@@ -693,6 +739,92 @@ impl Store {
     pub fn assignment_ranking(&self, run_id: i64) -> Result<Vec<AssignmentSubmissionRow>> {
         let conn = self.conn.lock().expect("storage lock poisoned");
         Self::ranking_of(&conn, run_id)
+    }
+
+    pub fn lesson_start(&self, title: &str, note: &str, started_ms: i64) -> Result<i64> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO lessons (title, note, started_ms) VALUES (?1, ?2, ?3)",
+            params![title, note, started_ms],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Close a lesson once; a second close never moves the end time.
+    pub fn lesson_close(&self, lesson_id: i64, ended_ms: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "UPDATE lessons SET ended_ms = ?2 WHERE id = ?1 AND ended_ms IS NULL",
+            params![lesson_id, ended_ms],
+        )?;
+        Ok(())
+    }
+
+    /// The open lesson, if there is one.
+    pub fn lesson_active(&self) -> Result<Option<LessonRow>> {
+        self.lesson_where("ended_ms IS NULL")
+    }
+
+    /// The newest lesson, open or closed.
+    pub fn lesson_latest(&self) -> Result<Option<LessonRow>> {
+        self.lesson_where("1 = 1")
+    }
+
+    fn lesson_where(&self, condition: &str) -> Result<Option<LessonRow>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let sql = format!(
+            "SELECT id, title, note, started_ms, ended_ms FROM lessons
+             WHERE {condition} ORDER BY id DESC LIMIT 1"
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let mut rows = statement.query([])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(LessonRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                note: row.get(2)?,
+                started_ms: row.get(3)?,
+                ended_ms: row.get(4)?,
+            })),
+            None => Ok(None),
+        }
+    }
+
+    pub fn lesson_event(
+        &self,
+        lesson_id: i64,
+        kind: &str,
+        device_id: Option<&str>,
+        ts_ms: i64,
+        detail: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        conn.execute(
+            "INSERT INTO lesson_events (lesson_id, kind, device_id, ts_ms, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![lesson_id, kind, device_id, ts_ms, detail],
+        )?;
+        Ok(())
+    }
+
+    pub fn lesson_events(&self, lesson_id: i64) -> Result<Vec<LessonEventRow>> {
+        let conn = self.conn.lock().expect("storage lock poisoned");
+        let mut statement = conn.prepare(
+            "SELECT id, kind, device_id, ts_ms, detail FROM lesson_events
+             WHERE lesson_id = ?1 ORDER BY ts_ms ASC, id ASC",
+        )?;
+        let mut rows = statement.query(params![lesson_id])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(LessonEventRow {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                device_id: row.get(2)?,
+                ts_ms: row.get(3)?,
+                detail: row.get(4)?,
+            });
+        }
+        Ok(out)
     }
 
     pub fn record_interaction_response(
@@ -1077,6 +1209,43 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_records_its_timeline_in_order() {
+        let store = Store::open_memory().unwrap();
+        let id = store.lesson_start("درس اول", "شبکه", 1_000).unwrap();
+        assert_eq!(store.lesson_active().unwrap().unwrap().id, id);
+        store
+            .lesson_event(id, "device_joined", Some("dev-a"), 1_100, "LAB-01")
+            .unwrap();
+        store
+            .lesson_event(id, "assignment", None, 1_050, "تمرین")
+            .unwrap();
+        let events = store.lesson_events(id).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "assignment", "timeline is time-ordered");
+        assert_eq!(events[1].device_id.as_deref(), Some("dev-a"));
+
+        store.lesson_close(id, 2_000).unwrap();
+        assert!(store.lesson_active().unwrap().is_none());
+        let latest = store.lesson_latest().unwrap().unwrap();
+        assert_eq!(latest.title, "درس اول");
+        assert_eq!(latest.ended_ms, Some(2_000));
+        // Closing twice never overwrites the first end time.
+        store.lesson_close(id, 9_000).unwrap();
+        assert_eq!(store.lesson_latest().unwrap().unwrap().ended_ms, Some(2_000));
+    }
+
+    #[test]
+    fn events_belong_to_their_own_lesson() {
+        let store = Store::open_memory().unwrap();
+        let first = store.lesson_start("اول", "", 1).unwrap();
+        let second = store.lesson_start("دوم", "", 2).unwrap();
+        store.lesson_event(first, "start", None, 3, "").unwrap();
+        store.lesson_event(second, "start", None, 4, "").unwrap();
+        assert_eq!(store.lesson_events(first).unwrap().len(), 1);
+        assert_eq!(store.lesson_events(second).unwrap().len(), 1);
+    }
+
+    #[test]
     fn manages_classrooms_and_assignment() {
         let store = Store::open_memory().unwrap();
         let id = "22223333444455556666777788889999";
@@ -1278,8 +1447,10 @@ mod tests {
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(store.transfers_for("dev-a", 10).unwrap().len(), 1);
         assert!(store.open_interaction().unwrap().is_none());
-        // The assignment tables arrive with the same step, empty on an upgrade.
+        // The assignment and lesson tables arrive with the same steps, empty on
+        // an upgrade.
         assert!(store.assignment_latest().unwrap().is_none());
+        assert!(store.lesson_latest().unwrap().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

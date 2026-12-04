@@ -63,6 +63,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/assignments.zip", get(assignments_zip))
         .route("/api/assignment/start", post(assignment_start))
         .route("/api/assignment/close", post(assignment_close))
+        .route("/api/lesson/start", post(lesson_start))
+        .route("/api/lesson/close", post(lesson_close))
+        .route("/api/lesson/report.html", get(lesson_report_html))
+        .route("/api/lesson/report.csv", get(lesson_report_csv))
+        .route("/api/readiness", get(readiness_json))
+        .route("/api/readiness/refresh", post(readiness_refresh))
         .route("/api/policy", get(policy_view).post(policy_set))
         .route("/api/interactive", post(interactive_start))
         .route("/api/interactive/close", post(interactive_close))
@@ -1107,6 +1113,85 @@ async fn assignment_close(State(state): State<AppState>) -> Response {
     Json(serde_json::json!({
         "ok": true,
         "run": run,
+        "sent": sent,
+        "failed": failed
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct LessonStartBody {
+    title: String,
+    #[serde(default)]
+    note: String,
+}
+
+async fn lesson_start(
+    State(state): State<AppState>,
+    Json(body): Json<LessonStartBody>,
+) -> Response {
+    match state.start_lesson(&body.title, &body.note) {
+        Ok(id) => Json(serde_json::json!({ "ok": true, "lesson": id })).into_response(),
+        Err(message) => bad_request(&message),
+    }
+}
+
+async fn lesson_close(State(state): State<AppState>) -> Response {
+    match state.close_lesson() {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(message) => conflict(&message),
+    }
+}
+
+async fn lesson_report_html(State(state): State<AppState>) -> Response {
+    match state.lesson_report() {
+        Some(report) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/html; charset=utf-8"),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            report.html(),
+        )
+            .into_response(),
+        None => not_found("هیچ درسی ثبت نشده است"),
+    }
+}
+
+async fn lesson_report_csv(State(state): State<AppState>) -> Response {
+    match state.lesson_report() {
+        Some(report) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/csv; charset=utf-8"),
+                ),
+                (
+                    header::CONTENT_DISPOSITION,
+                    HeaderValue::from_static("attachment; filename=lesson.csv"),
+                ),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            report.csv(),
+        )
+            .into_response(),
+        None => not_found("هیچ درسی ثبت نشده است"),
+    }
+}
+
+async fn readiness_json(State(state): State<AppState>) -> Response {
+    Json(serde_json::json!({ "devices": state.readiness_views() })).into_response()
+}
+
+/// Ask every connected device for a fresh inventory, which is what the
+/// readiness check needs after the teacher installed a toolchain.
+async fn readiness_refresh(State(state): State<AppState>) -> Response {
+    let (sent, failed) = send_to_class(&state, AgentCommand::RequestInventory).await;
+    Json(serde_json::json!({
+        "ok": true,
+        "devices": state.readiness_views(),
         "sent": sent,
         "failed": failed
     }))

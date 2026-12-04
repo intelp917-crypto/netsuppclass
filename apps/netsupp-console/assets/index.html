@@ -86,6 +86,31 @@
       </header>
 
       <section class="view" id="view-dashboard">
+        <div class="panel" id="lesson-panel">
+          <div class="panel-head">
+            <h2>جلسهٔ درس</h2>
+            <span class="pill is-off" id="lesson-state">
+              <span class="dot"></span><span id="lesson-state-text">شروع نشده</span>
+            </span>
+          </div>
+          <div class="assignments-actions">
+            <label class="grow">عنوان درس
+              <input id="lesson-title" maxlength="120" placeholder="مثلاً درس اول — شبکه">
+            </label>
+            <button class="btn btn-primary" id="lesson-start">شروع درس</button>
+            <button class="btn" id="lesson-close" hidden>پایان درس</button>
+            <a class="btn" id="lesson-report" href="/api/lesson/report.html" target="_blank" rel="noopener">گزارش این جلسه</a>
+            <a class="btn btn-ghost" id="lesson-report-csv" href="/api/lesson/report.csv">CSV</a>
+          </div>
+          <div class="muted small" id="lesson-summary">عنوان و زمان درس اینجا می‌آید.</div>
+          <div class="readiness-bar">
+            <span class="muted small" id="readiness-summary">آمادگی کارگاه: —</span>
+            <button class="btn btn-ghost btn-sm" id="readiness-refresh" title="یک فهرست تازه از همهٔ دستگاه‌ها بخواه">بررسی همه</button>
+            <span class="chips" id="readiness-chips"></span>
+          </div>
+          <ol class="share-list" id="lesson-timeline"></ol>
+        </div>
+
         <div class="stats" id="stats"></div>
 
         <div class="toolbar">

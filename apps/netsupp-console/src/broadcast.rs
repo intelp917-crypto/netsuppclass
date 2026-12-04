@@ -47,6 +47,11 @@ impl Inner {
             self.broadcast_viewers.store(0, Ordering::Relaxed);
             self.spawn_broadcast_loop();
         }
+        if active && !was_active {
+            self.note_lesson_event("broadcast_started", None, "");
+        } else if !active && was_active {
+            self.note_lesson_event("broadcast_closed", None, "");
+        }
         self.publish_broadcast();
     }
 
