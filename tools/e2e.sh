@@ -200,6 +200,23 @@ agent_pid=""
 stop "$teacher_pid"
 teacher_pid=""
 
+# The audit trail is the file the program wrote, not a count in memory:
+# `doctor` reads it back and verifies the chain entry by entry.
+for side in console agent; do
+    audit="$DIR/$side/audit.jsonl"
+    [ -f "$audit" ] || {
+        echo "e2e: FAILED: the $side wrote no audit trail" >&2
+        exit 1
+    }
+    report=$("$BIN" --data-dir "$DIR/$side" doctor 2>/dev/null | tr -d '\r' || true)
+    echo "$report" | grep -q "Audit trail: intact" || {
+        echo "e2e: FAILED: the $side audit trail is not intact" >&2
+        echo "$report" >&2
+        exit 1
+    }
+    echo "e2e: the $side audit trail is intact"
+done
+
 echo "--- console log ---"
 cat "$DIR/console/console.log"
 echo "--- agent log ---"

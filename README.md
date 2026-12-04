@@ -159,8 +159,8 @@ so two builds of 2.0.0 still upgrade each other:
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perUser.msi
-# dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perMachine.msi
+# dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perUser.msi
+# dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perMachine.msi
 ```
 
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
@@ -168,7 +168,7 @@ per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.0.0.9 build, sees the product code change and the old files
+installs the 2.0.0.10 build, sees the product code change and the old files
 go, then uninstalls and checks that the files, the two shortcuts and the
 entry are gone. The per-machine MSI is built too, but installing it needs
 an administrator: the non-elevated attempt is refused with 1603, and the
@@ -215,7 +215,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 112 tests, plus the 800-line guard
+cargo test --workspace         # 116 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -267,7 +267,7 @@ bash tools/msi-e2e.sh .tmp/msi
 | M3 | Teacher console: devices, live thumbnail, control, files | 🟡 window, devices, 1 fps live view, the `info` command and one file measured; lock/overlay, lessons and policy are not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair, lessons and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
-| M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ |
+| M6 | End-to-end run, screenshots, release `2.0.0` | ⬜ (the audit trail on disk is in place; the final release comes with M6) |
 
 Not in 2.0.0, with the reason in `docs/STATUS.md`: per-program firewall,
 USB/Bluetooth policy, media capture, a full hardware input lock (needs a

@@ -546,7 +546,7 @@ mod imp {
             if wide.is_empty() {
                 return None;
             }
-            let mut control: SCRIPT_CONTROL = std::mem::zeroed();
+            let control: SCRIPT_CONTROL = std::mem::zeroed();
             // `SSA_RTL` only flags the string as right-to-left; the base
             // direction comes from the state's own bidi-level, one for RTL.
             let mut state: SCRIPT_STATE = std::mem::zeroed();

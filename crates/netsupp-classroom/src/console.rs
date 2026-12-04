@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
+use netsupp_audit::AuditFile;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
@@ -41,7 +42,22 @@ pub struct ConsoleHandle {
     pub class_code: String,
     pub control_port: u16,
     senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
+    audit: Option<Audit>,
     data_dir: PathBuf,
+}
+
+/// The console's own trail on disk; `None` when the file was already broken
+/// before the console started, and the log says so.
+type Audit = Arc<Mutex<AuditFile>>;
+
+fn audit_event(audit: Option<&Audit>, actor: &str, action: &str, detail: &str) {
+    let Some(audit) = audit else {
+        return;
+    };
+    let mut audit = audit
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = audit.append(actor, action, detail);
 }
 
 impl ConsoleHandle {
@@ -64,6 +80,12 @@ impl ConsoleHandle {
                 text.chars().count()
             ),
         );
+        audit_event(
+            self.audit.as_ref(),
+            "teacher",
+            "command_sent",
+            &format!("device={device} kind={kind}"),
+        );
         Ok(())
     }
 
@@ -72,6 +94,7 @@ impl ConsoleHandle {
     pub fn send_file_to(&self, device: &str, path: &Path) -> anyhow::Result<()> {
         let sender = self.sender(device)?;
         let state = Arc::clone(&self.state);
+        let audit = self.audit.clone();
         let data_dir = self.data_dir.clone();
         let device = device.to_string();
         let path = path.to_path_buf();
@@ -84,6 +107,12 @@ impl ConsoleHandle {
                     state.finish_transfer(&device, false, err.to_string());
                 }
                 log_line(&data_dir, &format!("file failed device={device} {err}"));
+                audit_event(
+                    audit.as_ref(),
+                    "teacher",
+                    "file_failed",
+                    &format!("device={device} {err}"),
+                );
             }
         });
         Ok(())
@@ -138,7 +167,18 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         }
     }
 
+    let audit = match AuditFile::open(settings.data_dir.join("audit.jsonl")) {
+        Ok(audit) => Some(Arc::new(Mutex::new(audit))),
+        Err(err) => {
+            log_line(
+                &settings.data_dir,
+                &format!("the audit trail could not be opened: {err}"),
+            );
+            None
+        }
+    };
     log_line(&settings.data_dir, "the console started");
+    audit_event(audit.as_ref(), "teacher", "started", "the console started");
 
     let reply = Announce {
         device: identity.device_id(),
@@ -190,6 +230,7 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     let accept_dir = settings.data_dir.clone();
     let accept_store = Arc::clone(&store);
     let accept_state = Arc::clone(&state);
+    let accept_audit = audit.clone();
     let accept_code = class_code.clone();
     let senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -208,8 +249,17 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
             let code = accept_code.clone();
             let dir = accept_dir.clone();
             let senders = Arc::clone(&accept_senders);
+            let audit = accept_audit.clone();
             std::thread::spawn(move || {
-                if let Err(err) = session(stream, &store, &state, &code, &dir, &senders) {
+                if let Err(err) = session(
+                    stream,
+                    &store,
+                    &state,
+                    &code,
+                    &dir,
+                    &senders,
+                    audit.as_ref(),
+                ) {
                     log_line(&dir, &format!("a session ended with an error: {err}"));
                 }
             });
@@ -221,6 +271,7 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         class_code,
         control_port: settings.control_port,
         senders,
+        audit,
         data_dir: settings.data_dir.clone(),
     })
 }
@@ -232,6 +283,7 @@ fn session(
     class_code: &str,
     data_dir: &Path,
     senders: &Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
+    audit: Option<&Audit>,
 ) -> anyhow::Result<()> {
     let (device, name, given_code) = match Message::from_frame(&wire::read(&mut stream)?)? {
         Message::Hello {
@@ -267,6 +319,7 @@ fn session(
     )?;
     if !accepted {
         log_line(data_dir, &format!("a student was refused device={device}"));
+        audit_event(audit, "teacher", "refused", &format!("device={device}"));
         return Ok(());
     }
 
@@ -288,10 +341,22 @@ fn session(
             data_dir,
             &format!("device enrolled device={device} name={name}"),
         );
+        audit_event(
+            audit,
+            "teacher",
+            "enrolled",
+            &format!("device={device} name={name}"),
+        );
     } else {
         log_line(
             data_dir,
             &format!("device reconnected device={device} name={name}"),
+        );
+        audit_event(
+            audit,
+            "teacher",
+            "reconnected",
+            &format!("device={device} name={name}"),
         );
     }
 
@@ -317,7 +382,16 @@ fn session(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(key.clone(), tx.clone());
 
-    let outcome = read_session(&mut stream, store, state, &key, &name, &device, data_dir);
+    let outcome = read_session(
+        &mut stream,
+        store,
+        state,
+        &key,
+        &name,
+        &device,
+        data_dir,
+        audit,
+    );
     senders
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -333,6 +407,7 @@ fn read_session(
     name: &str,
     device: &netsupp_core::DeviceId,
     data_dir: &Path,
+    audit: Option<&Audit>,
 ) -> anyhow::Result<()> {
     let mut last_log = Instant::now();
     let mut first_frame = true;
@@ -348,6 +423,12 @@ fn read_session(
                 log_line(
                     data_dir,
                     &format!("device offline device={device} name={name}"),
+                );
+                audit_event(
+                    audit,
+                    "teacher",
+                    "offline",
+                    &format!("device={device} name={name}"),
                 );
                 return Ok(());
             }
@@ -404,6 +485,12 @@ fn read_session(
                     data_dir,
                     &format!("command result device={device} id={id} ok={ok} {detail}"),
                 );
+                audit_event(
+                    audit,
+                    "student",
+                    "command_result",
+                    &format!("device={device} id={id} ok={ok} {detail}"),
+                );
             }
             Message::FileResult { id, ok, detail } => {
                 {
@@ -415,10 +502,22 @@ fn read_session(
                         data_dir,
                         &format!("file delivered device={device} id={id} {detail}"),
                     );
+                    audit_event(
+                        audit,
+                        "student",
+                        "file_delivered",
+                        &format!("device={device} id={id} {detail}"),
+                    );
                 } else {
                     log_line(
                         data_dir,
                         &format!("file failed device={device} id={id} {detail}"),
+                    );
+                    audit_event(
+                        audit,
+                        "student",
+                        "file_failed",
+                        &format!("device={device} id={id} {detail}"),
                     );
                 }
             }
@@ -436,6 +535,12 @@ fn read_session(
                 log_line(
                     data_dir,
                     &format!("help request device={device} text={text}"),
+                );
+                audit_event(
+                    audit,
+                    "student",
+                    "help",
+                    &format!("device={device} text={text}"),
                 );
             }
             _ => {}

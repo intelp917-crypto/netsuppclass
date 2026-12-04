@@ -11,6 +11,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use netsupp_audit::AuditFile;
 use netsupp_classroom::wire;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
@@ -33,7 +34,15 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
     crate::pid::write(&settings.data_dir)?;
     crate::requests::set_data_dir(settings.data_dir.clone());
     let identity = netsupp_classroom::identity::load_or_create(&settings.data_dir)?;
+    let mut audit = match AuditFile::open(settings.data_dir.join("audit.jsonl")) {
+        Ok(audit) => Some(audit),
+        Err(err) => {
+            warn!(%err, "the audit trail could not be opened");
+            None
+        }
+    };
     info!(device = %identity.device_id(), "the agent started");
+    audit_event(&mut audit, "student", "started", "the agent started");
     if !settings.enrolled && code.is_none() {
         anyhow::bail!(
             "this computer is not enrolled yet: run `netsupp student --code <class code>` once"
@@ -59,7 +68,7 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
     // A help request waits on disk in the meantime, never in memory only.
     let mut away = 0u32;
     loop {
-        match join(settings, &identity, code.as_deref()) {
+        match join(settings, &identity, code.as_deref(), &mut audit) {
             Ok(()) => {
                 away = 0;
                 info!("the session ended");
@@ -82,6 +91,7 @@ fn join(
     settings: &mut Settings,
     identity: &netsupp_crypto::Identity,
     code: Option<&str>,
+    audit: &mut Option<AuditFile>,
 ) -> anyhow::Result<()> {
     let announcer =
         Announcer::bind(DISCOVERY_PORT).context("an announcement port could not be bound")?;
@@ -122,6 +132,7 @@ fn join(
             reason,
         } => {
             info!(%reason, "the teacher refused this computer");
+            audit_event(audit, "student", "refused", &format!("reason={reason}"));
             println!("refused: {reason}");
             std::thread::sleep(Duration::from_secs(2));
             anyhow::bail!(reason);
@@ -138,12 +149,23 @@ fn join(
     }
     println!("joined the class");
     info!(device = %identity.device_id(), "joined the class");
+    audit_event(
+        audit,
+        "student",
+        "joined",
+        &format!("device={}", identity.device_id()),
+    );
     netsupp_win::tray::set_status(true, &settings.display_name);
 
-    session(stream, settings, Instant::now())
+    session(stream, settings, Instant::now(), audit)
 }
 
-fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::Result<()> {
+fn session(
+    stream: TcpStream,
+    settings: &Settings,
+    started: Instant,
+    audit: &mut Option<AuditFile>,
+) -> anyhow::Result<()> {
     let mut reader = stream
         .try_clone()
         .context("the teacher connection could not be shared")?;
@@ -166,7 +188,10 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
     // while the connection lasts, and everything that waited leaves now.
     match crate::requests::install(tx.clone()) {
         Ok(0) => {}
-        Ok(sent) => info!(sent, "the waiting help requests were sent"),
+        Ok(sent) => {
+            info!(sent, "the waiting help requests were sent");
+            audit_event(audit, "student", "help_sent", &format!("sent={sent}"));
+        }
         Err(err) => warn!(%err, "the waiting help requests were not sent"),
     }
 
@@ -221,6 +246,12 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
             match Message::from_frame(&frame)? {
                 Message::Command { id, kind, text } => {
                     let (ok, detail) = run_command(&kind, &text, started, settings);
+                    audit_event(
+                        audit,
+                        "student",
+                        "command",
+                        &format!("id={id} kind={kind} ok={ok}"),
+                    );
                     let _ = tx.send(Message::CommandResult { id, ok, detail });
                 }
                 Message::FileOffer {
@@ -234,6 +265,12 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
                         incoming = Some(file);
                     }
                     Err(reason) => {
+                        audit_event(
+                            audit,
+                            "student",
+                            "file_refused",
+                            &format!("id={id} {reason}"),
+                        );
                         let _ = tx.send(Message::FileResult {
                             id,
                             ok: false,
@@ -267,6 +304,12 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
                     match file.finish() {
                         Ok(name) => {
                             info!(name = %name, "file received");
+                            audit_event(
+                                audit,
+                                "student",
+                                "file_received",
+                                &format!("id={id} name={name}"),
+                            );
                             let _ = tx.send(Message::FileResult {
                                 id,
                                 ok: true,
@@ -275,6 +318,12 @@ fn session(stream: TcpStream, settings: &Settings, started: Instant) -> anyhow::
                         }
                         Err(reason) => {
                             warn!(%reason, "a file was refused");
+                            audit_event(
+                                audit,
+                                "student",
+                                "file_refused",
+                                &format!("id={id} {reason}"),
+                            );
                             let _ = tx.send(Message::FileResult {
                                 id,
                                 ok: false,
@@ -311,6 +360,15 @@ fn overlay_action(kind: &str) -> Option<Overlay> {
 
 const LOCK_BODY: &str = "کلاس توسط معلم قفل شد.";
 const MESSAGE_BODY: &str = "معلم برای کلاس پیامی نوشته است.";
+
+fn audit_event(audit: &mut Option<AuditFile>, actor: &str, action: &str, detail: &str) {
+    let Some(audit) = audit else {
+        return;
+    };
+    if let Err(err) = audit.append(actor, action, detail) {
+        warn!(%err, "the audit entry was not written");
+    }
+}
 
 fn run_command(kind: &str, text: &str, started: Instant, settings: &Settings) -> (bool, String) {
     if kind == "info" {

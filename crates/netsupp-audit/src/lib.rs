@@ -5,13 +5,17 @@
 //! on, and `verify` says exactly where. The file on disk is written by the
 //! storage milestone; this milestone keeps the chain and proves it.
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+
+pub mod file;
+pub use file::{AuditFile, AuditFileError};
 
 /// The hash of the entry before the first one: 32 zero bytes in hex.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub seq: u64,
     pub unix_ms: u128,
@@ -44,6 +48,12 @@ pub struct AuditTrail {
 impl AuditTrail {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The trail read back from a file, before `verify` decides whether it
+    /// is still the chain that was written.
+    pub fn from_entries(entries: Vec<Entry>) -> Self {
+        Self { entries }
     }
 
     /// Append one action and return the entry, so the caller can log its hash

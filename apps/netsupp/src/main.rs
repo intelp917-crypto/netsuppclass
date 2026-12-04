@@ -148,6 +148,18 @@ fn doctor(settings: &Settings) {
     println!("Enrolled: {}", if settings.enrolled { "yes" } else { "no" });
     println!("Interface: Persian right-to-left (M1)");
     println!("Installer: MSI (M5)");
+    let audit_path = settings.data_dir.join("audit.jsonl");
+    if audit_path.exists() {
+        match netsupp_audit::AuditFile::open(&audit_path) {
+            Ok(audit) => match audit.verify() {
+                Ok(entries) => println!("Audit trail: intact ({entries} entries)"),
+                Err(err) => println!("Audit trail: BROKEN: {err}"),
+            },
+            Err(err) => println!("Audit trail: BROKEN: {err}"),
+        }
+    } else {
+        println!("Audit trail: none yet");
+    }
     println!("Institute: {}", about.institute_fa);
 }
 

@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 112 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 116 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -20,6 +20,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | The announcement packet and peer table | ✅ | pure tests in `netsupp-discovery` |
 | The session state machine | ✅ | tests in `netsupp-net` |
 | The audit chain catches a changed or removed entry | ✅ | tests in `netsupp-audit` |
+| The audit trail is written on disk and verified | ✅ | `netsupp-audit::file` tests: a round trip, and a changed or a removed line is refused at its index; e2e: `doctor` said `Audit trail: intact (10 entries)` for the console and `intact (7 entries)` for the agent, and a copy with one changed line made it print `BROKEN: … broken at entry 0` |
 | The one program is a windows-subsystem binary | ✅ | release `netsupp.exe`: `0x20B`, Subsystem 2 (WINDOWS_GUI); debug 3 on purpose |
 
 ## M1 — one design system and the first screen
@@ -58,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 112 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 116 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -109,16 +110,16 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 
 | Item | State | Evidence |
 |---|---|---|
-| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.0.0.8/NetSuppClassroom-2.0.0.8-perUser.msi` (4,215,251 bytes) and `…-perMachine.msi` (4,218,880 bytes) |
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.0.0.9/NetSuppClassroom-2.0.0.9-perUser.msi` (4,243,923 bytes) and `…-perMachine.msi` (4,247,552 bytes) |
 | Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
 | Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
-| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.0.0.8`; on this build a per-user product registered it in `HKLM`, which the run notes |
+| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.0.0.9`; on this build a per-user product registered it in `HKLM`, which the run notes |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade | ✅ | installing `2.0.0.9` replaced the old product code, the entry says `2.0.0.9`, and the old files are gone |
+| Upgrade | ✅ | installing `2.0.0.10` replaced the old product code, the entry says `2.0.0.10`, and the old files are gone |
 | Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the two shortcuts and the uninstall entry |
 | Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,453,248 bytes; `netsupp.exe` 3,542,016 bytes (release build) |
+| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,483,456 bytes; `netsupp.exe` 3,590,656 bytes (release build) |
 
 ## Not in 2.0.0, and why
 
