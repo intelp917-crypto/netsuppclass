@@ -25,13 +25,13 @@ pub enum ServiceState {
 impl ServiceState {
     pub fn label_fa(&self) -> &'static str {
         match self {
-            ServiceState::NotInstalled => "Not installed",
-            ServiceState::Stopped => "Stopped",
-            ServiceState::StartPending => "Starting",
-            ServiceState::Running => "Running",
-            ServiceState::StopPending => "Stopping",
-            ServiceState::Paused => "Paused",
-            ServiceState::Unknown(_) => "Unknown",
+            ServiceState::NotInstalled => "نصب نشده",
+            ServiceState::Stopped => "متوقف",
+            ServiceState::StartPending => "در حال شروع",
+            ServiceState::Running => "در حال اجرا",
+            ServiceState::StopPending => "در حال توقف",
+            ServiceState::Paused => "موقتاً متوقف",
+            ServiceState::Unknown(_) => "نامشخص",
         }
     }
 

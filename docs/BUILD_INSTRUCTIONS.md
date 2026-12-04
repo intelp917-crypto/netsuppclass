@@ -10,7 +10,7 @@
 | cargo | 1.99.1 |
 | target | `x86_64-pc-windows-msvc` |
 | Windows | 11 build 26300 |
-| WebView2 | installed (Evergreen) — only for the `--web` dashboard window |
+| WebView2 | installed (Evergreen) — required for the default dashboard window; `--native` skips it |
 | Visual Studio Build Tools | required for the MSVC linker (C++ build tools) |
 | WDK | **not installed** — the driver cannot be built here |
 
@@ -117,7 +117,7 @@ breaks the programs. Details and safety rules: `DRIVER_DESIGN.md`.
 | `failed to remove ...exe: Access is denied` | the program is running | stop the process, then build |
 | `error: failed to select a version for netsupp-core` | inconsistent crate versions | every crate uses `version.workspace = true`; check the root `Cargo.toml` |
 | `trait bound Hmac<Sha256>: Mac` is not satisfied | mismatched `hmac`/`sha2` versions | use the versions in the table above |
-| the console window does not open | the GPU/D3D path failed | run with `--web` or `--headless` |
+| the console window does not open | the GPU/D3D path failed | run with `--native` or `--headless` |
 | port 47830 is busy | another console instance is running | `taskkill /IM netsupp-console.exe /F` or change `http_port` |
 
 ---

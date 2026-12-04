@@ -201,9 +201,10 @@ defects that real use exposed:
 | Closing it from Task Manager in a standard account | ⬜ untested |
 | Tests on real Windows 7/8/10 | ⬜ **no claim is made about untested support** |
 | One shared palette for wizard and console, with a guard test over `ui.rs` | ✅ built ([`DESIGN.md`](DESIGN.md)) |
-| English, left-to-right interface with Segoe UI and one design scale | ✅ built and reviewed with renders and screenshots |
-| English agent, tray, audit log, HTTP API, CSV and install guide | ✅ built; E2E runs green in English |
-| English web dashboard (markup, client strings, LTR layout) | 🟡 markup and client strings ✅; the values it prints still come from the Persian helpers (`presence_fa`, `cpu_fa`, `last_seen_fa`, Jalali audit times, `profile_fa`), so those cells are not English yet |
+| Persian, right-to-left console with a bundled Vazirmatn font and one design scale | ✅ built and reviewed with real renders and screenshots (`1.9.0`) |
+| Persian console window, audit log, CSV, tray notifications and help catalog | ✅ built; audit actions, details and toasts are Persian, the chain stays verifiable |
+| Persian web dashboard (markup, client strings, RTL layout, `?view=` deep links) | ✅ built and photographed from the running console at `1.9.0` |
+| Persian installer wizard (GDI+ strings, RTL string format, mirrored brand rail) | 🔴 not started — the wizard still draws English text; the console and the agent tray are done |
 
 ---
 
@@ -220,6 +221,7 @@ defects that real use exposed:
 5. **Privileged SYSTEM helper** and then program/internet policy (phase 7).
 6. **Real input lock** in a signed driver; today there is only the full-screen overlay and
    software-level control.
-7. **English values in the web dashboard** — add the `_en` variants next to the existing `_fa`
-   fields in `/api/state` and `/api/audit`, then switch `assets/app.js` to them, so the
-   dashboard matches the English-only rule the rest of the product already follows.
+7. **Persian installer wizard** — the last English surface. Work through `apps/netsupp-setup`:
+   translate `ui.rs` strings, set `StringFormatFlagsDirectionRightToLeft` in the GDI+ text path,
+   mirror the brand rail to the right of the work area, then re-render the five screens with
+   `--render-preview` and replace `docs/screenshots/setup-*.png`.

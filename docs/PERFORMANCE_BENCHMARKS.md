@@ -143,7 +143,7 @@ agent" that opens n connections (⬜).
 | `postcard` + 12-byte header | near-zero message overhead; a `Ping` is two bytes |
 | one SQLite connection behind a `Mutex` | removes lock contention and pooling; the data set is small |
 | `panic = "abort"` + LTO fat + strip | the agent stays at 4 MiB with no unwinding code |
-| native GPUI window instead of a browser engine | no engine in the shipped window; the dashboard stays available with `--web` |
+| native GPUI window instead of a browser engine | no engine in the shipped window; the dashboard is the default window |
 
 ---
 

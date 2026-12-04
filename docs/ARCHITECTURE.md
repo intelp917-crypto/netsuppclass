@@ -23,7 +23,7 @@ built is marked ⬜.
 ```text
                     ┌──────────────────────┐   ┌──────────────────────┐
    GPUI window   →  │  netsupp-console     │   │  netsupp-agent       │ ← tray + windows
-   (or --web)       │  (teacher)           │   │  (student/service)   │
+   (default)       │  (teacher)           │   │  (student/service)   │
                     └───────┬──────────────┘   └───────┬──────────────┘
                             │                          │
         ┌───────────────────┼──────────────┬───────────┴───────────┐
@@ -86,7 +86,7 @@ main
  │   │     → Session (reader/writer) → Health/ScreenFrame/CommandResult
  │   └─ broadcast::Sender<DashboardEvent>   ← feeds SSE
  ├─ axum on 127.0.0.1:47830  (guard_origin for POST)
- └─ native GPUI window (D3D11.1)  ← headless runs the server only; --web serves the dashboard
+ └─ native GPUI window (D3D11.1)  ← headless runs the server only; the default window is the dashboard
 ```
 
 Each device gets its own connector: a connection task, exponential reconnect policy, and the
@@ -162,7 +162,7 @@ A real measurement from one run: a 400-pixel JPEG frame was about **11 KB** (sou
 * **Problem:** the console needs a real window with no browser engine on 2 GB machines, and the
   same state has to be reachable from a browser for debugging and for fallback.
 * **Chosen:** the window is drawn natively with GPUI (D3D11.1) using Segoe UI; the axum server on
-  **127.0.0.1 only** also serves an HTML dashboard (`--web`), so the browser path stays a thin
+  **127.0.0.1 only** also serves the HTML dashboard the console window loads, so the browser path stays a thin
   client over the same API.
 * **Evidence for native text:** GPUI lays glyphs out in the order it receives them, so the
   interface is strictly left-to-right English; rendering a Persian string produced mirrored or

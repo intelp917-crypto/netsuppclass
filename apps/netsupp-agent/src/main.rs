@@ -856,7 +856,7 @@ async fn handle_command(
                 profile: context.capabilities.profile.as_str().to_string(),
             };
             match sender.send(Message::Inventory(report)).await {
-                Ok(()) => Ok("hardware inventory sent".to_string()),
+                Ok(()) => Ok("فهرست سخت‌افزار ارسال شد".to_string()),
                 Err(err) => Err(err.to_string()),
             }
         }
@@ -951,7 +951,7 @@ async fn handle_command(
                     Some(&context.identity.device_id().to_hex()),
                     "screen watch started",
                 );
-                Ok("Screen viewing started".to_string())
+                Ok("نمایش صفحه آغاز شد".to_string())
             }
         }
         AgentCommand::StopScreenWatch => {

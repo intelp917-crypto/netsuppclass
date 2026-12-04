@@ -47,12 +47,12 @@ use crate::trust::ConsoleTrust;
 
 /// Title of the console window. Starting the program twice focuses this window
 /// instead of failing to bind the local port and disappearing.
-pub const WINDOW_TITLE: &str = "NetSupp Classroom — Classroom management";
+pub const WINDOW_TITLE: &str = "نتساپ کلاس — مدیریت کلاس رایانه";
 
 #[derive(Parser)]
 #[command(
     name = "netsupp-console",
-    about = "NetSupp Classroom console — Classroom management",
+    about = "کنسول نتساپ کلاس — مدیریت کلاس رایانه",
     version
 )]
 struct Cli {
@@ -62,9 +62,10 @@ struct Cli {
     /// Run without the native window (local server only, for development)
     #[arg(long)]
     headless: bool,
-    /// Open the dashboard in WebView2 instead of the native GPUI window
+    /// Draw the native GPUI window instead of the Persian dashboard
+    /// (fallback for a machine with no WebView2 runtime)
     #[arg(long)]
-    web: bool,
+    native: bool,
     /// Window smoke test: open the native window and close it after this many milliseconds
     #[arg(long, hide = true)]
     smoke_ms: Option<u64>,
@@ -99,7 +100,7 @@ fn main() -> anyhow::Result<()> {
     config.data_dir = data_dir.clone();
 
     match cli.command.unwrap_or(Command::Run) {
-        Command::Run => run(config, config_path, cli.headless, cli.web, cli.smoke_ms),
+        Command::Run => run(config, config_path, cli.headless, cli.native, cli.smoke_ms),
         Command::Diagnostics => diagnostics(),
         Command::Code => {
             let store = Arc::new(Store::open(config.data_dir.join("console.db"))?);
@@ -163,7 +164,7 @@ fn run(
     config: ConsoleConfig,
     config_path: PathBuf,
     headless: bool,
-    web: bool,
+    native: bool,
     smoke_ms: Option<u64>,
 ) -> anyhow::Result<()> {
     init_logging(&config)?;
@@ -187,13 +188,13 @@ fn run(
             if !headless {
                 let log = config.data_dir.join("console.log");
                 netsupp_windows_compat::message_box(
-                    "NetSupp Classroom — Run error",
+                    "نتساپ کلاس — خطای اجرا",
                     &format!(
-                        "The teacher console did not start.
+                        "کنسول معلم اجرا نشد.
 
 {err}
 
-Full log: {}",
+گزارش کامل: {}",
                         log.display()
                     ),
                 );
@@ -204,39 +205,42 @@ Full log: {}",
     println!("Teacher console running at {url}");
 
     if !headless && config.native_window {
-        // Native GPUI window first: no browser engine, no HTML. If the machine
-        // has no usable GPU adapter, fall back to the WebView2 dashboard and
-        // then to the default browser, so the shortcut always opens something.
-        if !web {
-            let port = config.http_port;
-            let data_dir = config.data_dir.clone();
-            match native::run(state.clone(), port, data_dir, smoke_ms) {
-                Ok(()) => {
-                    state.shutdown.store(true, Ordering::Relaxed);
-                    return Ok(());
-                }
+        // The Persian dashboard comes first: WebView2 renders the console page,
+        // the only surface in this product with guaranteed Persian shaping
+        // (letter joins, ZWNJ, bidirectional layout). `--native` draws the GPUI
+        // window instead, for a machine with no WebView2 runtime, and a failed
+        // WebView2 start falls back to it automatically. The window smoke test
+        // still opens the native window, which is what it was written for.
+        let mut opened = false;
+        if !native && smoke_ms.is_none() {
+            match open_window(url.clone(), runtime, state.clone()) {
+                Ok(()) => opened = true,
                 Err(err) => {
-                    info!(%err, "native window did not open; falling back to the web view");
+                    info!(%err, "the dashboard window did not open; trying the native window");
                 }
             }
         }
-        if let Err(err) = open_window(url.clone(), runtime, state.clone()) {
+        if !opened {
+            let port = config.http_port;
+            let data_dir = config.data_dir.clone();
+            opened = native::run(state.clone(), port, data_dir, smoke_ms).is_ok();
+        }
+        if !opened {
             state.shutdown.store(true, Ordering::Relaxed);
             let log = config.data_dir.join("console.log");
             netsupp_windows_compat::message_box(
-                "NetSupp Classroom — Window error",
+                "نتساپ کلاس — خطای پنجره",
                 &format!(
-                    "The console window did not open.
+                    "پنجرهٔ کنسول باز نشد.
 
-{err}
+گزارش کامل: {}
 
-Full log: {}
-
-You can open {url} in a browser.",
+این نشانی را در مرورگر باز کنید:
+{url}",
                     log.display()
                 ),
             );
-            return Err(err);
+            return Err(anyhow::anyhow!("the console window did not open"));
         }
         state.shutdown.store(true, Ordering::Relaxed);
         Ok(())
@@ -265,7 +269,7 @@ async fn bootstrap(
         AuditAction::ConsoleStarted,
         Some(&identity.device_id().to_hex()),
         &format!(
-            "version {} — compatible {} — path {}",
+            "نسخهٔ {} — سازگاری {} — مسیر {}",
             env!("CARGO_PKG_VERSION"),
             caps.profile.as_str(),
             config_path.display()

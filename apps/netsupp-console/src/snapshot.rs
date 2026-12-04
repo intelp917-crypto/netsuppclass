@@ -71,7 +71,7 @@ pub async fn capture_class(state: &AppState) -> Result<SnapshotReport, String> {
         .filter(|d| d.authorized && d.connected)
         .collect();
     if views.is_empty() {
-        return Err("No connected device to photograph".into());
+        return Err("دستگاه متصلی برای عکس‌برداری نیست".into());
     }
 
     let before = state.runtime_snapshot();
@@ -182,14 +182,12 @@ pub async fn capture_class(state: &AppState) -> Result<SnapshotReport, String> {
 
     let summary = if report.missing == 0 {
         format!(
-            "Snapshot: {} device{} saved to {}",
-            report.captured,
-            if report.captured == 1 { "" } else { "s" },
-            report.folder
+            "عکس گروهی: {} دستگاه در {} ذخیره شد",
+            report.captured, report.folder
         )
     } else {
         format!(
-            "Snapshot: {} saved, {} did not answer ({})",
+            "عکس گروهی: {} ذخیره شد، {} پاسخ نداد ({})",
             report.captured, report.missing, report.folder
         )
     };

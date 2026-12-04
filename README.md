@@ -8,12 +8,14 @@
 
 A classroom management, monitoring and remote-control platform for Windows teaching labs.
 
-A lightweight, Rust-based Windows classroom management platform with a single English (left-to-right) interface.
+A lightweight, Rust-based Windows classroom management platform with a single Persian (right-to-left) interface, drawn with a bundled Persian font.
 
-> **Status:** release `1.8.1` — the console window is **native GPUI** (no WebView2), the
-> whole product — installer, console, agent, tray menu, audit log, HTTP API and reports —
-> draws English text only, and both windows share one design scale (indigo accent, Segoe UI,
-> nothing below 12.5 px). No cmd window opens behind the program (GUI subsystem + attach to
+> **Status:** release `1.9.0` — the console opens as a **Persian, right-to-left dashboard**
+> in WebView2, drawn with the bundled Vazirmatn font (letter joins and ZWNJ intact on a machine
+> with no Persian font installed), and the same executable still carries the native GPUI window
+> as its fallback (`--native`, for a computer with no WebView2 runtime). The wizard and the
+> console share one design: dark brand rail, white sheets, hairline borders, one indigo accent,
+> nothing below 12.5 px. No cmd window opens behind the program (GUI subsystem + attach to
 > the parent console), the application icon is embedded in the executables, and the installer
 > draws a two-panel wizard (brand rail + work area, five screens — see §0.1). Phase 6A (class interaction) was already built on protocol v4
 > (hand, got it / not yet, poll, ticker) and is exercised by `tools/e2e.ps1`. The end-to-end path
@@ -31,8 +33,9 @@ A lightweight, Rust-based Windows classroom management platform with a single En
 
 Every image below was produced by the program itself, not drawn by hand: the wizard with
 `netsupp-setup.exe --render-preview` (2× scale) and the console from the dashboard it serves,
-on the `1.8.1` build. The student device in the console shots is a real agent on this machine,
-enrolled with the class code and reporting over the same protocol the classroom uses.
+on the `1.9.0` build (`tools/screenshot.mjs` drives the browser at a fixed 1800×1240).
+The student device in the console shots is a real agent on this machine, enrolled with the
+class code and reporting over the same protocol the classroom uses.
 
 ### 0.1 Installer — `netsupp-setup.exe`
 
@@ -44,8 +47,10 @@ enrolled with the class code and reporting over the same protocol the classroom 
 
 ### 0.2 Teacher console
 
-The console's default shell is the native GPUI window; these are the views of the dashboard the
-same executable serves (all of them driven by the live state, audit chain and discovery engine).
+The console's window is this Persian dashboard (all five views driven by the live state, audit
+chain and discovery engine). The interface is entirely right-to-left: the brand rail sits on
+the right, navigation and labels are Persian, and every number, address and class code stays
+left-to-right inside its own span so it reads the way it is typed.
 
 | | |
 |---|---|
@@ -53,9 +58,15 @@ same executable serves (all of them driven by the live state, audit chain and di
 | ![Classes](docs/screenshots/console-classes.png)<br>**Classes** — defined classes beside the create form | ![Events](docs/screenshots/console-events.png)<br>**Events** — the tamper-evident audit log with its chain status |
 | ![About](docs/screenshots/console-about.png)<br>**About** — credits, version and build, and what is supported on this computer | |
 
-> A few values in the dashboard still come out of the Persian formatting helpers (presence,
-> percentages, Jalali dates, the support level) — the `_fa` fields the API publishes. Converting
-> them to the English catalogue is tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> **Why the words join correctly.** The page carries its own `@font-face` (Vazirmatn, ~50 KB per
+> weight) and no rule that can hold Persian uses `letter-spacing` or `word-break: break-all:
+> spacing between letters is what breaks the cursive joins and turns a word like «اینجوری» into
+> «این ج وری». Latin-only fields (IP addresses, ports, the class code, version numbers) sit in a
+> `.ltr` monospace span; everything else is shaped by the browser's Persian text stack.
+>
+> The installer wizard and the agent's tray menu still draw English text — converting the
+> native GDI+ installer (strings, right-to-left formatting and a mirrored rail) is the next
+> item in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
@@ -86,7 +97,7 @@ same executable serves (all of them driven by the live state, audit chain and di
 | Classes, grouping and device assignment | ✅ built | Stored in SQLite |
 | Audit log with a hash chain (tamper-evident) | ✅ tested | JSONL + SHA-256 chain |
 | Class interaction: hand, got it / not yet, poll, quick test, ticker (protocol v4) | ✅ tested | E2E: vote recorded, p95 = 6 ms, ticker with revision, audit on both sides ([`docs/INTERACTION.md`](docs/INTERACTION.md)) |
-| Native GPUI console window (no WebView2) | ✅ launch tested | D3D11.1 + Segoe UI; `--web` for the browser dashboard ([`docs/GPUI_CONSOLE.md`](docs/GPUI_CONSOLE.md)) |
+| Native GPUI console window (fallback, no WebView2) | ✅ launch tested | D3D11.1; the default window is the Persian dashboard, `--native` asks for this one ([`docs/GPUI_CONSOLE.md`](docs/GPUI_CONSOLE.md)) |
 | Installer without flicker + automatic per-user fallback without UAC | ✅ built | [`docs/INSTALLER.md`](docs/INSTALLER.md) |
 | Application icon (projector and class) in exe, shortcut and tray | ✅ tested | `resources/netsupp.ico`, 7 sizes (16–256) |
 | No cmd window when started from a shortcut or after install | ✅ tested | Windows subsystem + `attach_parent_console` |

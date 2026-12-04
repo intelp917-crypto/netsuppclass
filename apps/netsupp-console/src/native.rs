@@ -5,8 +5,9 @@
 //! never appeared, and starting the program from the desktop shortcut looked
 //! exactly like a broken shortcut. The window is now a native GPUI surface with
 //! no browser engine, no HTML and no JavaScript; the only dependency is a GPU
-//! adapter (Direct3D 11/Vulkan through Blade), and `--web` still opens the old
-//! browser dashboard as an explicit fallback.
+//! adapter (Direct3D 11/Vulkan through Blade). It is the fallback window:
+//! the default window is the WebView2 dashboard, because correct Persian
+//! shaping needs a real text stack, and `--native` asks for this one directly.
 //!
 //! The state engine is *not* duplicated: this module reads snapshots straight
 //! from the same [`AppState`] the HTTP API serves, and every mutation is an HTTP

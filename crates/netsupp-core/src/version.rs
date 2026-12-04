@@ -5,8 +5,8 @@ use crate::platform::CompatProfile;
 use serde::{Deserialize, Serialize};
 
 /// Bumped by the release pipeline (`tools/bump-build.ps1`) or CI.
-pub const BUILD_NUMBER: &str = "20261201.3";
-pub const APP_NAME_FA: &str = "NetSupp Classroom";
+pub const BUILD_NUMBER: &str = "20261204.1";
+pub const APP_NAME_FA: &str = "نتساپ کلاس";
 pub const APP_NAME_EN: &str = "NetSupp Classroom";
 
 /// Institutional credits. These are the *only* official credits for the
@@ -46,16 +46,16 @@ impl AboutInfo {
             ),
             developer_fa: "Siamak Royatvand Ghiasvand".to_string(),
             supervisor_fa: "Prof. Baroutkar".to_string(),
-            institute_fa: "National University of Skills, Karaj (Shahid Beheshti)".to_string(),
+            institute_fa: "دانشگاه ملی مهارت، کرج (شهید بهشتی)".to_string(),
             copyright_fa: format!(
-                "© 2026 — All rights reserved by the developer and the institute. Version {} (build {})",
+                "© 2026 — همهٔ حقوق برای توسعه‌دهنده و دانشگاه محفوظ است. نسخهٔ {} (ساخت {})",
                 env!("CARGO_PKG_VERSION"),
                 BUILD_NUMBER
             ),
-            license_fa: "Institutional license — National University of Skills, Karaj (Shahid Beheshti)".to_string(),
+            license_fa: "مجوز نهادی — دانشگاه ملی مهارت، کرج (شهید بهشتی)".to_string(),
             compatibility_note_fa:
-                "Fully supported: Windows 10 1809 and newer, Windows 11, Windows Server 2019 and newer. \
-                 Windows 7 SP1, 8 and 8.1 only with the legacy compatibility package and after a pilot."
+                "پشتیبانی کامل: ویندوز ۱۰ نسخهٔ 1809 و تازه‌تر، ویندوز ۱۱، ویندوز سرور 2019 و تازه‌تر. \
+                 ویندوز ۷ SP1، ۸ و ۸.۱ فقط با بستهٔ سازگاری قدیمی و پس از پایلوت."
                     .to_string(),
         }
     }
@@ -93,7 +93,8 @@ mod tests {
         let about = AboutInfo::official();
         assert_eq!(about.developer_fa, "Siamak Royatvand Ghiasvand");
         assert_eq!(about.supervisor_fa, "Prof. Baroutkar");
-        assert_eq!(about.institute_fa, "National University of Skills, Karaj (Shahid Beheshti)");
+        assert_eq!(about.institute_fa, "دانشگاه ملی مهارت، کرج (شهید بهشتی)");
+        assert_eq!(about.app_name_fa, "نتساپ کلاس");
         assert!(about.copyright_fa.contains("2026"));
     }
 }

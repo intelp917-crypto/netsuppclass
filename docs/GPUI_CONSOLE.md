@@ -60,11 +60,11 @@ required.
 ## 4. Running it and its modes
 
 ```powershell
-# default: native GPUI window
+# default: the Persian dashboard in WebView2
 .\netsupp-console.exe
 
-# web dashboard in WebView2 (only if you need it)
-.\netsupp-console.exe --web
+# native GPUI window (fallback for a computer without WebView2)
+.\netsupp-console.exe --native
 
 # headless (development/testing)
 .\netsupp-console.exe --headless --config .\.tmp\console
@@ -97,7 +97,7 @@ error message) to the default browser; no path ends silently.
 * Real mouse/keyboard interaction inside the window (this environment must not drive the host's
   mouse). Button wiring is exercised through the API by E2E, not by clicking.
 * Remote control by dragging on the preview image does not exist in the native view (starting and
-  stopping a session does); use `--web` for that path until it is ported.
+  stopping a session does); the default dashboard window has it.
 
 ## 6. Text in GPUI: why the interface is English
 

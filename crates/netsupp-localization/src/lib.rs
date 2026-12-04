@@ -16,93 +16,93 @@ pub mod rtl;
 
 /// Top-level navigation and page titles.
 pub mod ui {
-    pub const APP_TITLE: &str = "NetSupp Classroom";
-    pub const APP_SUBTITLE: &str = "Classroom management and monitoring";
-    pub const NAV_DASHBOARD: &str = "Dashboard";
-    pub const NAV_DEVICES: &str = "Devices";
-    pub const NAV_CLASSROOMS: &str = "Classes";
-    pub const NAV_EVENTS: &str = "Events";
-    pub const NAV_ABOUT: &str = "About";
-    pub const SEARCH_PLACEHOLDER: &str = "Search device, user or network address…";
-    pub const FILTER_ALL: &str = "All";
-    pub const FILTER_ONLINE: &str = "Online";
-    pub const FILTER_OFFLINE: &str = "Offline";
-    pub const FILTER_PENDING: &str = "Awaiting approval";
-    pub const STAT_TOTAL: &str = "Devices";
-    pub const STAT_ONLINE: &str = "Online";
-    pub const STAT_OFFLINE: &str = "Offline";
-    pub const STAT_PENDING: &str = "Awaiting approval";
-    pub const STAT_SESSIONS: &str = "Active sessions";
-    pub const BTN_MESSAGE: &str = "Send message";
-    pub const BTN_LOCK: &str = "Lock screen";
-    pub const BTN_SHUTDOWN: &str = "Shut down";
-    pub const BTN_RESTART: &str = "Restart";
-    pub const BTN_LOGOFF: &str = "Sign out";
-    pub const BTN_WATCH: &str = "Live view";
-    pub const BTN_STOP_WATCH: &str = "Stop viewing";
-    pub const BTN_APPROVE: &str = "Approve device";
-    pub const BTN_BLOCK: &str = "Block";
-    pub const BTN_REFRESH: &str = "Refresh";
-    pub const ENROLLMENT_TITLE: &str = "Device class code";
+    pub const APP_TITLE: &str = "نتساپ کلاس";
+    pub const APP_SUBTITLE: &str = "مدیریت و پایش کلاس رایانه";
+    pub const NAV_DASHBOARD: &str = "داشبورد";
+    pub const NAV_DEVICES: &str = "دستگاه‌ها";
+    pub const NAV_CLASSROOMS: &str = "کلاس‌ها";
+    pub const NAV_EVENTS: &str = "رویدادها";
+    pub const NAV_ABOUT: &str = "درباره";
+    pub const SEARCH_PLACEHOLDER: &str = "جست‌وجوی دستگاه، کاربر یا نشانی شبکه…";
+    pub const FILTER_ALL: &str = "همه";
+    pub const FILTER_ONLINE: &str = "آنلاین";
+    pub const FILTER_OFFLINE: &str = "آفلاین";
+    pub const FILTER_PENDING: &str = "در انتظار تأیید";
+    pub const STAT_TOTAL: &str = "دستگاه‌ها";
+    pub const STAT_ONLINE: &str = "آنلاین";
+    pub const STAT_OFFLINE: &str = "آفلاین";
+    pub const STAT_PENDING: &str = "در انتظار تأیید";
+    pub const STAT_SESSIONS: &str = "نشست‌های فعال";
+    pub const BTN_MESSAGE: &str = "ارسال پیام";
+    pub const BTN_LOCK: &str = "قفل صفحه";
+    pub const BTN_SHUTDOWN: &str = "خاموش‌کردن";
+    pub const BTN_RESTART: &str = "راه‌اندازی مجدد";
+    pub const BTN_LOGOFF: &str = "خروج از حساب";
+    pub const BTN_WATCH: &str = "نمایش زنده";
+    pub const BTN_STOP_WATCH: &str = "پایان نمایش";
+    pub const BTN_APPROVE: &str = "تأیید دستگاه";
+    pub const BTN_BLOCK: &str = "مسدودکردن";
+    pub const BTN_REFRESH: &str = "به‌روزرسانی";
+    pub const ENROLLMENT_TITLE: &str = "کد کلاس دستگاه";
     pub const ENROLLMENT_HELP: &str =
-        "Type this code in the student agent to connect the device to this console.";
-    pub const NO_DEVICES: &str = "No devices yet. Run the student agent on the lab computers.";
-    pub const SELECT_DEVICE: &str = "Select a device to see its details.";
-    pub const CONFIRM_DANGER: &str = "This command runs on the student computer. Continue?";
-    pub const ABOUT_CREDITS: &str = "Credits";
-    pub const DISCOVERY_ACTIVE: &str = "Automatic discovery is on";
-    pub const DISCOVERY_OFF: &str = "Automatic discovery is off";
-    pub const OFFLINE_MODE: &str = "Fully local (no internet needed)";
+        "این کد را در عامل دانش‌آموز وارد کنید تا دستگاه به این کنسول وصل شود.";
+    pub const NO_DEVICES: &str = "هنوز دستگاهی نیست. عامل دانش‌آموز را روی رایانه‌های کارگاه اجرا کنید.";
+    pub const SELECT_DEVICE: &str = "برای دیدن جزئیات، یک دستگاه را انتخاب کنید.";
+    pub const CONFIRM_DANGER: &str = "این فرمان روی رایانهٔ دانش‌آموز اجرا می‌شود. ادامه می‌دهید؟";
+    pub const ABOUT_CREDITS: &str = "شناسنامه";
+    pub const DISCOVERY_ACTIVE: &str = "جست‌وجوی خودکار روشن است";
+    pub const DISCOVERY_OFF: &str = "جست‌وجوی خودکار خاموش است";
+    pub const OFFLINE_MODE: &str = "کاملاً محلی (بدون نیاز به اینترنت)";
 }
 
 /// Status/verb phrases used in notifications and the event log.
 pub mod messages {
-    pub const CONNECTED: &str = "Connected";
-    pub const DISCONNECTED: &str = "Disconnected";
-    pub const ENROLLED: &str = "Device enrolled";
-    pub const UNAUTHORIZED: &str = "This device is not allowed to connect";
-    pub const WATCHING: &str = "Showing the student screen";
-    pub const WATCH_ENDED: &str = "Screen viewing ended";
-    pub const COMMAND_SENT: &str = "Command sent";
-    pub const COMMAND_DONE: &str = "Command succeeded";
-    pub const COMMAND_FAILED: &str = "Command failed";
-    pub const MESSAGE_DELIVERED: &str = "Message delivered";
-    pub const DRIVER_LOADED: &str = "Kernel driver loaded";
-    pub const DRIVER_ABSENT: &str = "Kernel driver not loaded; core features only";
-    pub const NO_INTERNET_NEEDED: &str = "Everything works on the local network";
+    pub const CONNECTED: &str = "وصل شد";
+    pub const DISCONNECTED: &str = "قطع شد";
+    pub const ENROLLED: &str = "دستگاه ثبت شد";
+    pub const UNAUTHORIZED: &str = "این دستگاه اجازهٔ اتصال ندارد";
+    pub const WATCHING: &str = "صفحهٔ دانش‌آموز نمایش داده می‌شود";
+    pub const WATCH_ENDED: &str = "نمایش صفحه پایان یافت";
+    pub const COMMAND_SENT: &str = "فرمان ارسال شد";
+    pub const COMMAND_DONE: &str = "فرمان اجرا شد";
+    pub const COMMAND_FAILED: &str = "فرمان اجرا نشد";
+    pub const MESSAGE_DELIVERED: &str = "پیام رسید";
+    pub const DRIVER_LOADED: &str = "درایور هسته بارگذاری شده است";
+    pub const DRIVER_ABSENT: &str = "درایور هسته بارگذاری نشده؛ فقط قابلیت‌های اصلی";
+    pub const NO_INTERNET_NEEDED: &str = "همه‌چیز روی شبکهٔ محلی کار می‌کند";
 }
 
 /// Field labels shared between the dashboard and exported reports.
 pub mod fields {
-    pub const DEVICE_NAME: &str = "Device";
-    pub const STUDENT: &str = "Student";
-    pub const IP: &str = "Network address";
-    pub const OS: &str = "OS";
-    pub const ARCH: &str = "Arch";
-    pub const STATUS: &str = "State";
-    pub const LAST_SEEN: &str = "Last seen";
-    pub const CPU: &str = "CPU";
-    pub const MEMORY: &str = "Memory";
-    pub const PROFILE: &str = "Support level";
-    pub const AGENT_VERSION: &str = "Agent version";
-    pub const CLASSROOM: &str = "Class";
-    pub const CAPTURE: &str = "Capture method";
-    pub const DRIVER: &str = "Driver";
-    pub const UPTIME: &str = "Uptime";
+    pub const DEVICE_NAME: &str = "دستگاه";
+    pub const STUDENT: &str = "دانش‌آموز";
+    pub const IP: &str = "نشانی شبکه";
+    pub const OS: &str = "سیستم‌عامل";
+    pub const ARCH: &str = "معماری";
+    pub const STATUS: &str = "وضعیت";
+    pub const LAST_SEEN: &str = "آخرین بازدید";
+    pub const CPU: &str = "پردازنده";
+    pub const MEMORY: &str = "حافظه";
+    pub const PROFILE: &str = "سطح پشتیبانی";
+    pub const AGENT_VERSION: &str = "نسخهٔ عامل";
+    pub const CLASSROOM: &str = "کلاس";
+    pub const CAPTURE: &str = "روش تصویربرداری";
+    pub const DRIVER: &str = "درایور";
+    pub const UPTIME: &str = "زمان کارکرد";
 }
 
 /// JSON-safe error codes, kept aligned with the dashboard's toast messages.
 pub fn error_text_fa(code: u16) -> &'static str {
     match code {
-        400 => "Bad request",
-        401 => "Not authenticated",
-        403 => "Not allowed",
-        404 => "Not found",
-        409 => "The device state does not allow that",
-        426 => "Unsupported protocol; update the agent",
-        429 => "Too many attempts",
-        500 => "Internal error",
-        _ => "Unknown error",
+        400 => "درخواست نامعتبر است",
+        401 => "احراز هویت نشده است",
+        403 => "اجازه ندارید",
+        404 => "پیدا نشد",
+        409 => "وضعیت دستگاه اجازهٔ این کار را نمی‌دهد",
+        426 => "پروتکل پشتیبانی نمی‌شود؛ عامل را به‌روز کنید",
+        429 => "تلاش‌های بیش از حد",
+        500 => "خطای داخلی",
+        _ => "خطای ناشناخته",
     }
 }
 
@@ -131,7 +131,7 @@ mod tests {
     /// Guards against Persian text leaking back into the English interface: a
     /// single mirrored label is what made the window look broken.
     #[test]
-    fn user_facing_strings_are_english() {
+    fn user_facing_strings_are_persian() {
         let strings = [
             ui::APP_TITLE,
             ui::NAV_DASHBOARD,
@@ -146,8 +146,8 @@ mod tests {
         ];
         for text in strings {
             assert!(
-                !text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)),
-                "string is not English: {text}"
+                text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)),
+                "string is not Persian: {text}"
             );
         }
     }

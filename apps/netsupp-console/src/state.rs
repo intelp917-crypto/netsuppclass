@@ -839,12 +839,12 @@ impl Inner {
                                 "Teacher",
                                 AuditAction::DeviceAutoAuthorized,
                                 Some(&device.to_hex()),
-                                "auto-accepted after proving the class code",
+                                "به‌طور خودکار پس از اثبات کد کلاس پذیرفته شد",
                             );
                             info!(device = %device.short_hex(), "device auto-accepted");
                             self.toast(
                                 ToastLevel::Success,
-                                "New device joined the class without manual approval",
+                                "دستگاه تازه‌ای بدون تأیید دستی به کلاس پیوست",
                             );
                         }
                     }
@@ -870,12 +870,12 @@ impl Inner {
                             &console,
                             AuditAction::AgentEnrolled,
                             Some(&device.to_hex()),
-                            &format!("auto-enrolled from {addr}"),
+                            &format!("ثبت خودکار از {addr}"),
                         );
                         self.toast(
                             ToastLevel::Success,
                             &format!(
-                                "Device {} enrolled; waiting for approval",
+                                "دستگاه {} عضو شد؛ در انتظار تأیید",
                                 device.short_hex()
                             ),
                         );
@@ -912,7 +912,7 @@ impl Inner {
                             AuditAction::ControlStopped,
                             Some(&device.to_hex()),
                             &format!(
-                                "{} — disconnected after {} s",
+                                "{} — پس از {} ثانیه قطع شد",
                                 control.mode.label_fa(),
                                 control.started.elapsed().as_secs()
                             ),
@@ -1110,7 +1110,7 @@ impl Inner {
                     "Console",
                     AuditAction::ScreenWatchStarted,
                     Some(&device.to_hex()),
-                    &format!("width {}, {} fps", settings.width, settings.fps),
+                    &format!("عرض {}، {} فریم بر ثانیه", settings.width, settings.fps),
                 );
             }
         }
@@ -1346,7 +1346,7 @@ impl Inner {
                     "Teacher",
                     AuditAction::InteractiveRequested,
                     None,
-                    "ended the class interaction",
+                    "تعامل کلاسی را پایان داد",
                 );
             }
             self.broadcast_snapshot();
@@ -1388,9 +1388,9 @@ impl Inner {
                 "Console",
                 AuditAction::InteractiveReplied,
                 Some(&hex),
-                "hand raised",
+                "دست بالا رفت",
             );
-            self.toast(ToastLevel::Info, &format!("{name} raised a hand"));
+            self.toast(ToastLevel::Info, &format!("{name} دستش را بالا برد"));
             self.broadcast_snapshot();
             return;
         }
@@ -1421,7 +1421,7 @@ impl Inner {
             AuditAction::InteractiveReplied,
             Some(&hex),
             &format!(
-                "{} — {} ({} ms)",
+                "{} — {} ({} میلی‌ثانیه)",
                 interaction_kind(&record.kind).label_fa(),
                 choice
                     .map(|index| index.to_string())
@@ -1496,7 +1496,7 @@ impl Inner {
                 "Teacher",
                 AuditAction::CommandIssued,
                 None,
-                &format!("exam mode ended; unlocked {sent} devices"),
+                &format!("حالت آزمون پایان یافت؛ قفل {sent} دستگاه باز شد"),
             );
         }
         if previous == SessionMode::Presentation && mode != SessionMode::Presentation {
@@ -1505,12 +1505,12 @@ impl Inner {
         match mode {
             SessionMode::Exam => {
                 let sent = self.send_all(AgentCommand::ShowOverlay {
-                    title: "Exam".to_string(),
-                    body: "The class is in exam mode; the teacher controls each device screen.".to_string(),
+                    title: "آزمون".to_string(),
+                    body: "کلاس در حالت آزمون است؛ معلم صفحهٔ هر دستگاه را کنترل می‌کند.".to_string(),
                 });
                 self.toast(
                     ToastLevel::Warning,
-                    &format!("exam mode on; {sent} devices locked"),
+                    &format!("حالت آزمون روشن شد؛ {sent} دستگاه قفل شد"),
                 );
             }
             SessionMode::Presentation => {
@@ -1518,14 +1518,14 @@ impl Inner {
                     self.set_broadcast(true, None);
                 }
             }
-            SessionMode::Practice => self.toast(ToastLevel::Info, "practice mode on"),
-            SessionMode::Free => self.toast(ToastLevel::Info, "free mode on"),
+            SessionMode::Practice => self.toast(ToastLevel::Info, "حالت تمرین روشن شد"),
+            SessionMode::Free => self.toast(ToastLevel::Info, "حالت آزاد روشن شد"),
         }
         let _ = self.audit.append(
             "Teacher",
             AuditAction::CommandIssued,
             None,
-            &format!("session mode set to \"{}\"", mode.label_fa()),
+            &format!("حالت جلسه به «{}» تغییر کرد", mode.label_fa()),
         );
         self.broadcast_snapshot();
         self.session_view()
@@ -1549,7 +1549,7 @@ impl Inner {
             &ends_unix.map(|value| value.to_string()).unwrap_or_default(),
         );
         if duration_secs == 0 {
-            self.toast(ToastLevel::Info, "session timer stopped");
+            self.toast(ToastLevel::Info, "زمان‌سنج جلسه متوقف شد");
         } else {
             self.toast(
                 ToastLevel::Info,
@@ -1563,7 +1563,7 @@ impl Inner {
             "Teacher",
             AuditAction::CommandIssued,
             None,
-            &format!("session timer: {duration_secs} s"),
+            &format!("زمان‌سنج جلسه: {duration_secs} ثانیه"),
         );
         self.broadcast_snapshot();
         self.session_view()
@@ -1588,12 +1588,12 @@ impl Inner {
         if mode.locks_devices() {
             self.send_all(AgentCommand::DismissOverlay);
         }
-        self.toast(ToastLevel::Info, "session time is up");
+        self.toast(ToastLevel::Info, "زمان جلسه تمام شد");
         let _ = self.audit.append(
             "Teacher",
             AuditAction::CommandIssued,
             None,
-            "session timer ended",
+            "زمان‌سنج جلسه پایان یافت",
         );
         self.broadcast_snapshot();
     }
@@ -1622,7 +1622,7 @@ impl Inner {
             AuditAction::TickerUpdated,
             None,
             if text.is_empty() {
-                "cleared the class ticker"
+                "نوار اطلاعیهٔ کلاس پاک شد"
             } else {
                 &text
             },
@@ -1753,11 +1753,11 @@ impl Inner {
             "Teacher",
             AuditAction::FileTransferStarted,
             Some(&device.to_hex()),
-            &format!("{safe} — queued (device offline) — {size} B"),
+            &format!("{safe} — در صف (دستگاه آفلاین) — {size} بایت"),
         );
         self.toast(
             ToastLevel::Info,
-            "Device is offline; the file is queued",
+            "دستگاه آفلاین است؛ فایل در صف ماند",
         );
         self.broadcast_device(device);
         Ok(id)
@@ -1866,7 +1866,7 @@ impl Inner {
             "Teacher",
             AuditAction::FileTransferStarted,
             Some(&device.to_hex()),
-            &format!("{safe} — {size} B"),
+            &format!("{safe} — {size} بایت"),
         );
         let _ = self.store.begin_transfer(
             &id.to_string(),
@@ -2097,7 +2097,7 @@ impl Inner {
         );
         self.toast(
             ToastLevel::Error,
-            &format!("File transfer failed: {reason}"),
+            &format!("انتقال فایل ناموفق بود: {reason}"),
         );
         self.broadcast_device(device);
         self.request_delivery(device);
@@ -2146,7 +2146,7 @@ impl Inner {
         );
         self.toast(
             ToastLevel::Info,
-            "Transfer paused; it resumes from the same point after reconnecting",
+            "انتقال متوقف شد؛ پس از اتصال دوباره از همان نقطه ادامه می‌یابد",
         );
         self.broadcast_device(device);
     }
@@ -2176,7 +2176,7 @@ impl Inner {
             Some(&device.to_hex()),
             &format!("{} — {}", name.unwrap_or_default(), hex(&complete.sha256)),
         );
-        self.toast(ToastLevel::Success, "File delivered to the device");
+        self.toast(ToastLevel::Success, "فایل به دستگاه رسید");
         self.broadcast_device(*device);
         self.request_delivery(*device);
     }
@@ -2321,7 +2321,7 @@ impl Inner {
                 "Teacher",
                 AuditAction::ControlStopped,
                 Some(&device.to_hex()),
-                &format!("{} — {} s — {reason}", control.mode.label_fa(), control.started.elapsed().as_secs()),
+                &format!("{} — {} ثانیه — {reason}", control.mode.label_fa(), control.started.elapsed().as_secs()),
             );
             self.broadcast_device(*device);
         }
@@ -2617,7 +2617,7 @@ impl Inner {
                 netsupp_localization::messages::DRIVER_ABSENT.to_string()
             },
             service_fa: netsupp_windows_compat::service::status().label_fa().to_string(),
-            started_fa: netsupp_core::persian::format_duration_en(self.started_at.elapsed().as_secs()),
+            started_fa: netsupp_core::persian::format_duration_fa(self.started_at.elapsed().as_secs()),
             classrooms: classroom_count,
             now_fa: netsupp_localization::now_fa(),
             broadcast: self.broadcast_view(),
