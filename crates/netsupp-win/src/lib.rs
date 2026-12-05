@@ -16,6 +16,7 @@ pub mod picker;
 pub mod screen;
 pub mod shell;
 pub mod tray;
+pub mod watch;
 
 /// Give the program a console when a terminal started it.
 ///

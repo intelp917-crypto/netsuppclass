@@ -27,6 +27,7 @@ const KIND_LESSON_RESULT: u8 = 28;
 const KIND_ASSIGNMENT: u8 = 29;
 const KIND_ASSIGNMENT_RESULT: u8 = 30;
 const KIND_INVENTORY: u8 = 31;
+const KIND_SCREEN: u8 = 32;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -94,6 +95,13 @@ pub enum Message {
     /// The size is fixed by width × height × 3, so the message needs no extra
     /// length field and a frame that disagrees with itself is refused.
     Thumbnail {
+        width: u16,
+        height: u16,
+        rgb: Vec<u8>,
+    },
+    /// The teacher's screen, in the other direction from [`Self::Thumbnail`].
+    /// A zero width is the end of the share, not a black picture.
+    Screen {
         width: u16,
         height: u16,
         rgb: Vec<u8>,
@@ -220,6 +228,12 @@ impl Message {
             }
             Message::Thumbnail { width, height, rgb } => {
                 out.push(KIND_THUMBNAIL);
+                out.extend_from_slice(&width.to_be_bytes());
+                out.extend_from_slice(&height.to_be_bytes());
+                out.extend_from_slice(rgb);
+            }
+            Message::Screen { width, height, rgb } => {
+                out.push(KIND_SCREEN);
                 out.extend_from_slice(&width.to_be_bytes());
                 out.extend_from_slice(&height.to_be_bytes());
                 out.extend_from_slice(rgb);
@@ -381,6 +395,21 @@ impl Message {
                     .to_vec();
                 at = end;
                 Message::Thumbnail { width, height, rgb }
+            }
+            KIND_SCREEN => {
+                let width = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let height = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                let expected = usize::from(width) * usize::from(height) * 3;
+                if expected > MAX_THUMBNAIL {
+                    return Err(ProtocolError::Message("the screen frame is out of range"));
+                }
+                let end = at + expected;
+                let rgb = rest
+                    .get(at..end)
+                    .ok_or(ProtocolError::Message("the screen frame is shorter than it says"))?
+                    .to_vec();
+                at = end;
+                Message::Screen { width, height, rgb }
             }
             KIND_COMMAND => Message::Command {
                 id: number(rest, &mut at)?,

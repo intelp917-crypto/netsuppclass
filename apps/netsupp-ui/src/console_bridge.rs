@@ -110,6 +110,15 @@ pub struct DeviceView {
 pub struct ConsoleView {
     class_code: String,
     devices: Vec<DeviceView>,
+    /// The teacher's screen share, as the button and the status line show it.
+    screen: ScreenView,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScreenView {
+    sharing: bool,
+    frames: u64,
+    devices: u64,
 }
 
 /// Start the teacher's console for this computer, or return the one already
@@ -211,9 +220,15 @@ pub fn console_state() -> Result<ConsoleView, String> {
     // A device that came online after the share started is caught up here, on
     // the same poll that draws the wall; the share lasts until it is stopped.
     crate::broadcast::catch_up(&handle);
+    let screen = netsupp_classroom::screen::stats();
     Ok(ConsoleView {
         class_code: handle.class_code.clone(),
         devices,
+        screen: ScreenView {
+            sharing: screen.sharing,
+            frames: screen.frames,
+            devices: screen.devices,
+        },
     })
 }
 
@@ -335,6 +350,51 @@ pub fn pdf_to_online(path: String, page: u32, locked: bool) -> Result<usize, Str
 #[tauri::command]
 pub fn pdf_stop() -> Result<usize, String> {
     with_console(crate::broadcast::stop)
+}
+
+/// Share this computer's screen with the whole class. A device that joins
+/// after the share started is in the queue table, so the next frame (about a
+/// second later) is already on its way. `on = false` ends the share and
+/// closes the students' viewers.
+#[tauri::command]
+pub fn screen_share(on: bool) -> Result<ScreenView, String> {
+    with_console(|handle| {
+        if on {
+            netsupp_classroom::screen::start(handle)?;
+        } else {
+            netsupp_classroom::screen::stop(handle)?;
+        }
+        let stats = netsupp_classroom::screen::stats();
+        Ok(ScreenView {
+            sharing: stats.sharing,
+            frames: stats.frames,
+            devices: stats.devices,
+        })
+    })
+}
+
+/// One line in the console's own log, for the few events that are worth
+/// knowing when the window is being closed.
+pub(crate) fn note(text: &str) {
+    let dir = std::env::var("NETSUPP_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|_| std::env::current_dir().map(|cwd| cwd.join("netsupp-data")));
+    if let Ok(dir) = dir {
+        netsupp_classroom::console::log_line(&dir, text);
+    }
+}
+
+/// Close the class's views and files when the console quits, so a student's
+/// screen is not left holding a share that ended with the window.
+pub(crate) fn shutdown() {
+    let Ok(held) = lock_slot() else {
+        return;
+    };
+    let Some(handle) = held.as_ref() else {
+        return;
+    };
+    let _ = netsupp_classroom::screen::stop(handle);
+    let _ = crate::broadcast::stop(handle);
 }
 
 /// Send one file to every student that is online right now. Returns how

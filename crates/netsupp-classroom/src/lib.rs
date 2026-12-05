@@ -12,6 +12,7 @@ pub mod files;
 pub mod identity;
 pub mod state;
 pub mod transfer;
+pub mod screen;
 pub mod wire;
 
 pub use console::{ConsoleHandle, start};

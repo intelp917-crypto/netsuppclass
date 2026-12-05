@@ -2520,3 +2520,40 @@ html[dir="ltr"] .switch input:checked::after {
   .pdf-share { margin-inline-start: 0; }
   .pdf-reader { width: 96vw; height: 92vh; }
 }
+
+/* --- the teacher's screen share ------------------------------------- */
+
+.head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+
+.share-screen {
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.share-screen svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.share-screen[aria-pressed="true"] {
+  color: #fff;
+  background: var(--color-brand);
+  border-color: transparent;
+}
+
+.share-hint:empty {
+  display: none;
+}
+
+.share-hint {
+  margin: 2px 0 0;
+}

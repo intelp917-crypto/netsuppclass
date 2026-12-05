@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 143 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 152 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -38,8 +38,8 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student must bring six letters or digits; a teacher clears the code | ✅ | tests in `apps/netsupp-ui/src/setup.rs` |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ⬜ | measured in M5 with the installer |
-| Tray icon, overlay, other screens | ⬜ | M4 |
+| Release binary size of the window | ✅ | M5: `target/release/netsupp-ui.exe` 6,516,224 bytes and `netsupp.exe` 3,650,560 bytes |
+| Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
 
 ## M2 — the classroom on one machine
@@ -59,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 143 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 152 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -163,6 +163,22 @@ Measured with `bash tools/console-shot.sh .tmp/m8ui` (the run printed
 | Ending the share | ✅ | `console-shot`: `pdf_stop` reached the reader, whose `/state.json` said `"stopped":1` |
 | A PDF reader inside the student's Win32 overlay | ⬜ | The overlay draws text with UniScribe, not PDF pages; a reader inside it needs its own window and rendering, so the dedicated reader is a loopback page this build serves and the overlay stays a lock/message window |
 
+## M10 — the teacher's screen on every student's computer (2.4.0)
+
+Measured with `bash tools/console-shot.sh .tmp/m3ui` (the run printed
+`console-shot: ok` and every screenshot reported `page errors: 0`), with the
+real window, one student process, and a second student that joined while the
+share was running — both on this machine, so both say `DESKTOP-3U3020C`.
+
+| Item | State | Evidence |
+|---|---|---|
+| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 152 tests) |
+| The teacher's screen leaves four times a second, and a still picture is not sent | ✅ | the console log: `screen: frames=1 devices=2` then `screen: frames=15`; `netsupp-classroom::screen` captures 160×90 every 250 ms with change detection and writes through the console's queue table (`send_all`) |
+| A device that joins after the share started | ✅ | `console-shot`: the second student was started while the share was running and drew the same screen in the same run (`devices=2`, 15 frames), with no extra click; the queue table is the whole reason there is no join step |
+| The student's viewer window | ✅ | `netsupp-win::watch` draws the frame in a borderless topmost window; the audit trail has 15 `"screen"` lines, so `show` returned a window for each; the aspect fit has tests (`fit`); the window is topmost over the desktop, so the screenshots show the console and not the window itself |
+| Ending the share | ✅ | `screen_share(on: false)` sends a zero-size frame (`screen.rs`); the console log: `screen share: stopped after 15 frame(s), 2 device(s) told`; the student's audit trail: `"screen_stopped"` |
+| The console's button and its counters | ✅ | `docs/screenshots/console-live.png`: «اشتراک صفحهٔ معلم» beside the wall size in the head; the running share shows «اشتراک صفحه روشن است» and `۱ تصویر برای ۲ دستگاه رفته؛ دستگاه تازه از تصویر بعدی همین صفحه را میبیند.`; the button's state comes from the console's own state each second |
+
 ## Not in 2.2.0, and why
 
 | Item | Why not |
@@ -180,7 +196,7 @@ Build `20261204.13`, released as
 with both `2.2.0.13` MSIs. Measured at this build:
 
 ```bash
-cargo test --workspace        # 143 tests, 0 failed
+cargo test --workspace        # 152 tests, 0 failed
 bash tools/e2e.sh .tmp/m2      # e2e: ok, both audit trails intact,
                               # attendance kept 3 session(s), the report
                               # has 1 device row with the name

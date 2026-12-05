@@ -37,6 +37,9 @@ const elements = {
   consoleCode: $('#class-code-view'),
   onlineCount: $('#online-count'),
   devicesCount: $('#devices-count'),
+  shareScreen: $('#share-screen'),
+  shareScreenLabel: $('#share-screen-label'),
+  shareScreenStatus: $('#share-screen-status'),
   tableCount: $('#table-count'),
   reportDevices: $('#report-devices'),
   reportOnline: $('#report-online'),
@@ -492,11 +495,7 @@ function render(view) {
       draw(card.canvas, device);
       card.empty.hidden = true;
     }
-    card.commandLine.textContent = device.command
-      ? device.command.ok
-        ? `پاسخ: ${device.command.detail}`
-        : `خطا: ${device.command.detail}`
-      : '';
+    card.commandLine.textContent = commandLine(device.command);
     card.helpLine.hidden = !device.help;
     if (device.help) {
       card.helpLine.textContent = `درخواست کمک: ${device.help.text}`;
@@ -565,7 +564,21 @@ function render(view) {
   renderReports(view);
   renderRooms(view);
   applyFilters();
+  paintScreen(view.screen);
   if (state.drawer) updateDrawer(view);
+}
+
+/* A page share answers with `page=2 locked=0`; the card says that in Persian
+   instead of showing the small wire text, and anything else stays as it is. */
+function commandLine(command) {
+  if (!command) return '';
+  if (!command.ok) return `خطا: ${command.detail}`;
+  const page = /^page=(\d+) locked=([01])$/.exec(command.detail);
+  if (!page) return `پاسخ: ${command.detail}`;
+  const number = Number(page[1]).toLocaleString('fa-IR');
+  return page[2] === '1'
+    ? `PDF — صفحهٔ ${number}، اسکرول با معلم`
+    : `PDF — صفحهٔ ${number}، اسکرول آزاد`;
 }
 
 function addTag(parent, text, kind) {
@@ -1028,6 +1041,42 @@ elements.onlineFilter.addEventListener('click', () => {
 elements.roomFilter.addEventListener('change', () => {
   state.roomFilter = elements.roomFilter.value;
   applyFilters();
+});
+
+/* --- the teacher's screen, shared with the whole class --------------- */
+
+function paintScreen(screen) {
+  if (!screen) return;
+  const devices = Number(screen.devices || 0);
+  const frames = Number(screen.frames || 0);
+  elements.shareScreen.setAttribute('aria-pressed', String(Boolean(screen.sharing)));
+  elements.shareScreen.classList.toggle('active', Boolean(screen.sharing));
+  elements.shareScreenLabel.textContent = screen.sharing
+    ? 'اشتراک صفحه روشن است'
+    : 'اشتراک صفحهٔ معلم';
+  if (screen.sharing) {
+    elements.shareScreenStatus.textContent = `${frames.toLocaleString('fa-IR')} تصویر برای ${devices.toLocaleString('fa-IR')} دستگاه رفته؛ دستگاه تازه از تصویر بعدی همین صفحه را می‌بیند.`;
+  } else if (frames > 0 || devices > 0) {
+    elements.shareScreenStatus.textContent = `اشتراک تمام شد؛ ${devices.toLocaleString('fa-IR')} دستگاه خبردار شد.`;
+  } else {
+    elements.shareScreenStatus.textContent = '';
+  }
+}
+
+elements.shareScreen.addEventListener('click', async () => {
+  const invoke = tauriInvoke();
+  if (!invoke) {
+    elements.shareScreenStatus.textContent = 'این دکمه در برنامهٔ ویندوز کار می‌کند؛ مرورگر صفحهٔ این رایانه را نمی‌بیند.';
+    return;
+  }
+  const on = elements.shareScreen.getAttribute('aria-pressed') !== 'true';
+  elements.shareScreen.disabled = true;
+  try {
+    paintScreen(await invoke('screen_share', { on }));
+  } catch (error) {
+    elements.shareScreenStatus.textContent = `اشتراک نشد: ${error}`;
+  }
+  elements.shareScreen.disabled = false;
 });
 for (const button of document.querySelectorAll('[data-layout]')) {
   button.addEventListener('click', () => setLayout(button.dataset.layout));

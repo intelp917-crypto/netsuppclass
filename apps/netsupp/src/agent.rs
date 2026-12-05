@@ -455,6 +455,36 @@ fn session(
                         }
                     }
                 }
+                Message::Screen {
+                    width,
+                    height,
+                    rgb,
+                } => {
+                    // The teacher's screen: a window of its own, and an empty
+                    // frame is the end of the share.
+                    if width == 0 || height == 0 {
+                        netsupp_win::watch::hide();
+                        audit_event(audit, "student", "screen_stopped", "");
+                    } else {
+                        match netsupp_win::watch::show(width, height, &rgb) {
+                            Ok(()) => audit_event(
+                                audit,
+                                "student",
+                                "screen",
+                                &format!("width={width} height={height}"),
+                            ),
+                            Err(err) => {
+                                warn!(%err, "the teacher's screen could not be shown");
+                                audit_event(
+                                    audit,
+                                    "student",
+                                    "screen_refused",
+                                    &format!("{err}"),
+                                );
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }

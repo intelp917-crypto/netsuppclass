@@ -66,7 +66,7 @@ fn main() {
     std::fs::create_dir_all(data_dir()).ok();
     // A script or the tray can stop exactly this window, not a guessed id.
     let _ = std::fs::write(data_dir().join("ui.pid"), std::process::id().to_string());
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             read_setup,
             save_setup,
@@ -80,6 +80,7 @@ fn main() {
             console_bridge::file_facts,
             console_bridge::pdf_to_online,
             console_bridge::pdf_stop,
+            console_bridge::screen_share,
             technician::technician_state
         ])
         .on_page_load(move |_webview, _payload| {
@@ -88,8 +89,25 @@ fn main() {
                 started.elapsed().as_millis()
             ));
         })
-        .run(tauri::generate_context!())
+        .on_window_event(|_window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                console_bridge::note("the window was asked to close");
+            }
+        })
+        .build(tauri::generate_context!())
         .expect("the NetSupp window did not start");
+    // A share ends with the window: a student's viewer is closed by the same
+    // empty frame a stop sends, not left holding a class that is gone.
+    app.run(|_app, event| match event {
+        tauri::RunEvent::ExitRequested { .. } => {
+            console_bridge::note("the event loop was asked to exit");
+        }
+        tauri::RunEvent::Exit => {
+            console_bridge::note("the event loop exited");
+            console_bridge::shutdown();
+        }
+        _ => {}
+    });
 }
 
 fn log_line(text: &str) {

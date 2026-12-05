@@ -64,6 +64,32 @@ fn audit_event(audit: Option<&Audit>, actor: &str, action: &str, detail: &str) {
 }
 
 impl ConsoleHandle {
+    /// Where this console keeps its logs and the files a student received.
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    /// The one queue table. The teacher's screen share writes to the whole
+    /// class through it; a student that connects afterwards is in this table
+    /// before the next frame, so a late device is never left out.
+    pub fn senders(&self) -> Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> {
+        Arc::clone(&self.senders)
+    }
+
+    /// Send one message to every connected student.
+    pub fn send_all(&self, message: Message) -> usize {
+        let Ok(senders) = self.senders.lock() else {
+            return 0;
+        };
+        let mut sent = 0;
+        for sender in senders.values() {
+            if sender.send(message.clone()).is_ok() {
+                sent += 1;
+            }
+        }
+        sent
+    }
+
     /// Send one command to one connected student. The answer arrives later,
     /// on the session's read loop, and lands in the state as [`CommandView`].
     pub fn send_command(&self, device: &str, kind: &str, text: &str) -> anyhow::Result<()> {

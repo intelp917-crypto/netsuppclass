@@ -159,10 +159,8 @@
       </div>
 
       <p class="honest">
-        این نسخه کاملاً در user mode کار می‌کند: کشف و ثبت‌نام، موجودی دستگاه،
-        دیوار تصویر، فرمان، فایل، درس، تکلیف و گزارش. هیچ درایور کرنلی،
-        Test Signing یا دسترسی SYSTEM نصب نمی‌کند. محدودیت‌ها در
-        <span class="ltr">docs/STATUS.md</span> نوشته شده‌اند.
+        یک برنامه برای کلاس: دستگاه‌ها، دیوار تصویر، اشتراک صفحه، فرمان، فایل،
+        PDF، درس، تکلیف و گزارش.
       </p>
     </main>
 
@@ -191,7 +189,7 @@
         <div>
           <span class="eyebrow">کنسول تکنسین</span>
           <h2 class="display small">این رایانه چه وضعی دارد؟</h2>
-          <p class="lede">همهٔ این فایل‌ها و اعداد از همین رایانه خوانده می‌شوند؛ بدون درایور و بدون دسترسی SYSTEM.</p>
+          <p class="lede">نام، سیستم‌عامل، شبکه، باتری و مسیر دادهٔ همین دستگاه.</p>
         </div>
         <div class="actions">
           <button class="button quiet" id="tech-refresh" type="button">تازه‌سازی</button>
@@ -298,10 +296,16 @@
                 <h3 class="page-title">کلاس زنده</h3>
                 <p class="hint">دیوار تصویر؛ روی هر کارت بزنید تا جزئیات و ابزار آن باز شود.</p>
               </div>
-              <div class="layout-picker" role="group" aria-label="بزرگی دیوار">
-                <button type="button" data-layout="8">۸</button>
-                <button type="button" data-layout="12" class="active">۱۲</button>
-                <button type="button" data-layout="16">۱۶</button>
+              <div class="head-actions">
+                <button class="button quiet small share-screen" id="share-screen" type="button" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M9 20h6"/><path d="M12 16v4"/></svg>
+                  <span id="share-screen-label">اشتراک صفحهٔ معلم</span>
+                </button>
+                <div class="layout-picker" role="group" aria-label="بزرگی دیوار">
+                  <button type="button" data-layout="8">۸</button>
+                  <button type="button" data-layout="12" class="active">۱۲</button>
+                  <button type="button" data-layout="16">۱۶</button>
+                </div>
               </div>
             </div>
 
@@ -314,6 +318,7 @@
               </label>
               <span class="hint count-hint" id="devices-count">۰ دستگاه</span>
             </div>
+            <p class="help share-hint" id="share-screen-status" role="status"></p>
 
             <div class="empty-state" id="devices-empty">
               <svg viewBox="0 0 120 90" aria-hidden="true">
@@ -483,14 +488,14 @@
                 <tbody id="report-table"></tbody>
               </table>
             </div>
-            <p class="honest">خروجی CSV با <span class="ltr">netsupp attendance --csv</span> از همین رایانه ساخته می‌شود؛ این صفحه فقط خواندنِ همان اعداد است.</p>
+            <p class="honest">حضور ۲۴ ساعت گذشتهٔ همین کلاس؛ یک نگاه به هر دستگاه و هر نشست.</p>
           </section>
 
           <section class="workspace-page" id="page-manage" hidden>
             <div class="page-head">
               <div>
                 <h3 class="page-title">مدیریت کلاس</h3>
-                <p class="hint">چیدمان، اتاق‌ها و اطلاعات همین کلاس؛ بدون صفحهٔ ساختگی برای قابلیت‌های فازهای بعد.</p>
+                <p class="hint">چیدمان، اتاق‌ها و کد همین کلاس.</p>
               </div>
             </div>
             <div class="manage-grid">
@@ -513,24 +518,19 @@
                 <h3 class="card-title">کد کلاس</h3>
                 <p class="card-text">برای پیوستن دانش‌آموزها؛ در <span class="ltr">settings.json</span> ذخیره می‌شود.</p>
                 <div class="class-code-big ltr" id="manage-code">——</div>
-                <p class="help">این کد از همین کنسول خوانده می‌شود و جای دیگری منتشر نمی‌شود.</p>
+                <p class="help">برای پیوستن، همین کد را به دانش‌آموزها بدهید.</p>
               </section>
             </div>
           </section>
         </div>
       </div>
 
-      <p class="honest console-honest">
-        تصویر زنده فقط نمایش است و کنسول روی loopback گوش می‌دهد؛ سیاست کلاس
-        هنوز نیست. هر ادعای این پنجره یک تست، یک اجرای واقعی یا یک اسکرین‌شات
-        پشت آن دارد.
-      </p>
     </section>
 
     <footer class="foot">
       <span>نتساپ کلاس ۲.۴.۰</span>
       <span class="sep">•</span>
-      <span>رابط فارسی، راست به چپ</span>
+      <span>کلاس، دستگاه‌ها و محتوای یک درس</span>
       <span class="sep">•</span>
       <span>دانشگاه ملی مهارت، کرج</span>
     </footer>
@@ -569,7 +569,7 @@
         <button class="button quiet" id="drawer-message" type="button">پیام</button>
         <button class="button quiet" id="drawer-unlock" type="button">باز کردن</button>
       </div>
-      <p class="honest">قفل این نسخه یک پردهٔ تمام‌صفحه است، نه قفل کرنلی؛ با Task Manager دور زده می‌شود.</p>
+      <p class="honest">پردهٔ تمام‌صفحه؛ با یک کلیک یا Esc باز و بسته می‌شود.</p>
     </div>
   </dialog>
 

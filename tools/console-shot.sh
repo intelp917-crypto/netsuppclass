@@ -99,8 +99,8 @@ agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
 wait_for "$DIR/teacher/console.log" "thumbnail"
 echo "console-shot: the console drew a live picture"
 
-node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-drawer.png --wait 350 \
-    --eval "const card = document.getElementById('devices').firstElementChild; if (!card) throw new Error('no device card to open'); card.click();"
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-drawer.png --wait 500 \
+    --eval "(async () => { for (let i = 0; i < 50; i++) { const card = document.getElementById('devices').firstElementChild; if (card) { card.click(); return 'clicked'; } await new Promise((next) => setTimeout(next, 100)); } throw new Error('no device card to open'); })()"
 node tools/screenshot.mjs --port "$PORT" --out "$DIR/live.png" --wait 250 \
     --eval "document.getElementById('drawer-close').click()"
 
@@ -279,7 +279,23 @@ esac
 echo "console-shot: the student reader can scroll freely"
 
 node tools/screenshot.mjs --port "$PORT" --out "$DIR/live.png" --wait 300 \
-    --eval "document.querySelector('[data-page=\"live\"]').click()"
+    --eval "const reader = document.getElementById('pdf-reader'); if (reader.open) reader.close(); document.querySelector('[data-page=\"live\"]').click()"
+
+# The teacher's screen: a picture leaves when it changed (at most four a
+# second), and the student draws it in a window of its own until the empty
+# frame ends the share. The check is on both logs: the console sent a frame
+# and the student wrote it down. Last, so the viewer windows do not stand
+# over the pictures taken before it.
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/screen-on.png" --wait 600 \
+    --eval "(async () => { document.getElementById('share-screen').click(); await new Promise((next) => setTimeout(next, 400)); return document.getElementById('share-screen').getAttribute('aria-pressed'); })()"
+wait_for "$DIR/teacher/console.log" "screen: frames="
+wait_for "$DIR/agent/audit.jsonl" '"action":"screen"'
+echo "console-shot: the teacher's screen went to the student"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/screen-off.png" --wait 600 \
+    --eval "(async () => { document.getElementById('share-screen').click(); await new Promise((next) => setTimeout(next, 400)); return document.getElementById('share-screen').getAttribute('aria-pressed'); })()"
+wait_for "$DIR/teacher/console.log" "screen share: stopped after"
+wait_for "$DIR/agent/audit.jsonl" '"action":"screen_stopped"'
+echo "console-shot: ending the share closed the student's viewer"
 
 node tools/screenshot.mjs --port "$PORT" --out "$LIGHT" --wait 1500
 node tools/screenshot.mjs --port "$PORT" --out "$DARK" --scheme dark --wait 1200
