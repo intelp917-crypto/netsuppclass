@@ -169,13 +169,13 @@ would be worse than none.
 One WiX source, `packaging/netsupp.wxs`, builds the two MSIs from the same
 release binaries: one per user and one per machine. `tools/msi.sh` reads the
 version and the build count and stamps the fourth field of the MSI version,
-so two builds of 2.1.0 still upgrade each other:
+so two builds of 2.2.0 still upgrade each other:
 
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.1.0.12/NetSuppClassroom-2.1.0.12-perUser.msi
-# dist/2.1.0.12/NetSuppClassroom-2.1.0.12-perMachine.msi
+# dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi
+# dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perMachine.msi
 ```
 
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
@@ -183,7 +183,7 @@ per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.1.0.13 build, sees the product code change and the old files
+installs the 2.2.0.14 build, sees the product code change and the old files
 go, then uninstalls and checks that the files, the two shortcuts and the
 entry are gone. The per-machine MSI is built too, but installing it needs
 an administrator: the non-elevated attempt is refused with 1603, and the
@@ -199,7 +199,7 @@ administrator; this session does not elevate).
 
 ```text
 netsupp/
-├── Cargo.toml                    # the workspace, version 2.1.0
+├── Cargo.toml                    # the workspace, version 2.2.0
 ├── resources/
 │   ├── design-tokens.json       # the one source of colours, type, spacing
 │   └── netsupp.ico              # the icon of the window, shortcut and MSI
@@ -230,7 +230,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 122 tests, plus the 800-line guard
+cargo test --workspace         # 127 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -283,16 +283,18 @@ bash tools/msi-e2e.sh .tmp/msi
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair and policy are not here |
 | M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ✅ build `20261204.11`: 122 tests, `e2e.sh`, `console-shot.sh` and `msi-e2e.sh` green; [release `v2.0.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.0.0) shipped both `2.0.0.11` MSIs |
+| M8 | The assignment with a deadline (2.2.0) | ✅ `assignment_to_online` from the window; `console-shot`: the student saved `assignments/3-تکلیف ۴.txt` with `due_ms=…`, the console logged `ok=true`, and the card said `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`; [release `v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0) ships both `2.2.0.13` MSIs |
 | M7 | The attendance report for the institute (2.1.0) | ✅ `netsupp attendance --days N --csv <path>` writes the same rows the card shows; `report` tests: a comma or a quote is quoted, an open session counts to now, a backwards clock counts 0; e2e: `the report has 1 device row(s)` with the header, the name and the totals; [release `v2.1.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.1.0) ships both `2.1.0.12` MSIs |
 
-2.1.0 is the classroom on one Windows lab: the window, discovery and
+2.2.0 is the classroom on one Windows lab: the window, discovery and
 enrollment, the console with devices and the 1 fps picture, commands, files
-with a checked SHA-256, lessons, attendance in SQLite, the attendance report
-as a CSV for the institute, the audit trail on disk and the MSI installer.
+with a checked SHA-256, lessons, assignments with a deadline marked late or
+on time, attendance in SQLite, the attendance report as a CSV for the
+institute, the audit trail on disk and the MSI installer.
 Every claim in `docs/STATUS.md` has a test, a real run or a screenshot
 behind it.
 
-Not in 2.1.0, with the reason in `docs/STATUS.md`: per-program firewall,
+Not in 2.2.0, with the reason in `docs/STATUS.md`: per-program firewall,
 USB/Bluetooth policy, media capture, a full hardware input lock (needs a
 signed kernel driver, and this machine has no WDK), and a test across a real
 30-device LAN (one machine is available; the run is tested with two

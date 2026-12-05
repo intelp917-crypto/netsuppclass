@@ -55,6 +55,17 @@ pub struct LessonView {
     pub at_ms: i64,
 }
 
+/// The last assignment this device answered, its deadline, and whether it
+/// arrived in time. `ok` is empty while the assignment is on its way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignmentView {
+    pub title: String,
+    pub due_ms: u64,
+    pub ok: Option<bool>,
+    pub detail: String,
+    pub at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceView {
     pub id: String,
@@ -66,6 +77,7 @@ pub struct DeviceView {
     pub command: Option<CommandView>,
     pub help: Option<HelpView>,
     pub lesson: Option<LessonView>,
+    pub assignment: Option<AssignmentView>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +90,7 @@ struct DeviceEntry {
     command: Option<CommandView>,
     help: Option<HelpView>,
     lesson: Option<LessonView>,
+    assignment: Option<AssignmentView>,
 }
 
 #[derive(Debug, Default)]
@@ -102,6 +115,7 @@ impl ClassroomState {
             command: None,
             help: None,
             lesson: None,
+            assignment: None,
         });
         entry.name = name.to_string();
         entry.online = online;
@@ -182,6 +196,33 @@ impl ClassroomState {
 
     /// The student's answer to the lesson; the title the console sent is
     /// kept, because the answer only carries the id.
+    /// An assignment is on its way: the card shows its title and deadline
+    /// before the student has answered.
+    pub fn begin_assignment(&mut self, id: &str, title: &str, due_ms: u64, at_ms: i64) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.assignment = Some(AssignmentView {
+                title: title.to_string(),
+                due_ms,
+                ok: None,
+                detail: "sending".to_string(),
+                at_ms,
+            });
+        }
+    }
+
+    /// The student's answer: saved, and in time or late. The title and the
+    /// deadline the console sent are kept, because the answer carries only the
+    /// id and whether it was in time.
+    pub fn finish_assignment(&mut self, id: &str, ok: bool, detail: String, at_ms: i64) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            if let Some(assignment) = entry.assignment.as_mut() {
+                assignment.ok = Some(ok);
+                assignment.detail = detail;
+                assignment.at_ms = at_ms;
+            }
+        }
+    }
+
     pub fn finish_lesson(&mut self, id: &str, ok: bool, detail: String, at_ms: i64) {
         if let Some(entry) = self.devices.get_mut(id) {
             if let Some(lesson) = entry.lesson.as_mut() {
@@ -208,6 +249,7 @@ impl ClassroomState {
                 command: entry.command.clone(),
                 help: entry.help.clone(),
                 lesson: entry.lesson.clone(),
+                assignment: entry.assignment.clone(),
             })
             .collect();
         devices.sort_by(|left, right| {
@@ -340,6 +382,24 @@ mod tests {
         let lesson = state.snapshot()[0].lesson.clone().expect("a lesson");
         assert_eq!(lesson.title, "تمرین ۳");
         assert!(lesson.ok);
+    }
+
+    #[test]
+    fn an_assignment_answer_stays_with_its_device() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.begin_assignment("aa", "تکلیف ۴", 1_796_000_000_000, 8);
+        let assignment = state.snapshot()[0]
+            .assignment
+            .clone()
+            .expect("an assignment");
+        assert_eq!(assignment.due_ms, 1_796_000_000_000);
+        assert_eq!(assignment.ok, None);
+        state.finish_assignment("aa", false, "assignments/1-late.txt".to_string(), 9);
+        assert_eq!(
+            state.snapshot()[0].assignment.as_ref().unwrap().ok,
+            Some(false)
+        );
     }
 
     #[test]

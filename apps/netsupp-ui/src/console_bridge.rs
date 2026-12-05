@@ -58,6 +58,16 @@ pub struct LessonViewJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct AssignmentViewJson {
+    title: String,
+    due_ms: u64,
+    /// Empty while the assignment is on its way.
+    ok: Option<bool>,
+    detail: String,
+    at_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct AttendanceView {
     sessions: usize,
     minutes: i64,
@@ -77,6 +87,7 @@ pub struct DeviceView {
     command: Option<CommandViewJson>,
     help: Option<HelpViewJson>,
     lesson: Option<LessonViewJson>,
+    assignment: Option<AssignmentViewJson>,
     attendance: AttendanceView,
 }
 
@@ -159,6 +170,13 @@ pub fn console_state() -> Result<ConsoleView, String> {
                     detail: lesson.detail,
                     at_ms: lesson.at_ms,
                 }),
+                assignment: device.assignment.map(|assignment| AssignmentViewJson {
+                    title: assignment.title,
+                    due_ms: assignment.due_ms,
+                    ok: assignment.ok,
+                    detail: assignment.detail,
+                    at_ms: assignment.at_ms,
+                }),
                 attendance,
             }
         })
@@ -201,6 +219,17 @@ fn attendance(store: &netsupp_store::SqliteStore, device: &str) -> AttendanceVie
         sessions: sessions.len(),
         minutes: sessions.iter().map(|session| session.minutes(now)).sum(),
     }
+}
+
+/// Give one assignment, with its deadline in epoch milliseconds, to every
+/// student that is online right now.
+#[tauri::command]
+pub fn assignment_to_online(title: String, text: String, due_ms: u64) -> Result<usize, String> {
+    with_console(|handle| {
+        handle
+            .send_assignment_to_online(&title, &text, due_ms)
+            .map_err(|err| err.to_string())
+    })
 }
 
 /// Give one lesson to every student that is online right now. Returns how

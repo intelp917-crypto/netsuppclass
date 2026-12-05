@@ -24,6 +24,8 @@ const KIND_FILE_RESULT: u8 = 25;
 const KIND_ASK_HELP: u8 = 26;
 const KIND_LESSON: u8 = 27;
 const KIND_LESSON_RESULT: u8 = 28;
+const KIND_ASSIGNMENT: u8 = 29;
+const KIND_ASSIGNMENT_RESULT: u8 = 30;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -45,6 +47,10 @@ pub const MAX_DETAIL: usize = 255;
 /// can hold a few paragraphs instead of one line.
 pub const MAX_LESSON_TITLE: usize = 64;
 pub const MAX_LESSON_TEXT: usize = 1024;
+
+/// An assignment's title and body, and the deadline it carries in epoch ms.
+pub const MAX_ASSIGNMENT_TITLE: usize = 64;
+pub const MAX_ASSIGNMENT_TEXT: usize = 1024;
 
 /// One chunk stays well inside the 64 KiB frame body.
 pub const MAX_CHUNK: usize = 48 * 1024;
@@ -132,6 +138,21 @@ pub enum Message {
     /// What the student did with one lesson: saved under `lessons/`, or why
     /// it was refused.
     LessonResult {
+        id: u64,
+        ok: bool,
+        detail: String,
+    },
+    /// One assignment with its deadline in epoch milliseconds: the student
+    /// saves it anyway and says whether it was before the deadline.
+    Assignment {
+        id: u64,
+        title: String,
+        text: String,
+        due_ms: u64,
+    },
+    /// What the student did with one assignment: saved under
+    /// `assignments/`, and whether it arrived before its deadline.
+    AssignmentResult {
         id: u64,
         ok: bool,
         detail: String,
@@ -234,6 +255,24 @@ impl Message {
             }
             Message::LessonResult { id, ok, detail } => {
                 out.push(KIND_LESSON_RESULT);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.push(u8::from(*ok));
+                put_str(&mut out, detail);
+            }
+            Message::Assignment {
+                id,
+                title,
+                text,
+                due_ms,
+            } => {
+                out.push(KIND_ASSIGNMENT);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_str(&mut out, title);
+                put_str16(&mut out, text);
+                out.extend_from_slice(&due_ms.to_be_bytes());
+            }
+            Message::AssignmentResult { id, ok, detail } => {
+                out.push(KIND_ASSIGNMENT_RESULT);
                 out.extend_from_slice(&id.to_be_bytes());
                 out.push(u8::from(*ok));
                 put_str(&mut out, detail);
@@ -350,6 +389,17 @@ impl Message {
                 text: string16(rest, &mut at, MAX_LESSON_TEXT)?,
             },
             KIND_LESSON_RESULT => Message::LessonResult {
+                id: number(rest, &mut at)?,
+                ok: byte(rest, &mut at)? != 0,
+                detail: string(rest, &mut at, MAX_DETAIL)?,
+            },
+            KIND_ASSIGNMENT => Message::Assignment {
+                id: number(rest, &mut at)?,
+                title: string(rest, &mut at, MAX_ASSIGNMENT_TITLE)?,
+                text: string16(rest, &mut at, MAX_ASSIGNMENT_TEXT)?,
+                due_ms: number(rest, &mut at)?,
+            },
+            KIND_ASSIGNMENT_RESULT => Message::AssignmentResult {
                 id: number(rest, &mut at)?,
                 ok: byte(rest, &mut at)? != 0,
                 detail: string(rest, &mut at, MAX_DETAIL)?,
@@ -507,6 +557,17 @@ mod tests {
             id: 9,
             ok: true,
             detail: "lessons/9-تمرین ۳.txt".to_string(),
+        });
+        round_trip(Message::Assignment {
+            id: 10,
+            title: "تکلیف ۴".to_string(),
+            text: "این تکلیف تا پایان هفته فرصت دارد. ".repeat(10),
+            due_ms: 1_796_000_000_000,
+        });
+        round_trip(Message::AssignmentResult {
+            id: 10,
+            ok: false,
+            detail: "assignments/10-تکلیف ۴.txt (late)".to_string(),
         });
     }
 

@@ -20,7 +20,6 @@ use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
 use netsupp_protocol::Message;
-use netsupp_protocol::message::{MAX_LESSON_TEXT, MAX_LESSON_TITLE};
 use netsupp_store::{Attendance, DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
@@ -92,99 +91,9 @@ impl ConsoleHandle {
         );
         Ok(())
     }
-
-    /// Send one lesson to every student that is online right now. The
-    /// console keeps the title and fills in each answer as it arrives, so a
-    /// card can show the lesson before the student has saved it.
-    pub fn send_lesson_to_online(&self, title: &str, text: &str) -> anyhow::Result<usize> {
-        if title.trim().is_empty() {
-            anyhow::bail!("the lesson has no title");
-        }
-        if title.len() > MAX_LESSON_TITLE || text.len() > MAX_LESSON_TEXT {
-            anyhow::bail!("the lesson is longer than the wire allows");
-        }
-        let online: Vec<String> = lock(&self.state)
-            .snapshot()
-            .into_iter()
-            .filter(|device| device.online)
-            .map(|device| device.id)
-            .collect();
-        if online.is_empty() {
-            anyhow::bail!("no student is online");
-        }
-        let mut sent = 0;
-        for device in online {
-            let Ok(sender) = self.sender(&device) else {
-                continue;
-            };
-            let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
-            let lesson = Message::Lesson {
-                id,
-                title: title.to_string(),
-                text: text.to_string(),
-            };
-            if sender.send(lesson).is_err() {
-                continue;
-            }
-            sent += 1;
-            lock(&self.state).begin_lesson(&device, title, now_ms());
-            log_line(
-                &self.data_dir,
-                &format!("lesson sent device={device} id={id} title={title}"),
-            );
-            audit_event(
-                self.audit.as_ref(),
-                "teacher",
-                "lesson_sent",
-                &format!("device={device} id={id} title={title}"),
-            );
-        }
-        if sent == 0 {
-            anyhow::bail!("the lesson could not be sent to anyone");
-        }
-        Ok(sent)
-    }
-
-    /// Send one file to one connected student. The read runs on a thread of
-    /// its own, so a large file never freezes the window.
-    pub fn send_file_to(&self, device: &str, path: &Path) -> anyhow::Result<()> {
-        let sender = self.sender(device)?;
-        let state = Arc::clone(&self.state);
-        let audit = self.audit.clone();
-        let data_dir = self.data_dir.clone();
-        let device = device.to_string();
-        let path = path.to_path_buf();
-        std::thread::spawn(move || {
-            if let Err(err) = crate::transfer::send(&device, &path, &sender, &state, &data_dir) {
-                {
-                    let mut state = state
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    state.finish_transfer(&device, false, err.to_string());
-                }
-                log_line(&data_dir, &format!("file failed device={device} {err}"));
-                audit_event(
-                    audit.as_ref(),
-                    "teacher",
-                    "file_failed",
-                    &format!("device={device} {err}"),
-                );
-            }
-        });
-        Ok(())
-    }
-
-    fn sender(&self, device: &str) -> anyhow::Result<mpsc::Sender<Message>> {
-        let senders = self
-            .senders
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        senders
-            .get(device)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("this student is not connected"))
-    }
 }
+
+mod deliver;
 
 pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     std::fs::create_dir_all(&settings.data_dir)
@@ -635,6 +544,23 @@ fn read_session(
                         &format!("device={device} id={id} {detail}"),
                     );
                 }
+            }
+            Message::AssignmentResult { id, ok, detail } => {
+                lock(state).finish_assignment(key, ok, detail.clone(), now_ms());
+                log_line(
+                    data_dir,
+                    &format!("assignment result device={device} id={id} ok={ok} {detail}"),
+                );
+                audit_event(
+                    audit,
+                    "student",
+                    if ok {
+                        "assignment_saved"
+                    } else {
+                        "assignment_late"
+                    },
+                    &format!("device={device} id={id} {detail}"),
+                );
             }
             Message::LessonResult { id, ok, detail } => {
                 lock(state).finish_lesson(key, ok, detail.clone(), now_ms());

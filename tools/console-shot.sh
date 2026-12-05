@@ -143,6 +143,20 @@ if [ -z "$lesson_file" ] || ! grep -qF 'این درس با یک فرمان' "$le
 fi
 echo "console-shot: the student saved the lesson as $(basename "$lesson_file")"
 
+# One assignment with a deadline, through the same window command; the
+# check is on the file the student wrote and on the late/on-time answer.
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/assignment.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('assignment_to_online', { title: 'تکلیف ۴', text: 'این تکلیف تا پایان هفته فرستاده شد.', dueMs: Date.now() + 3600000 })"
+wait_for "$DIR/teacher/console.log" "assignment result device=$device"
+assignment_file=$(ls "$DIR/agent/assignments"/*.txt 2>/dev/null | head -1)
+if [ -z "$assignment_file" ] || ! grep -qF 'due_ms=' "$assignment_file"; then
+    echo "console-shot: FAILED: the student saved no assignment" >&2
+    ls -la "$DIR/agent/assignments" >&2 || true
+    cat "$DIR/agent/agent.log" >&2 || true
+    exit 1
+fi
+echo "console-shot: the student saved the assignment as $(basename "$assignment_file")"
+
 # The tray will queue a help request while the teacher is away; this puts
 # one in the same queue while the agent is stopped, then restarts it.
 ASK=./target/debug/examples/ask.exe

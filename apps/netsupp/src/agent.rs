@@ -9,7 +9,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use netsupp_audit::AuditFile;
@@ -373,6 +373,53 @@ fn session(
                         }
                     }
                 }
+                Message::Assignment {
+                    id,
+                    title,
+                    text,
+                    due_ms,
+                } => {
+                    let dir = settings.data_dir.join("assignments");
+                    match save_assignment(&dir, id, &title, &text, due_ms) {
+                        Ok(path) => {
+                            let late = now_ms() > due_ms as i64;
+                            info!(id, %title, %path, late, "assignment saved");
+                            audit_event(
+                                audit,
+                                "student",
+                                "assignment_saved",
+                                &format!("id={id} title={title} path={path} late={late}"),
+                            );
+                            if std::env::var_os(netsupp_win::overlay::NO_OVERLAY_ENV).is_none() {
+                                if let Err(err) = netsupp_win::overlay::show_message(&format!(
+                                    "تکلیف تازه: {title}\n\n{text}"
+                                )) {
+                                    warn!(%err, "the assignment window could not be shown");
+                                }
+                            }
+                            let detail = if late { format!("{path} (late)") } else { path };
+                            let _ = tx.send(Message::AssignmentResult {
+                                id,
+                                ok: !late,
+                                detail,
+                            });
+                        }
+                        Err(reason) => {
+                            warn!(id, %reason, "an assignment was refused");
+                            audit_event(
+                                audit,
+                                "student",
+                                "assignment_refused",
+                                &format!("id={id} {reason}"),
+                            );
+                            let _ = tx.send(Message::AssignmentResult {
+                                id,
+                                ok: false,
+                                detail: reason,
+                            });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -409,6 +456,31 @@ fn lesson_file_name(id: u64, title: &str) -> String {
 }
 
 /// Write the lesson under `lessons/`, with its title and text, and say where.
+/// Write the assignment with its deadline, so a student reading the file
+/// later still knows when it was due.
+fn save_assignment(
+    dir: &Path,
+    id: u64,
+    title: &str,
+    text: &str,
+    due_ms: u64,
+) -> Result<String, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|err| format!("the assignments folder could not be made: {err}"))?;
+    let name = lesson_file_name(id, title);
+    let body = format!("{title}\n\ndue_ms={due_ms}\n\n{text}\n");
+    std::fs::write(dir.join(&name), body)
+        .map_err(|err| format!("the assignment could not be written: {err}"))?;
+    Ok(format!("assignments/{name}"))
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 fn save_lesson(dir: &Path, id: u64, title: &str, text: &str) -> Result<String, String> {
     std::fs::create_dir_all(dir)
         .map_err(|err| format!("the lessons folder could not be made: {err}"))?;
@@ -507,6 +579,18 @@ mod tests {
         let saved = std::fs::read_to_string(dir.join("7-تمرین ۳.txt")).expect("the file");
         assert!(saved.starts_with("تمرین ۳\n\n"));
         assert!(saved.contains("دو جمله از درس."));
+    }
+
+    #[test]
+    fn an_assignment_is_saved_with_its_deadline() {
+        let dir = std::env::temp_dir().join(format!("netsupp-assignment-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = save_assignment(&dir, 4, "تکلیف ۴", "تا پایان هفته", 1_796_000_000_000)
+            .expect("an assignment");
+        let saved = std::fs::read_to_string(dir.join("4-تکلیف ۴.txt")).expect("the file");
+        assert!(saved.contains("due_ms=1796000000000"));
+        assert!(saved.contains("تا پایان هفته"));
+        assert_eq!(path, "assignments/4-تکلیف ۴.txt");
     }
 
     #[test]

@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 122 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 127 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -59,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 122 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 127 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -113,16 +113,16 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 
 | Item | State | Evidence |
 |---|---|---|
-| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.1.0.12/NetSuppClassroom-2.1.0.12-perUser.msi` (4,268,500 bytes) and `…-perMachine.msi` (4,272,128 bytes) |
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi` (4,276,692 bytes) and `…-perMachine.msi` (4,280,320 bytes) |
 | Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
 | Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
-| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.1.0.12`, and the run noted that this per-user product registered itself in `HKLM` |
+| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.2.0.13`, and the run noted that this per-user product registered itself in `HKLM` |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade | ✅ | installing `2.1.0.13` replaced the old product code, the entry says `2.1.0.13`, and the old files are gone |
+| Upgrade | ✅ | installing `2.2.0.14` replaced the old product code, the entry says `2.2.0.14`, and the old files are gone |
 | Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the two shortcuts and the uninstall entry |
 | Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,503,424 bytes; `netsupp.exe` 3,645,440 bytes (release build) |
+| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,516,224 bytes; `netsupp.exe` 3,650,560 bytes (release build) |
 
 ## M7 — the attendance report (2.1.0)
 
@@ -135,7 +135,17 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 | An open session is counted, not dropped | ✅ | `report` test: `left_ms` empty counts up to now; a clock that went backwards counts as 0 minutes |
 | The totals line names the window | ✅ | `netsupp attendance --days 7` prints `N device(s), N session(s), N minute(s) in the last N day(s)` |
 
-## Not in 2.1.0, and why
+## M8 — the assignment (2.2.0)
+
+| Item | State | Evidence |
+|---|---|---|
+| An assignment goes to every online student with a deadline | ✅ | `console-shot` invoked `assignment_to_online` with `dueMs: Date.now() + 3600000`, the console logged `assignment result … ok=true` |
+| The student saves it with its deadline | ✅ | the file `assignments/3-تکلیف ۴.txt` held the title, `due_ms=1796432626262` and the text |
+| A late one is saved and said to be late | ✅ | the student compares `now` with `due_ms` and answers `ok=false` with `(late)`; the card says **دیر رسید** |
+| The card shows the title, the deadline and the answer | ✅ | screenshot: `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`, 0 page errors |
+| A title cannot leave `assignments/` | ✅ | the same `lesson_file_name` rule as a lesson; the id in front keeps the name unique |
+
+## Not in 2.2.0, and why
 
 | Item | Why not |
 |---|---|
@@ -145,14 +155,14 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 | A full keyboard and mouse lock, hidden from Task Manager | Needs a signed kernel driver; this machine has no WDK, and an unsigned driver cannot be installed on a current Windows build |
 | A real 30-device LAN test | One machine is available; the run is tested with two processes on one machine and reported as that |
 
-## Release 2.1.0
+## Release 2.2.0
 
-Build `20261204.12`, released as
-[`v2.1.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.1.0)
-with both `2.1.0.12` MSIs. Measured at this build:
+Build `20261204.13`, released as
+[`v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0)
+with both `2.2.0.13` MSIs. Measured at this build:
 
 ```bash
-cargo test --workspace        # 125 tests, 0 failed
+cargo test --workspace        # 127 tests, 0 failed
 bash tools/e2e.sh .tmp/m2      # e2e: ok, both audit trails intact,
                               # attendance kept 3 session(s), the report
                               # has 1 device row with the name
@@ -160,11 +170,12 @@ bash tools/console-shot.sh     # real window + real agent, 0 page errors
 bash tools/msi-e2e.sh .tmp/msi # msi-e2e: ok
 ```
 
-What 2.1.0 is: the window, discovery and enrollment, the console with
+What 2.2.0 is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
-checked SHA-256, lessons saved under `lessons/`, the attendance sheet, the
-attendance report as a CSV for the institute, the audit trail on disk, and the
-MSI installer. What it is not is in the table
+checked SHA-256, lessons saved under `lessons/`, assignments with a deadline
+saved under `assignments/` and marked late or on time, the attendance sheet,
+the attendance report as a CSV for the institute, the audit trail on disk, and
+the MSI installer. What it is not is in the table
 above, with the reason, and no row is ✅ without a test, a run or a
 screenshot behind it.
 

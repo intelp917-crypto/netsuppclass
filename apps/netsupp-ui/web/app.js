@@ -40,6 +40,9 @@ const elements = {
   sendStatus: $('#send-status'),
   sendLesson: $('#send-lesson'),
   lessonStatus: $('#lesson-status'),
+  assignmentDue: $('#assignment-due'),
+  sendAssignment: $('#send-assignment'),
+  assignmentStatus: $('#assignment-status'),
 };
 
 const state = {
@@ -242,9 +245,22 @@ function createCard() {
   const lessonLine = document.createElement('p');
   lessonLine.className = 'device-lesson';
   lessonLine.hidden = true;
+  const assignmentLine = document.createElement('p');
+  assignmentLine.className = 'device-assignment';
+  assignmentLine.hidden = true;
   const attendanceLine = document.createElement('p');
   attendanceLine.className = 'device-attendance';
-  el.append(shot, meta, actions, commandLine, transfer, lessonLine, helpLine, attendanceLine);
+  el.append(
+    shot,
+    meta,
+    actions,
+    commandLine,
+    transfer,
+    lessonLine,
+    assignmentLine,
+    helpLine,
+    attendanceLine
+  );
   return {
     el,
     canvas,
@@ -261,6 +277,7 @@ function createCard() {
     transferText,
     helpLine,
     lessonLine,
+    assignmentLine,
     attendanceLine,
   };
 }
@@ -311,6 +328,21 @@ function render(view) {
     card.attendanceLine.textContent = device.attendance
       ? `حضور ۲۴ ساعت: ${device.attendance.sessions.toLocaleString('fa-IR')} نشست، ${device.attendance.minutes.toLocaleString('fa-IR')} دقیقه`
       : '';
+    const assignment = device.assignment;
+    card.assignmentLine.hidden = !assignment;
+    if (assignment) {
+      const due = new Intl.DateTimeFormat('fa-IR', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      }).format(new Date(Number(assignment.due_ms)));
+      let answer = 'در راه';
+      if (assignment.ok === true) {
+        answer = 'رسید';
+      } else if (assignment.ok === false) {
+        answer = `دیر رسید یا نشد: ${assignment.detail}`;
+      }
+      card.assignmentLine.textContent = `تکلیف «${assignment.title}» — مهلت ${due} — ${answer}`;
+    }
     card.lessonLine.hidden = !device.lesson;
     if (device.lesson) {
       card.lessonLine.textContent = device.lesson.ok
@@ -474,6 +506,35 @@ elements.sendLesson.addEventListener('click', async () => {
     await refresh();
   } catch (error) {
     elements.lessonStatus.textContent = `درس نرفت: ${error}`;
+  }
+});
+
+elements.sendAssignment.addEventListener('click', async () => {
+  const invoke = tauriInvoke();
+  if (!invoke) {
+    return;
+  }
+  const when = elements.assignmentDue.value;
+  const dueMs = when ? new Date(when).getTime() : NaN;
+  if (!Number.isFinite(dueMs)) {
+    elements.assignmentStatus.textContent = 'اول مهلت را انتخاب کنید.';
+    return;
+  }
+  const title = window.prompt('عنوان تکلیف:', '');
+  if (title === null) {
+    return;
+  }
+  const text = window.prompt('متن تکلیف:', '');
+  if (text === null) {
+    return;
+  }
+  elements.assignmentStatus.textContent = 'در حال فرستادن تکلیف…';
+  try {
+    const count = await invoke('assignment_to_online', { title, text, dueMs });
+    elements.assignmentStatus.textContent = `تکلیف به ${count.toLocaleString('fa-IR')} دستگاه رفت.`;
+    await refresh();
+  } catch (error) {
+    elements.assignmentStatus.textContent = `تکلیف نرفت: ${error}`;
   }
 });
 

@@ -68,6 +68,7 @@ fn main() {
             console_bridge::start_console,
             console_bridge::console_state,
             console_bridge::device_command,
+            console_bridge::assignment_to_online,
             console_bridge::lesson_to_online,
             console_bridge::send_file_to_online
         ])
