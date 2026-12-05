@@ -39,6 +39,21 @@ pub struct CommandView {
     pub at_ms: i64,
 }
 
+/// What the student's machine reported, without a keystroke in it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceInfoView {
+    pub hostname: String,
+    pub os: String,
+    pub ip: String,
+    pub user: String,
+    pub room: String,
+    pub battery_percent: Option<u8>,
+    pub wifi_ssid: Option<String>,
+    pub wifi_signal: Option<u8>,
+    pub usb_count: Option<u8>,
+    pub updated_ms: i64,
+}
+
 /// A request for help that arrived from a student.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpView {
@@ -78,6 +93,7 @@ pub struct DeviceView {
     pub help: Option<HelpView>,
     pub lesson: Option<LessonView>,
     pub assignment: Option<AssignmentView>,
+    pub info: Option<DeviceInfoView>,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +107,7 @@ struct DeviceEntry {
     help: Option<HelpView>,
     lesson: Option<LessonView>,
     assignment: Option<AssignmentView>,
+    info: Option<DeviceInfoView>,
 }
 
 #[derive(Debug, Default)]
@@ -116,6 +133,7 @@ impl ClassroomState {
             help: None,
             lesson: None,
             assignment: None,
+            info: None,
         });
         entry.name = name.to_string();
         entry.online = online;
@@ -172,6 +190,12 @@ impl ClassroomState {
     pub fn set_command(&mut self, id: &str, command: CommandView) {
         if let Some(entry) = self.devices.get_mut(id) {
             entry.command = Some(command);
+        }
+    }
+
+    pub fn set_info(&mut self, id: &str, info: DeviceInfoView) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.info = Some(info);
         }
     }
 
@@ -250,6 +274,7 @@ impl ClassroomState {
                 help: entry.help.clone(),
                 lesson: entry.lesson.clone(),
                 assignment: entry.assignment.clone(),
+                info: entry.info.clone(),
             })
             .collect();
         devices.sort_by(|left, right| {
@@ -399,6 +424,35 @@ mod tests {
         assert_eq!(
             state.snapshot()[0].assignment.as_ref().unwrap().ok,
             Some(false)
+        );
+    }
+
+    #[test]
+    fn an_inventory_stays_with_its_device() {
+        let mut state = ClassroomState::new();
+        state.upsert("aa", "الف", true, 1);
+        state.set_info(
+            "aa",
+            DeviceInfoView {
+                hostname: "PC-01".to_string(),
+                os: "Windows 11".to_string(),
+                ip: "192.168.1.20".to_string(),
+                user: "LAB\\student".to_string(),
+                room: "آزمایشگاه ۳".to_string(),
+                battery_percent: Some(80),
+                wifi_ssid: Some("NMS".to_string()),
+                wifi_signal: Some(70),
+                usb_count: Some(2),
+                updated_ms: 4,
+            },
+        );
+        assert_eq!(
+            state.snapshot()[0]
+                .info
+                .as_ref()
+                .expect("an inventory")
+                .room,
+            "آزمایشگاه ۳"
         );
     }
 

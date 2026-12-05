@@ -74,6 +74,20 @@ pub struct AttendanceView {
 }
 
 #[derive(Debug, Serialize)]
+pub struct InventoryView {
+    hostname: String,
+    os: String,
+    ip: String,
+    user: String,
+    room: String,
+    battery_percent: Option<u8>,
+    wifi_ssid: Option<String>,
+    wifi_signal: Option<u8>,
+    usb_count: Option<u8>,
+    updated_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceView {
     id: String,
     name: String,
@@ -89,6 +103,7 @@ pub struct DeviceView {
     lesson: Option<LessonViewJson>,
     assignment: Option<AssignmentViewJson>,
     attendance: AttendanceView,
+    info: Option<InventoryView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -178,9 +193,24 @@ pub fn console_state() -> Result<ConsoleView, String> {
                     at_ms: assignment.at_ms,
                 }),
                 attendance,
+                info: device.info.map(|info| InventoryView {
+                    hostname: info.hostname,
+                    os: info.os,
+                    ip: info.ip,
+                    user: info.user,
+                    room: info.room,
+                    battery_percent: info.battery_percent,
+                    wifi_ssid: info.wifi_ssid,
+                    wifi_signal: info.wifi_signal,
+                    usb_count: info.usb_count,
+                    updated_ms: info.updated_ms,
+                }),
             }
         })
         .collect();
+    // A device that came online after the share started is caught up here, on
+    // the same poll that draws the wall; the share lasts until it is stopped.
+    crate::broadcast::catch_up(&handle);
     Ok(ConsoleView {
         class_code: handle.class_code.clone(),
         devices,
@@ -241,6 +271,70 @@ pub fn lesson_to_online(title: String, text: String) -> Result<usize, String> {
             .send_lesson_to_online(&title, &text)
             .map_err(|err| err.to_string())
     })
+}
+
+/// One file the teacher chose in the console: the window shows its name and
+/// size instead of the path it came from.
+#[derive(Debug, Serialize)]
+pub struct FileFacts {
+    name: String,
+    size: u64,
+    pdf: bool,
+}
+
+/// Open the Windows file dialog and return what the teacher picked. `None`
+/// means the dialog was closed without a choice.
+#[tauri::command]
+pub fn pick_file() -> Option<String> {
+    netsupp_win::picker::pick_file("انتخاب فایل برای ارسال")
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+/// The name, size and kind of one file, so the drop zone can say what it is
+/// holding without trusting what a browser handed it.
+#[tauri::command]
+pub fn file_facts(path: String) -> Result<FileFacts, String> {
+    let path = std::path::PathBuf::from(&path);
+    let meta = std::fs::metadata(&path).map_err(|err| format!("این فایل خوانده نشد: {err}"))?;
+    if !meta.is_file() {
+        return Err("این مسیر یک فایل نیست.".to_string());
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let pdf = name.to_lowercase().ends_with(".pdf");
+    Ok(FileFacts {
+        name,
+        size: meta.len(),
+        pdf,
+    })
+}
+
+/// Give every online student the same page of a PDF they already received,
+/// and say whether their reader follows the teacher or scrolls freely.
+#[tauri::command]
+pub fn pdf_to_online(path: String, page: u32, locked: bool) -> Result<usize, String> {
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .and_then(|name| netsupp_classroom::files::safe_name(&name.to_string_lossy()))
+        .ok_or_else(|| "نام این فایل برای اشتراک درست نیست.".to_string())?;
+    let text = format!(
+        "page={};lock={};file={name}",
+        page.max(1),
+        if locked { 1 } else { 0 }
+    );
+    if text.len() > 255 {
+        return Err("نام این فایل برای اشتراک بلند است.".to_string());
+    }
+    let path = std::path::Path::new(&path);
+    with_console(|handle| crate::broadcast::share(handle, path, &name, page, locked))
+}
+
+/// End the running PDF share; a device that joins afterwards gets nothing.
+#[tauri::command]
+pub fn pdf_stop() -> Result<usize, String> {
+    with_console(crate::broadcast::stop)
 }
 
 /// Send one file to every student that is online right now. Returns how

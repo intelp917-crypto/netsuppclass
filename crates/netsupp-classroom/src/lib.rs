@@ -15,4 +15,6 @@ pub mod transfer;
 pub mod wire;
 
 pub use console::{ConsoleHandle, start};
-pub use state::{ClassroomState, CommandView, DeviceView, Thumbnail, Transfer, TransferState};
+pub use state::{
+    ClassroomState, CommandView, DeviceInfoView, DeviceView, Thumbnail, Transfer, TransferState,
+};

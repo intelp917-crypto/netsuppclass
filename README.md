@@ -230,7 +230,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 127 tests, plus the 800-line guard
+cargo test --workspace         # 143 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -285,6 +285,7 @@ bash tools/msi-e2e.sh .tmp/msi
 | M6 | End-to-end run, screenshots, release `2.0.0` | ✅ build `20261204.11`: 122 tests, `e2e.sh`, `console-shot.sh` and `msi-e2e.sh` green; [release `v2.0.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.0.0) shipped both `2.0.0.11` MSIs |
 | M8 | The assignment with a deadline (2.2.0) | ✅ `assignment_to_online` from the window; `console-shot`: the student saved `assignments/3-تکلیف ۴.txt` with `due_ms=…`, the console logged `ok=true`, and the card said `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`; [release `v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0) ships both `2.2.0.13` MSIs |
 | M7 | The attendance report for the institute (2.1.0) | ✅ `netsupp attendance --days N --csv <path>` writes the same rows the card shows; `report` tests: a comma or a quote is quoted, an open session counts to now, a backwards clock counts 0; e2e: `the report has 1 device row(s)` with the header, the name and the totals; [release `v2.1.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.1.0) ships both `2.1.0.12` MSIs |
+| M9 | Sharing a file by dialog or drop, and a PDF the class reads together (2.4.0) | 🟡 `pick_file` (the Windows dialog) and `send_file_to_online` measured byte for byte; a dedicated PDF reader in the console (`docs/screenshots/console-pdf.png`) and the student's own reader page (`docs/screenshots/reader.png`); `console-shot`: the student follows page 2 locked, scrolls freely after `lock=0`, a device that joined after the share got it with no click, and `pdf_stop` reached the reader; a drop with the mouse is not measured (the tools here cannot drop a file into the window) |
 
 2.2.0 is the classroom on one Windows lab: the window, discovery and
 enrollment, the console with devices and the 1 fps picture, commands, files

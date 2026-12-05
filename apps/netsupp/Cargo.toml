@@ -17,6 +17,7 @@ netsupp-crypto.workspace = true
 netsupp-discovery.workspace = true
 netsupp-store.workspace = true
 netsupp-classroom.workspace = true
+netsupp-inventory.workspace = true
 netsupp-audit.workspace = true
 netsupp-win.workspace = true
 anyhow.workspace = true

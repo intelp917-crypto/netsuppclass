@@ -1,0 +1,77 @@
+/* Layer 2 and 3 of the design system: semantic roles and component tokens.
+   Layer 1 is tokens.css, generated from resources/design-tokens.json. Nothing
+   here holds a colour of its own: every value is a token or a mix of tokens,
+   so a theme change stays in the token file and the light/dark pair. */
+
+:root {
+  /* Semantic: what a value means, not what it looks like. */
+  --color-canvas: var(--bg);
+  --color-surface: var(--surface);
+  --color-text: var(--ink);
+  --color-text-soft: var(--muted);
+  --color-stroke: var(--line);
+  --color-brand: var(--accent);
+  --color-on-brand: var(--on-accent);
+  --color-mark: var(--highlight);
+  --color-positive: var(--success);
+  --color-negative: var(--danger);
+  --color-field: var(--field);
+
+  --color-brand-deep: color-mix(in srgb, var(--accent) 74%, var(--ink));
+  --color-brand-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --color-brand-line: color-mix(in srgb, var(--accent) 32%, var(--line));
+  --color-mark-soft: color-mix(in srgb, var(--highlight) 12%, transparent);
+  --color-veil: color-mix(in srgb, var(--bg) 74%, transparent);
+  --color-glass: color-mix(in srgb, var(--surface) 76%, transparent);
+  --color-wash: color-mix(in srgb, var(--surface) 55%, transparent);
+  --color-ink-04: color-mix(in srgb, var(--ink) 4%, transparent);
+  --color-ink-08: color-mix(in srgb, var(--ink) 8%, transparent);
+  --color-ink-14: color-mix(in srgb, var(--ink) 14%, transparent);
+  --color-ink-24: color-mix(in srgb, var(--ink) 24%, transparent);
+
+  /* Component: one decision, reused by every screen. */
+  --page-max: 1180px;
+  --console-max: 1320px;
+  --gutter: clamp(16px, 4vw, 40px);
+
+  --radius-card: calc(var(--radius-m) + 8px);
+  --radius-field: calc(var(--radius-s) + 2px);
+  --radius-dialog: calc(var(--radius-m) + 12px);
+
+  --card-bg: var(--color-surface);
+  --card-border: color-mix(in srgb, var(--line) 82%, transparent);
+  --card-shadow: 0 1px 2px var(--color-ink-04),
+                 0 24px 48px -32px var(--color-ink-24);
+  --card-shadow-hover: 0 2px 4px var(--color-ink-04),
+                       0 32px 64px -28px var(--color-ink-24);
+
+  --button-bg: var(--color-brand);
+  --button-bg-hover: var(--color-brand-deep);
+  --button-text: var(--color-on-brand);
+  --button-shadow: 0 12px 24px -14px color-mix(in srgb, var(--accent) 70%, transparent);
+
+  --field-bg: var(--color-field);
+  --field-border: color-mix(in srgb, var(--line) 88%, transparent);
+
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  --focus-outline: 2px solid var(--accent);
+
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --duration-fast: var(--motion-fast);
+  --duration-normal: var(--motion-normal);
+
+  --topbar-height: 76px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --card-shadow: 0 1px 2px var(--color-ink-08),
+                   0 28px 56px -30px color-mix(in srgb, var(--bg) 70%, transparent);
+    --card-shadow-hover: 0 2px 6px var(--color-ink-14),
+                         0 36px 70px -28px color-mix(in srgb, var(--bg) 80%, transparent);
+    --button-shadow: 0 14px 28px -16px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}

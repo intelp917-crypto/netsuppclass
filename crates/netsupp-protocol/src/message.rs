@@ -26,6 +26,7 @@ const KIND_LESSON: u8 = 27;
 const KIND_LESSON_RESULT: u8 = 28;
 const KIND_ASSIGNMENT: u8 = 29;
 const KIND_ASSIGNMENT_RESULT: u8 = 30;
+const KIND_INVENTORY: u8 = 31;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -51,6 +52,14 @@ pub const MAX_LESSON_TEXT: usize = 1024;
 /// An assignment's title and body, and the deadline it carries in epoch ms.
 pub const MAX_ASSIGNMENT_TITLE: usize = 64;
 pub const MAX_ASSIGNMENT_TEXT: usize = 1024;
+
+/// The inventory fields are short labels, not documents.
+pub const MAX_INVENTORY_HOSTNAME: usize = 64;
+pub const MAX_INVENTORY_OS: usize = 64;
+pub const MAX_INVENTORY_IP: usize = 64;
+pub const MAX_INVENTORY_USER: usize = 64;
+pub const MAX_INVENTORY_ROOM: usize = 64;
+pub const MAX_INVENTORY_SSID: usize = 32;
 
 /// One chunk stays well inside the 64 KiB frame body.
 pub const MAX_CHUNK: usize = 48 * 1024;
@@ -156,6 +165,19 @@ pub enum Message {
         id: u64,
         ok: bool,
         detail: String,
+    },
+    /// What the student's machine reports about itself in user mode. The
+    /// console shows these facts; none of them is a keystroke or a page body.
+    Inventory {
+        hostname: String,
+        os: String,
+        ip: String,
+        user: String,
+        room: String,
+        battery_percent: Option<u8>,
+        wifi_ssid: Option<String>,
+        wifi_signal: Option<u8>,
+        usb_count: Option<u8>,
     },
 }
 
@@ -276,6 +298,28 @@ impl Message {
                 out.extend_from_slice(&id.to_be_bytes());
                 out.push(u8::from(*ok));
                 put_str(&mut out, detail);
+            }
+            Message::Inventory {
+                hostname,
+                os,
+                ip,
+                user,
+                room,
+                battery_percent,
+                wifi_ssid,
+                wifi_signal,
+                usb_count,
+            } => {
+                out.push(KIND_INVENTORY);
+                put_str(&mut out, hostname);
+                put_str(&mut out, os);
+                put_str(&mut out, ip);
+                put_str(&mut out, user);
+                put_str(&mut out, room);
+                out.push(battery_percent.unwrap_or(255));
+                put_str(&mut out, wifi_ssid.as_deref().unwrap_or(""));
+                out.push(wifi_signal.unwrap_or(0));
+                out.push(usb_count.unwrap_or(255));
             }
         }
         out
@@ -404,6 +448,28 @@ impl Message {
                 ok: byte(rest, &mut at)? != 0,
                 detail: string(rest, &mut at, MAX_DETAIL)?,
             },
+            KIND_INVENTORY => {
+                let hostname = string(rest, &mut at, MAX_INVENTORY_HOSTNAME)?;
+                let os = string(rest, &mut at, MAX_INVENTORY_OS)?;
+                let ip = string(rest, &mut at, MAX_INVENTORY_IP)?;
+                let user = string(rest, &mut at, MAX_INVENTORY_USER)?;
+                let room = string(rest, &mut at, MAX_INVENTORY_ROOM)?;
+                let battery = byte(rest, &mut at)?;
+                let wifi_ssid = string(rest, &mut at, MAX_INVENTORY_SSID)?;
+                let wifi_signal = byte(rest, &mut at)?;
+                let usb_count = byte(rest, &mut at)?;
+                Message::Inventory {
+                    hostname,
+                    os,
+                    ip,
+                    user,
+                    room,
+                    battery_percent: (battery <= 100).then_some(battery),
+                    wifi_ssid: (!wifi_ssid.is_empty()).then_some(wifi_ssid),
+                    wifi_signal: (wifi_signal > 0).then_some(wifi_signal),
+                    usb_count: (usb_count != 255).then_some(usb_count),
+                }
+            }
             _ => return Err(ProtocolError::Message("the message kind is unknown")),
         };
         if at != rest.len() {

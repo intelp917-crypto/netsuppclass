@@ -29,6 +29,7 @@ mod agent;
 mod incoming;
 mod logging;
 mod pid;
+mod reader;
 mod report;
 mod requests;
 

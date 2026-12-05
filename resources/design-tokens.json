@@ -1,24 +1,25 @@
 {
   "version": 1,
   "color": {
-    "bg": ["#FFFFFF", "#0B0F14"],
-    "surface": ["#F8FAFC", "#111827"],
-    "ink": ["#171717", "#E5E7EB"],
-    "muted": ["#4B5563", "#A3B3C9"],
-    "line": ["#E5E5E5", "#1F2937"],
-    "accent": ["#4338CA", "#A5B4FC"],
-    "on_accent": ["#FFFFFF", "#0B0F14"],
-    "success": ["#15803D", "#4ADE80"],
-    "danger": ["#B91C1C", "#F87171"],
-    "field": ["#FFFFFF", "#0F172A"]
+    "bg": ["#F7F5F1", "#090F0D"],
+    "surface": ["#FFFFFF", "#111A17"],
+    "ink": ["#13221D", "#E8EFEA"],
+    "muted": ["#55655E", "#9DB3A9"],
+    "line": ["#E4E0D7", "#22322C"],
+    "accent": ["#0E5B4C", "#62E0C2"],
+    "on_accent": ["#FFFFFF", "#04130F"],
+    "success": ["#137A4B", "#4ADE80"],
+    "danger": ["#B3261E", "#F2B8B5"],
+    "field": ["#FFFFFF", "#0E1714"],
+    "highlight": ["#A16207", "#EACB84"]
   },
   "font": {
     "family": "Vazirmatn",
-    "caption": 12.5,
-    "body": 13,
-    "title": 15,
-    "window": 20,
-    "display": 24
+    "caption": 13,
+    "body": 14,
+    "title": 16,
+    "window": 22,
+    "display": 32
   },
   "space": {
     "xs": 4,
@@ -26,19 +27,19 @@
     "m": 12,
     "l": 16,
     "xl": 24,
-    "xxl": 32
+    "xxl": 40
   },
   "radius": {
-    "s": 6,
-    "m": 10,
+    "s": 8,
+    "m": 14,
     "pill": 999
   },
   "size": {
-    "control": 36,
-    "touch": 44
+    "control": 44,
+    "touch": 48
   },
   "motion": {
-    "fast": 120,
-    "normal": 180
+    "fast": 140,
+    "normal": 220
   }
 }

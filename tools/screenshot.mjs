@@ -112,7 +112,15 @@ await new Promise((resolve) => setTimeout(resolve, wait));
 await capture(out);
 
 if (evaluate) {
-  await send('Runtime.evaluate', { expression: evaluate, awaitPromise: true });
+  const result = await send('Runtime.evaluate', { expression: evaluate, awaitPromise: true, returnByValue: true });
+  if (result.exceptionDetails) {
+    console.error(`eval failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
+    socket.close();
+    process.exit(1);
+  }
+  if (result.result && result.result.value !== undefined) {
+    console.log(`eval: ${JSON.stringify(result.result.value)}`);
+  }
   await new Promise((resolve) => setTimeout(resolve, wait));
   await capture(out2 || out);
 }

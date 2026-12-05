@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -64,6 +64,28 @@ impl SessionRecord {
         let left = self.left_ms.unwrap_or(now_ms).max(self.joined_ms);
         (left - self.joined_ms) / 60_000
     }
+}
+
+/// The machine facts a student's agent reported, kept apart from the device
+/// row so an offline device still has an inventory the console can show.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceInfoRecord {
+    pub device_id: String,
+    pub hostname: String,
+    pub os: String,
+    pub ip: String,
+    pub user: String,
+    pub room: String,
+    pub battery_percent: Option<u8>,
+    pub wifi_ssid: Option<String>,
+    pub wifi_signal: Option<u8>,
+    pub usb_count: Option<u8>,
+    pub updated_ms: i64,
+}
+
+pub trait DeviceDetails: Send + Sync {
+    fn upsert_info(&self, info: &DeviceInfoRecord) -> Result<(), StoreError>;
+    fn info(&self, device_id: &str) -> Result<Option<DeviceInfoRecord>, StoreError>;
 }
 
 pub trait Attendance: Send + Sync {
@@ -148,7 +170,20 @@ impl SqliteStore {
                 left_ms INTEGER
              );
              CREATE INDEX IF NOT EXISTS sessions_by_device
-                ON sessions (device_id, joined_ms);",
+                ON sessions (device_id, joined_ms);
+             CREATE TABLE IF NOT EXISTS device_info (
+                device_id TEXT PRIMARY KEY,
+                hostname TEXT NOT NULL,
+                os TEXT NOT NULL,
+                ip TEXT NOT NULL,
+                user TEXT NOT NULL,
+                room TEXT NOT NULL,
+                battery_percent INTEGER,
+                wifi_ssid TEXT,
+                wifi_signal INTEGER,
+                usb_count INTEGER,
+                updated_ms INTEGER NOT NULL
+             );",
         )?;
         // The schema version is checked, so a newer file is refused instead
         // of being read with the wrong shape.
@@ -269,6 +304,69 @@ impl Devices for SqliteStore {
     }
 }
 
+impl DeviceDetails for SqliteStore {
+    fn upsert_info(&self, info: &DeviceInfoRecord) -> Result<(), StoreError> {
+        let connection = self.connection(&info.device_id)?;
+        connection.execute(
+            "INSERT INTO device_info (
+                device_id, hostname, os, ip, user, room, battery_percent,
+                wifi_ssid, wifi_signal, usb_count, updated_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(device_id) DO UPDATE SET
+                hostname = excluded.hostname,
+                os = excluded.os,
+                ip = excluded.ip,
+                user = excluded.user,
+                room = excluded.room,
+                battery_percent = excluded.battery_percent,
+                wifi_ssid = excluded.wifi_ssid,
+                wifi_signal = excluded.wifi_signal,
+                usb_count = excluded.usb_count,
+                updated_ms = excluded.updated_ms",
+            (
+                &info.device_id,
+                &info.hostname,
+                &info.os,
+                &info.ip,
+                &info.user,
+                &info.room,
+                info.battery_percent.map(i64::from),
+                info.wifi_ssid.as_deref(),
+                info.wifi_signal.map(i64::from),
+                info.usb_count.map(i64::from),
+                info.updated_ms,
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn info(&self, device_id: &str) -> Result<Option<DeviceInfoRecord>, StoreError> {
+        let connection = self.connection(device_id)?;
+        let mut statement = connection.prepare(
+            "SELECT device_id, hostname, os, ip, user, room, battery_percent,
+                    wifi_ssid, wifi_signal, usb_count, updated_ms
+             FROM device_info WHERE device_id = ?1",
+        )?;
+        let mut rows = statement.query([device_id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(DeviceInfoRecord {
+                device_id: row.get(0)?,
+                hostname: row.get(1)?,
+                os: row.get(2)?,
+                ip: row.get(3)?,
+                user: row.get(4)?,
+                room: row.get(5)?,
+                battery_percent: row.get::<_, Option<i64>>(6)?.map(|value| value as u8),
+                wifi_ssid: row.get(7)?,
+                wifi_signal: row.get::<_, Option<i64>>(8)?.map(|value| value as u8),
+                usb_count: row.get::<_, Option<i64>>(9)?.map(|value| value as u8),
+                updated_ms: row.get(10)?,
+            })),
+            None => Ok(None),
+        }
+    }
+}
+
 impl Attendance for SqliteStore {
     fn open_session(&self, device_id: &str, name: &str, joined_ms: i64) -> Result<i64, StoreError> {
         let connection = self.connection(device_id)?;
@@ -384,6 +482,35 @@ mod tests {
                 .map(|d| d.last_seen_ms),
             Some(77)
         );
+    }
+
+    #[test]
+    fn a_device_inventory_survives_and_is_updated() {
+        let path = temp_path("inventory");
+        let store = SqliteStore::open(&path).expect("a writable folder");
+        let info = DeviceInfoRecord {
+            device_id: "ab".to_string(),
+            hostname: "PC-01".to_string(),
+            os: "Windows 11 build 26300".to_string(),
+            ip: "192.168.1.20".to_string(),
+            user: "LAB\\student".to_string(),
+            room: "آزمایشگاه ۳".to_string(),
+            battery_percent: Some(80),
+            wifi_ssid: Some("NMS".to_string()),
+            wifi_signal: Some(70),
+            usb_count: Some(2),
+            updated_ms: 5,
+        };
+        store.upsert_info(&info).expect("an inventory");
+        let mut newer = info.clone();
+        newer.battery_percent = Some(79);
+        newer.updated_ms = 9;
+        store.upsert_info(&newer).expect("an update");
+        let loaded = store.info("ab").expect("a readable file").expect("an inventory");
+        assert_eq!(loaded.battery_percent, Some(79));
+        assert_eq!(loaded.updated_ms, 9);
+        assert_eq!(loaded.room, "آزمایشگاه ۳");
+        assert_eq!(store.info("missing").expect("a readable file"), None);
     }
 
     #[test]

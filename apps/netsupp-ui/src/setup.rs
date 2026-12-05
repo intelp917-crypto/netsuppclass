@@ -11,17 +11,23 @@ pub const CODE_LEN: usize = 6;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SetupError {
-    #[error("the role must be teacher or student, not {0}")]
+    #[error("the role must be teacher, student or technician, not {0}")]
     Role(String),
     #[error("a student's class code is exactly six letters or digits")]
     Code,
 }
 
 /// Apply the first screen's choice to the settings of this computer.
-pub fn apply(settings: &mut Settings, role: &str, code: Option<&str>) -> Result<(), SetupError> {
+pub fn apply(
+    settings: &mut Settings,
+    role: &str,
+    code: Option<&str>,
+    room: Option<&str>,
+) -> Result<(), SetupError> {
     let role = match role {
         "teacher" => Role::Teacher,
         "student" => Role::Student,
+        "technician" => Role::Technician,
         other => return Err(SetupError::Role(other.to_string())),
     };
     if role == Role::Student {
@@ -33,6 +39,7 @@ pub fn apply(settings: &mut Settings, role: &str, code: Option<&str>) -> Result<
     } else {
         settings.class_code = None;
     }
+    settings.room = room.unwrap_or_default().trim().to_string();
     settings.role = Some(role);
     Ok(())
 }
@@ -55,9 +62,25 @@ mod tests {
     }
 
     #[test]
+    fn a_technician_needs_no_code() {
+        let mut settings = settings();
+        assert_eq!(apply(&mut settings, "technician", None, None), Ok(()));
+        assert_eq!(settings.role, Some(Role::Technician));
+        assert_eq!(settings.class_code, None);
+    }
+
+    #[test]
+    fn the_room_is_saved_and_trimmed() {
+        let mut settings = settings();
+        apply(&mut settings, "student", Some("ABC123"), Some("  آزمایشگاه ۳  "))
+            .expect("a valid room");
+        assert_eq!(settings.room, "آزمایشگاه ۳");
+    }
+
+    #[test]
     fn a_teacher_needs_no_code() {
         let mut settings = settings();
-        assert_eq!(apply(&mut settings, "teacher", None), Ok(()));
+        assert_eq!(apply(&mut settings, "teacher", None, None), Ok(()));
         assert_eq!(settings.role, Some(Role::Teacher));
         assert_eq!(settings.class_code, None);
     }
@@ -65,7 +88,7 @@ mod tests {
     #[test]
     fn a_student_keeps_the_code() {
         let mut settings = settings();
-        assert_eq!(apply(&mut settings, "student", Some("ABC123")), Ok(()));
+        assert_eq!(apply(&mut settings, "student", Some("ABC123"), None), Ok(()));
         assert_eq!(settings.role, Some(Role::Student));
         assert_eq!(settings.class_code.as_deref(), Some("ABC123"));
     }
@@ -73,8 +96,8 @@ mod tests {
     #[test]
     fn a_teacher_choice_clears_an_old_code() {
         let mut settings = settings();
-        apply(&mut settings, "student", Some("ABC123")).expect("a valid code");
-        apply(&mut settings, "teacher", None).expect("a teacher");
+        apply(&mut settings, "student", Some("ABC123"), None).expect("a valid code");
+        apply(&mut settings, "teacher", None, None).expect("a teacher");
         assert_eq!(settings.class_code, None);
     }
 
@@ -82,10 +105,13 @@ mod tests {
     fn a_short_code_is_refused() {
         let mut settings = settings();
         assert_eq!(
-            apply(&mut settings, "student", Some("ABC")),
+            apply(&mut settings, "student", Some("ABC"), None),
             Err(SetupError::Code)
         );
-        assert_eq!(apply(&mut settings, "student", None), Err(SetupError::Code));
+        assert_eq!(
+            apply(&mut settings, "student", None, None),
+            Err(SetupError::Code)
+        );
         assert_eq!(settings.role, None);
     }
 
@@ -93,7 +119,7 @@ mod tests {
     fn an_unknown_role_is_refused() {
         let mut settings = settings();
         assert_eq!(
-            apply(&mut settings, "admin", None),
+            apply(&mut settings, "admin", None, None),
             Err(SetupError::Role("admin".to_string()))
         );
         assert_eq!(settings.role, None);

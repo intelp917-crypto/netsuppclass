@@ -8,8 +8,10 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod broadcast;
 mod console_bridge;
 mod setup;
+mod technician;
 
 use std::path::PathBuf;
 
@@ -20,6 +22,7 @@ use serde::Serialize;
 struct SetupView {
     role: String,
     code: Option<String>,
+    room: String,
 }
 
 fn data_dir() -> PathBuf {
@@ -44,14 +47,16 @@ fn read_setup() -> Option<SetupView> {
     settings.role.map(|role| SetupView {
         role: role.as_str().to_string(),
         code: settings.class_code,
+        room: settings.room,
     })
 }
 
 #[tauri::command]
-fn save_setup(role: String, code: Option<String>) -> Result<(), String> {
+fn save_setup(role: String, code: Option<String>, room: Option<String>) -> Result<(), String> {
     let path = settings_path();
     let mut settings = load();
-    setup::apply(&mut settings, &role, code.as_deref()).map_err(|err| err.to_string())?;
+    setup::apply(&mut settings, &role, code.as_deref(), room.as_deref())
+        .map_err(|err| err.to_string())?;
     settings.save_to(&path).map_err(|err| err.to_string())?;
     Ok(())
 }
@@ -70,7 +75,12 @@ fn main() {
             console_bridge::device_command,
             console_bridge::assignment_to_online,
             console_bridge::lesson_to_online,
-            console_bridge::send_file_to_online
+            console_bridge::send_file_to_online,
+            console_bridge::pick_file,
+            console_bridge::file_facts,
+            console_bridge::pdf_to_online,
+            console_bridge::pdf_stop,
+            technician::technician_state
         ])
         .on_page_load(move |_webview, _payload| {
             log_line(&format!(
@@ -102,5 +112,6 @@ mod tests {
     fn the_role_words_are_the_ones_the_screen_sends() {
         assert_eq!(Role::Teacher.as_str(), "teacher");
         assert_eq!(Role::Student.as_str(), "student");
+        assert_eq!(Role::Technician.as_str(), "technician");
     }
 }

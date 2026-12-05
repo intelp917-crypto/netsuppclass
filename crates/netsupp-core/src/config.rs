@@ -16,6 +16,7 @@ use thiserror::Error;
 pub enum Role {
     Teacher,
     Student,
+    Technician,
 }
 
 impl Role {
@@ -23,6 +24,7 @@ impl Role {
         match self {
             Role::Teacher => "teacher",
             Role::Student => "student",
+            Role::Technician => "technician",
         }
     }
 
@@ -31,6 +33,7 @@ impl Role {
         match self {
             Role::Teacher => "معلم",
             Role::Student => "دانش‌آموز",
+            Role::Technician => "تکنسین",
         }
     }
 }
@@ -71,6 +74,8 @@ pub struct Settings {
     pub control_port: u16,
     pub http_port: u16,
     pub display_name: String,
+    /// The room or lab this computer belongs to; a plain label, optional.
+    pub room: String,
 }
 
 impl Default for Settings {
@@ -84,6 +89,7 @@ impl Default for Settings {
             control_port: DEFAULT_CONTROL_PORT,
             http_port: DEFAULT_HTTP_PORT,
             display_name: host_name(),
+            room: String::new(),
         }
     }
 }
@@ -189,5 +195,7 @@ mod tests {
         assert_eq!(Role::Teacher.fa(), "معلم");
         assert_eq!(Role::Student.as_str(), "student");
         assert_eq!(Role::Student.fa(), "دانش‌آموز");
+        assert_eq!(Role::Technician.as_str(), "technician");
+        assert_eq!(Role::Technician.fa(), "تکنسین");
     }
 }

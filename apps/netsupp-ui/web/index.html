@@ -4,124 +4,627 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>نتساپ کلاس — انتخاب نقش</title>
+  <title>نتساپ کلاس — کلاس هوشمند آزمایشگاه</title>
   <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app">
-    <header class="brand">
-      <img class="mark" src="logo.png" alt="نشان دانشگاه ملی مهارت">
-      <div class="brand-text">
-        <h1>نتساپ کلاس</h1>
-        <p>دانشگاه ملی مهارت — کرج (شهید بهشتی)</p>
+  <div class="ambient" aria-hidden="true">
+    <span class="ambient-orb one"></span>
+    <span class="ambient-orb two"></span>
+    <span class="ambient-grid"></span>
+  </div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark"><img src="logo.png" alt=""></span>
+        <span class="brand-copy">
+          <span class="brand-name">نتساپ کلاس</span>
+          <span class="brand-sub">دانشگاه ملی مهارت — کرج (شهید بهشتی)</span>
+        </span>
       </div>
-      <span class="build">نسخهٔ ۲.۲.۰</span>
+      <div class="topbar-side">
+        <span class="pill pill-quiet">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-3 8.4-7 9.5C8 19.4 5 15.4 5 11V6l7-3z"/></svg>
+          کلاس محلی
+        </span>
+        <span class="version">نسخهٔ ۲.۴.۰</span>
+      </div>
     </header>
 
-    <main class="sheet" id="setup">
-      <h2 class="title">این رایانه در کلاس چه نقشی دارد؟</h2>
-      <p class="hint">این انتخاب را یک‌بار انجام می‌دهید؛ از آن پس همین برنامه با همان نقش باز می‌شود.</p>
+    <main class="page" id="setup">
+      <section class="intro">
+        <span class="eyebrow">راه‌اندازی کلاس</span>
+        <h1 class="display">هر رایانه، یک نقش روشن.</h1>
+        <p class="lede">
+          این انتخاب یک‌بار انجام می‌شود و در همین رایانه می‌ماند. از آن پس
+          برنامه با همان نقش باز می‌شود؛ معلم کنسول کلاس را می‌بیند،
+          دانش‌آموز با کد کلاس می‌پیوندد و تکنسین وضعیت همین رایانه را می‌بیند.
+        </p>
+      </section>
 
       <div class="roles" role="radiogroup" aria-labelledby="roles-label" id="roles">
-        <span id="roles-label" hidden>نقش این رایانه</span>
+        <span id="roles-label" class="sr-only">نقش این رایانه</span>
 
         <label class="role" data-role="teacher">
           <input type="radio" name="role" value="teacher">
-          <span class="role-body">
-            <span class="role-title">این رایانه معلم است</span>
-            <span class="role-text">کنسول کلاس: فهرست دستگاه‌ها، تصویر زنده، کنترل، فایل، درس و سیاست کلاس.</span>
+          <span class="role-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 5h18v11H3z"/><path d="M8 20h8"/><path d="M12 16v4"/><path d="M10 9.5l4 2-4 2z"/></svg>
           </span>
-          <span class="role-check" aria-hidden="true"></span>
+          <span class="role-body">
+            <span class="role-kicker">برای معلم</span>
+            <span class="role-title">این رایانه معلم است</span>
+            <span class="role-text">کنسول کلاس: دیوار تصویر، دستگاه‌ها، فرمان، فایل، درس، تکلیف و گزارش.</span>
+            <span class="role-points">
+              <span>کلاس زنده</span>
+              <span>کد یکتا</span>
+            </span>
+          </span>
+          <span class="role-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </span>
         </label>
 
         <label class="role" data-role="student">
           <input type="radio" name="role" value="student">
-          <span class="role-body">
-            <span class="role-title">این رایانه دانش‌آموز است</span>
-            <span class="role-text">عامل دانش‌آموز در سینی سیستم؛ با کد کلاس به کلاس می‌پیوندد و دستورهای معلم را می‌گیرد.</span>
+          <span class="role-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M2 19h20"/><path d="M12 17v2"/></svg>
           </span>
-          <span class="role-check" aria-hidden="true"></span>
+          <span class="role-body">
+            <span class="role-kicker">برای دانش‌آموز</span>
+            <span class="role-title">این رایانه دانش‌آموز است</span>
+            <span class="role-text">عامل در سینی سیستم؛ با کد کلاس می‌پیوندد و پیام، فایل، درس و تکلیف را می‌گیرد.</span>
+            <span class="role-points">
+              <span>اتصال دوباره</span>
+              <span>موجودی دستگاه</span>
+            </span>
+          </span>
+          <span class="role-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </span>
+        </label>
+
+        <label class="role" data-role="technician">
+          <input type="radio" name="role" value="technician">
+          <span class="role-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5z"/><path d="M7 17l-2 2"/></svg>
+          </span>
+          <span class="role-body">
+            <span class="role-kicker">برای تکنسین</span>
+            <span class="role-title">این رایانه تکنسین است</span>
+            <span class="role-text">وضعیت همین رایانه: موجودی سخت‌افزار، نسخه، مسیر داده و سلامت زنجیرهٔ ممیزی.</span>
+            <span class="role-points">
+              <span>بدون کد کلاس</span>
+              <span>ابزار مدرسه در فاز ۷</span>
+            </span>
+          </span>
+          <span class="role-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </span>
         </label>
       </div>
 
-      <div class="code" id="code-panel" hidden>
-        <label class="field-label" for="class-code">کد کلاس</label>
-        <input
-          id="class-code"
-          class="field"
-          dir="ltr"
-          type="text"
-          inputmode="latin"
-          autocomplete="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          maxlength="6"
-          aria-describedby="code-help"
-          placeholder="------">
-        <p class="help" id="code-help">شش کاراکتر لاتین یا رقم؛ همان کدی که معلم روی داشبورد می‌بیند.</p>
+      <div class="setup-grid">
+        <section class="card code" id="code-panel" hidden>
+          <div class="card-head">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M7 8l-4 4 4 4"/><path d="M17 8l4 4-4 4"/><path d="M14 4l-4 16"/></svg>
+            </span>
+            <div>
+              <h2 class="card-title">کد کلاس را وارد کنید</h2>
+              <p class="card-text">شش کاراکتر لاتین یا رقم؛ همان کدی که معلم روی کنسول می‌بیند.</p>
+            </div>
+          </div>
+          <label class="field-label" for="class-code">کد کلاس</label>
+          <input
+            id="class-code"
+            class="field ltr code-input"
+            dir="ltr"
+            type="text"
+            inputmode="latin"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            maxlength="6"
+            aria-describedby="code-help"
+            placeholder="ABC123">
+          <p class="help" id="code-help">حروف بزرگ خودکار می‌شوند؛ فاصله‌ها حذف می‌شوند.</p>
+        </section>
+
+        <aside class="card promise">
+          <span class="card-icon mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.8L20 11l-5.6 2.2L12 19l-2.4-5.8L4 11l5.6-2.2L12 3z"/></svg>
+          </span>
+          <h2 class="card-title">همین رایانه، همین کلاس</h2>
+          <p class="card-text">
+            نقش و اتاق در <span class="ltr">settings.json</span> همین رایانه ذخیره
+            می‌شود؛ نه در حساب آنلاین و نه در مرورگر.
+          </p>
+          <label class="field-label" for="room">اتاق / آزمایشگاه (اختیاری)</label>
+          <input class="field" id="room" type="text" maxlength="64" placeholder="آزمایشگاه ۳">
+          <span class="pill pill-mark">بدون حساب کاربری</span>
+        </aside>
       </div>
 
       <p class="error" id="form-error" role="alert" hidden></p>
 
-      <div class="actions">
-        <button class="btn primary" id="continue" type="button" disabled>ادامه</button>
+      <div class="cta-row">
+        <button class="button" id="continue" type="button" disabled>
+          <span>ادامه</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+        </button>
+        <p class="hint">نقش را انتخاب کنید تا ادامه روشن شود.</p>
       </div>
 
-      <p class="honest">این گام فقط رابط کاربری است: ثبت‌نام کلاس، تصویر زنده و کنترل در M2 و M3 ساخته می‌شوند و تا آن روز این صفحه هیچ ادعایی دربارهٔ آن‌ها نمی‌کند.</p>
+      <p class="honest">
+        این نسخه کاملاً در user mode کار می‌کند: کشف و ثبت‌نام، موجودی دستگاه،
+        دیوار تصویر، فرمان، فایل، درس، تکلیف و گزارش. هیچ درایور کرنلی،
+        Test Signing یا دسترسی SYSTEM نصب نمی‌کند. محدودیت‌ها در
+        <span class="ltr">docs/STATUS.md</span> نوشته شده‌اند.
+      </p>
     </main>
 
-    <section class="sheet" id="done" hidden>
-      <h2 class="title" id="done-title">—</h2>
-      <p class="hint" id="done-text">—</p>
-      <dl class="summary">
-        <div><dt>نقش</dt><dd id="done-role">—</dd></div>
-        <div id="done-code-row"><dt>کد کلاس</dt><dd class="ltr" id="done-code">—</dd></div>
-      </dl>
-      <p class="honest" id="done-where">—</p>
-      <p class="honest" id="done-next">—</p>
-      <div class="actions">
-        <button class="btn" id="change" type="button">تغییر انتخاب</button>
+    <section class="page done-page" id="done" hidden>
+      <div class="card receipt">
+        <span class="card-icon mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 4h14v16l-7-4-7 4z"/><path d="M9 9h6"/></svg>
+        </span>
+        <span class="eyebrow">تنظیم شد</span>
+        <h2 class="display small" id="done-title">—</h2>
+        <p class="lede" id="done-text">—</p>
+        <dl class="summary">
+          <div><dt>نقش</dt><dd id="done-role">—</dd></div>
+          <div id="done-code-row"><dt>کد کلاس</dt><dd class="ltr" id="done-code">—</dd></div>
+        </dl>
+        <p class="note" id="done-where">—</p>
+        <p class="note" id="done-next">—</p>
+        <div class="actions">
+          <button class="button quiet" id="change" type="button">تغییر انتخاب</button>
+        </div>
       </div>
     </section>
 
-    <section class="console" id="console" hidden>
-      <div class="console-head">
+    <section class="page tech-page" id="technician" hidden>
+      <div class="tech-head">
         <div>
-          <h2 class="title">کنسول کلاس</h2>
-          <p class="hint">دستگاه‌هایی که به کلاس پیوسته‌اند؛ تصویر هر دستگاه یک بار در ثانیه تازه می‌شود.</p>
+          <span class="eyebrow">کنسول تکنسین</span>
+          <h2 class="display small">این رایانه چه وضعی دارد؟</h2>
+          <p class="lede">همهٔ این فایل‌ها و اعداد از همین رایانه خوانده می‌شوند؛ بدون درایور و بدون دسترسی SYSTEM.</p>
         </div>
-        <div class="code-badge">
-          <span>کد کلاس</span>
-          <strong class="ltr" id="class-code-view">——</strong>
+        <div class="actions">
+          <button class="button quiet" id="tech-refresh" type="button">تازه‌سازی</button>
+          <button class="button quiet" id="tech-copy" type="button">کپی مسیر داده</button>
+          <button class="button quiet" id="tech-change" type="button">تغییر نقش</button>
+        </div>
+      </div>
+      <p class="error" id="tech-error" role="alert" hidden></p>
+      <div class="tech-grid">
+        <section class="card tech-card">
+          <div class="card-head">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16v11H4z"/><path d="M9 20h6"/><path d="M12 16v4"/></svg>
+            </span>
+            <div><h3 class="card-title">این دستگاه</h3><p class="card-text">نام، سیستم‌عامل و شبکهٔ محلی.</p></div>
+          </div>
+          <dl class="tech-facts" id="tech-device"></dl>
+        </section>
+        <section class="card tech-card">
+          <div class="card-head">
+            <span class="card-icon mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+            </span>
+            <div><h3 class="card-title">برنامه و داده</h3><p class="card-text">نسخه، مسیر داده و دستگاه‌های ثبت‌شده.</p></div>
+          </div>
+          <dl class="tech-facts" id="tech-app"></dl>
+        </section>
+        <section class="card tech-card">
+          <div class="card-head">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.4-3 8.4-7 9.5C8 19.4 5 15.4 5 11V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            </span>
+            <div><h3 class="card-title">ممیزی</h3><p class="card-text">زنجیرهٔ هش‌دار رویدادهای محلی.</p></div>
+          </div>
+          <dl class="tech-facts" id="tech-audit"></dl>
+        </section>
+      </div>
+      <p class="honest">
+        این کنسول تکنسین فقط همین رایانه را می‌بیند. مانیتور مدرسه، چند کلاس و
+        ابزار سرویس/رجیستری در فاز ۷ می‌آیند و تا آن روز هیچ دکمه‌ای برای آن‌ها
+        ساخته نمی‌شود. برای تغییر نقش، «تغییر انتخاب» را از صفحهٔ تنظیمات
+        همین برنامه بزنید.
+      </p>
+    </section>
+
+    <section class="console-shell" id="console" hidden>
+      <div class="console-head">
+        <div class="console-heading">
+          <span class="card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 5h18v12H3z"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          </span>
+          <div>
+            <h2 class="title">کنسول کلاس</h2>
+            <p class="hint" id="console-subtitle">هر دستگاه، هر ثانیه تازه می‌شود.</p>
+          </div>
+        </div>
+        <div class="console-head-tools">
+          <label class="search-box" for="device-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+            <input id="device-search" type="search" placeholder="جستجوی نام، کاربر، IP یا اتاق…" autocomplete="off">
+          </label>
+          <div class="stat">
+            <span>آنلاین</span>
+            <strong id="online-count">۰</strong>
+          </div>
         </div>
       </div>
 
-      <div class="console-tools">
-        <label class="field-label" for="file-path">مسیر فایل روی این رایانه</label>
-        <input class="field" id="file-path" dir="ltr" type="text" placeholder="C:/...">
-        <button class="btn" id="send-file" type="button">ارسال به دستگاه‌های آنلاین</button>
-        <p class="help" id="send-status" role="status"></p>
-        <button class="btn" id="send-lesson" type="button">درس به دستگاه‌های آنلاین</button>
-        <p class="help" id="lesson-status" role="status"></p>
-        <label class="field-label" for="assignment-due">مهلت تکلیف</label>
-        <input class="field" id="assignment-due" type="datetime-local">
-        <button class="btn" id="send-assignment" type="button">تکلیف به دستگاه‌های آنلاین</button>
-        <p class="help" id="assignment-status" role="status"></p>
+      <div class="workspace">
+        <aside class="rail">
+          <nav class="rail-nav" aria-label="بخش‌های کنسول">
+            <button class="rail-item active" type="button" data-page="live" aria-current="page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/></svg>
+              <span>کلاس زنده</span>
+            </button>
+            <button class="rail-item" type="button" data-page="devices">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+              <span>دستگاه‌ها</span>
+            </button>
+            <button class="rail-item" type="button" data-page="content">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+              <span>محتوا</span>
+            </button>
+            <button class="rail-item" type="button" data-page="reports">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V9"/><path d="M12 20V4"/><path d="M19 20v-7"/><path d="M3 20h18"/></svg>
+              <span>گزارش‌ها</span>
+            </button>
+            <button class="rail-item" type="button" data-page="manage">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20c0-4 3.5-6 7-6s7 2 7 6"/></svg>
+              <span>مدیریت</span>
+            </button>
+          </nav>
+          <div class="rail-card">
+            <span class="hint">کد کلاس</span>
+            <strong class="ltr" id="class-code-view">——</strong>
+            <span class="hint" id="rail-note">برای پیوستن، همین کد را بدهید.</span>
+          </div>
+        </aside>
+
+        <div class="workspace-main">
+          <section class="workspace-page" id="page-live">
+            <div class="page-head">
+              <div>
+                <h3 class="page-title">کلاس زنده</h3>
+                <p class="hint">دیوار تصویر؛ روی هر کارت بزنید تا جزئیات و ابزار آن باز شود.</p>
+              </div>
+              <div class="layout-picker" role="group" aria-label="بزرگی دیوار">
+                <button type="button" data-layout="8">۸</button>
+                <button type="button" data-layout="12" class="active">۱۲</button>
+                <button type="button" data-layout="16">۱۶</button>
+              </div>
+            </div>
+
+            <div class="filterbar">
+              <button class="filter-pill active" id="online-filter" type="button" aria-pressed="false">
+                <span class="dot"></span> فقط آنلاین
+              </button>
+              <label class="room-filter" for="room-filter">اتاق
+                <select id="room-filter"><option value="">همه</option></select>
+              </label>
+              <span class="hint count-hint" id="devices-count">۰ دستگاه</span>
+            </div>
+
+            <div class="empty-state" id="devices-empty">
+              <svg viewBox="0 0 120 90" aria-hidden="true">
+                <rect x="12" y="14" width="72" height="48" rx="8"/>
+                <path d="M34 74h28"/>
+                <path d="M48 62v12"/>
+                <rect x="78" y="42" width="30" height="32" rx="8" class="accent"/>
+                <path d="M87 56h12" class="accent-stroke"/>
+                <path d="M93 50v12" class="accent-stroke"/>
+              </svg>
+              <p id="empty-title">هنوز دستگاهی نپیوسته است.</p>
+              <span class="hint" id="empty-text">کد کلاس را به دانش‌آموزها بدهید؛ هر دستگاه با اولین اتصال اینجا ظاهر می‌شود.</span>
+            </div>
+
+            <div class="devices wall l12" id="devices"></div>
+          </section>
+
+          <section class="workspace-page" id="page-devices" hidden>
+            <div class="page-head">
+              <div>
+                <h3 class="page-title">دستگاه‌ها</h3>
+                <p class="hint">همهٔ دستگاه‌های ثبت‌شده، حتی آفلاین‌ها؛ جزئیات هرکدام در کشوی همان ردیف است.</p>
+              </div>
+              <span class="pill" id="table-count">۰ دستگاه</span>
+            </div>
+            <div class="table-card">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">دستگاه</th>
+                    <th scope="col">کاربر / IP</th>
+                    <th scope="col">اتاق</th>
+                    <th scope="col">وضعیت</th>
+                    <th scope="col">باتری / Wi‑Fi</th>
+                    <th scope="col">حضور ۲۴ ساعت</th>
+                    <th scope="col"><span class="sr-only">باز کردن</span></th>
+                  </tr>
+                </thead>
+                <tbody id="device-table"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="workspace-page" id="page-content" hidden>
+            <div class="page-head">
+              <div>
+                <h3 class="page-title">محتوا</h3>
+                <p class="hint">هر چیز این صفحه به دانش‌آموزان آنلاین می‌رسد و پاسخش روی کارت همان دستگاه می‌آید.</p>
+              </div>
+            </div>
+            <div class="content-grid">
+              <section class="card tool">
+                <div class="tool-head">
+                  <span class="tool-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 4h9l7 7v9H4z"/><path d="M13 4v7h7"/></svg>
+                  </span>
+                  <div><h3 class="tool-title">ارسال فایل</h3><p class="tool-text">انتخاب با پنجرهٔ ویندوز یا رها کردن روی کادر.</p></div>
+                </div>
+                <div class="dropzone" id="file-drop" role="button" tabindex="0" aria-label="انتخاب یا رها کردن فایل برای ارسال">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+                  <strong>فایل را اینجا رها کنید</strong>
+                  <span class="hint">یا همین کادر را بزنید تا پنجرهٔ انتخاب باز شود</span>
+                </div>
+                <div class="picked" id="file-picked" hidden>
+                  <span class="picked-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>
+                  </span>
+                  <div class="picked-body">
+                    <strong id="file-name">—</strong>
+                    <span class="hint" id="file-size">—</span>
+                  </div>
+                  <button class="icon-btn picked-remove" id="file-clear" type="button" aria-label="برداشتن فایل">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+                  </button>
+                </div>
+                <button class="button w-full" id="send-file" type="button" disabled>
+                  ارسال به آنلاین‌ها
+                </button>
+                <p class="help" id="send-status" role="status"></p>
+              </section>
+
+              <section class="card tool">
+                <div class="tool-head">
+                  <span class="tool-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+                  </span>
+                  <div><h3 class="tool-title">اشتراک PDF</h3><p class="tool-text">خوانندهٔ اختصاصی؛ با معلم یا اسکرول آزاد.</p></div>
+                </div>
+                <div class="dropzone" id="pdf-drop" role="button" tabindex="0" aria-label="انتخاب یا رها کردن PDF برای خواندن">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5"/></svg>
+                  <strong>PDF را اینجا رها کنید</strong>
+                  <span class="hint">یا برای انتخاب بزنید؛ در خواننده باز می‌شود</span>
+                </div>
+                <div class="picked" id="pdf-picked" hidden>
+                  <span class="picked-icon" aria-hidden="true">PDF</span>
+                  <div class="picked-body">
+                    <strong id="pdf-name">—</strong>
+                    <span class="hint" id="pdf-size">—</span>
+                  </div>
+                  <button class="icon-btn picked-remove" id="pdf-clear" type="button" aria-label="برداشتن PDF">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+                  </button>
+                </div>
+                <button class="button w-full" id="pdf-open" type="button" disabled>
+                  خواندن و اشتراک‌گذاری
+                </button>
+                <p class="help" id="pdf-status" role="status"></p>
+              </section>
+
+              <section class="card tool">
+                <div class="tool-head">
+                  <span class="tool-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+                  </span>
+                  <div><h3 class="tool-title">درس کلاس</h3><p class="tool-text">ذخیره در <span class="ltr">lessons/</span> شاگرد.</p></div>
+                </div>
+                <label class="field-label" for="lesson-title">عنوان درس</label>
+                <input class="field" id="lesson-title" type="text" placeholder="تمرین ۳">
+                <label class="field-label" for="lesson-text">متن درس</label>
+                <textarea class="field area" id="lesson-text" rows="3" placeholder="چند جمله برای کلاس…"></textarea>
+                <button class="button w-full" id="send-lesson" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg>
+                  ارسال درس
+                </button>
+                <p class="help" id="lesson-status" role="status"></p>
+              </section>
+
+              <section class="card tool">
+                <div class="tool-head">
+                  <span class="tool-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M8 4h12v16H4V8z"/><path d="M8 9h4"/><path d="M8 13h6"/><path d="M8 17h5"/></svg>
+                  </span>
+                  <div><h3 class="tool-title">تکلیف کلاس</h3><p class="tool-text">مهلت با تقویم شمسی روی کارت.</p></div>
+                </div>
+                <label class="field-label" for="assignment-title">عنوان تکلیف</label>
+                <input class="field" id="assignment-title" type="text" placeholder="تکلیف ۴">
+                <label class="field-label" for="assignment-text">متن تکلیف</label>
+                <textarea class="field area" id="assignment-text" rows="3" placeholder="شرح تکلیف…"></textarea>
+                <label class="field-label" for="assignment-due">مهلت تکلیف</label>
+                <input class="field ltr" id="assignment-due" type="datetime-local">
+                <button class="button w-full" id="send-assignment" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
+                  ارسال تکلیف
+                </button>
+                <p class="help" id="assignment-status" role="status"></p>
+              </section>
+            </div>
+          </section>
+
+          <section class="workspace-page" id="page-reports" hidden>
+            <div class="page-head">
+              <div>
+                <h3 class="page-title">گزارش پایه</h3>
+                <p class="hint">حضور ۲۴ ساعت، از همان جدول نشست‌هایی که CLI می‌خواند.</p>
+              </div>
+              <span class="pill" id="report-window">۲۴ ساعت</span>
+            </div>
+            <div class="stats-row">
+              <div class="card mini-stat"><span>دستگاه</span><strong id="report-devices">۰</strong></div>
+              <div class="card mini-stat"><span>آنلاین</span><strong id="report-online">۰</strong></div>
+              <div class="card mini-stat"><span>نشست</span><strong id="report-sessions">۰</strong></div>
+              <div class="card mini-stat"><span>دقیقه</span><strong id="report-minutes">۰</strong></div>
+            </div>
+            <div class="table-card">
+              <table class="data-table">
+                <thead><tr><th>دستگاه</th><th>اتاق</th><th>نشست</th><th>دقیقه</th><th>وضعیت</th></tr></thead>
+                <tbody id="report-table"></tbody>
+              </table>
+            </div>
+            <p class="honest">خروجی CSV با <span class="ltr">netsupp attendance --csv</span> از همین رایانه ساخته می‌شود؛ این صفحه فقط خواندنِ همان اعداد است.</p>
+          </section>
+
+          <section class="workspace-page" id="page-manage" hidden>
+            <div class="page-head">
+              <div>
+                <h3 class="page-title">مدیریت کلاس</h3>
+                <p class="hint">چیدمان، اتاق‌ها و اطلاعات همین کلاس؛ بدون صفحهٔ ساختگی برای قابلیت‌های فازهای بعد.</p>
+              </div>
+            </div>
+            <div class="manage-grid">
+              <section class="card">
+                <h3 class="card-title">چیدمان دیوار</h3>
+                <p class="card-text">برای کلاس ۸، ۱۲ یا ۱۶ نفره؛ روی همین رایانه ذخیره می‌شود.</p>
+                <div class="layout-picker wide" role="group" aria-label="چیدمان">
+                  <button type="button" data-layout="8">۸ دستگاه</button>
+                  <button type="button" data-layout="12" class="active">۱۲ دستگاه</button>
+                  <button type="button" data-layout="16">۱۶ دستگاه</button>
+                </div>
+                <p class="help">تعداد ستون‌ها با اندازهٔ پنجره تغییر می‌کند؛ خود دیوار همیشه زنده است.</p>
+              </section>
+              <section class="card">
+                <h3 class="card-title">اتاق‌های همین کلاس</h3>
+                <p class="card-text">از فیلد اتاقِ موجودی هر دستگاه ساخته می‌شود.</p>
+                <div class="room-groups" id="room-groups"><p class="help">هنوز اتاقی گزارش نشده است.</p></div>
+              </section>
+              <section class="card">
+                <h3 class="card-title">کد کلاس</h3>
+                <p class="card-text">برای پیوستن دانش‌آموزها؛ در <span class="ltr">settings.json</span> ذخیره می‌شود.</p>
+                <div class="class-code-big ltr" id="manage-code">——</div>
+                <p class="help">این کد از همین کنسول خوانده می‌شود و جای دیگری منتشر نمی‌شود.</p>
+              </section>
+            </div>
+          </section>
+        </div>
       </div>
 
-      <p class="empty" id="devices-empty">هنوز دستگاهی به کلاس نپیوسته است. کد بالا را به دانش‌آموزها بدهید.</p>
-      <div class="devices" id="devices"></div>
-
-      <p class="honest">تصویر زنده فقط نمایش است (۱ فریم بر ثانیه، ۱۶۰ پیکسل عرض)؛ فرمان، فایل، درس، تکلیف و حضور در همین پنجره‌اند و سیاست کلاس هنوز نیست.</p>
+      <p class="honest console-honest">
+        تصویر زنده فقط نمایش است و کنسول روی loopback گوش می‌دهد؛ سیاست کلاس
+        هنوز نیست. هر ادعای این پنجره یک تست، یک اجرای واقعی یا یک اسکرین‌شات
+        پشت آن دارد.
+      </p>
     </section>
 
     <footer class="foot">
-      <span>نتساپ کلاس ۲.۲.۰</span>
+      <span>نتساپ کلاس ۲.۴.۰</span>
       <span class="sep">•</span>
       <span>رابط فارسی، راست به چپ</span>
+      <span class="sep">•</span>
+      <span>دانشگاه ملی مهارت، کرج</span>
     </footer>
   </div>
+
+  <dialog class="device-drawer" id="device-drawer" aria-labelledby="drawer-name">
+    <div class="drawer-panel">
+      <header class="drawer-head">
+        <span class="avatar drawer-avatar" id="drawer-avatar">؟</span>
+        <div class="drawer-title">
+          <h2 id="drawer-name">—</h2>
+          <p id="drawer-sub">—</p>
+        </div>
+        <button class="icon-btn" id="drawer-close" type="button" aria-label="بستن">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <div class="drawer-shot">
+        <canvas id="drawer-canvas" width="160" height="90"></canvas>
+        <p id="drawer-shot-empty">در انتظار تصویر…</p>
+      </div>
+      <dl class="drawer-facts">
+        <div><dt>وضعیت</dt><dd id="drawer-state">—</dd></div>
+        <div><dt>اتاق</dt><dd id="drawer-room">—</dd></div>
+        <div><dt>کاربر</dt><dd id="drawer-user">—</dd></div>
+        <div><dt>IP</dt><dd class="ltr" id="drawer-ip">—</dd></div>
+        <div><dt>سیستم‌عامل</dt><dd id="drawer-os">—</dd></div>
+        <div><dt>باتری</dt><dd id="drawer-battery">—</dd></div>
+        <div><dt>Wi‑Fi</dt><dd id="drawer-wifi">—</dd></div>
+        <div><dt>USB</dt><dd id="drawer-usb">—</dd></div>
+        <div><dt>حضور ۲۴ ساعت</dt><dd id="drawer-attendance">—</dd></div>
+      </dl>
+      <div class="drawer-actions">
+        <button class="button quiet" id="drawer-info" type="button">اطلاعات تازه</button>
+        <button class="button quiet" id="drawer-lock" type="button">قفل صفحه</button>
+        <button class="button quiet" id="drawer-message" type="button">پیام</button>
+        <button class="button quiet" id="drawer-unlock" type="button">باز کردن</button>
+      </div>
+      <p class="honest">قفل این نسخه یک پردهٔ تمام‌صفحه است، نه قفل کرنلی؛ با Task Manager دور زده می‌شود.</p>
+    </div>
+  </dialog>
+
+  <dialog class="pdf-reader" id="pdf-reader" aria-labelledby="pdf-reader-title">
+    <div class="pdf-shell">
+      <header class="pdf-head">
+        <div class="pdf-heading">
+          <span class="eyebrow">خوانندهٔ PDF</span>
+          <h2 class="title" id="pdf-reader-title">—</h2>
+        </div>
+        <div class="pdf-head-tools">
+          <label class="switch" for="pdf-lock">
+            <input id="pdf-lock" type="checkbox" checked>
+            <span>اسکرول با معلم</span>
+          </label>
+          <button class="icon-btn" id="pdf-close" type="button" aria-label="بستن">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="pdf-stage">
+        <iframe class="pdf-frame" id="pdf-frame" title="فایل PDF کلاس"></iframe>
+        <p class="pdf-wait" id="pdf-wait">در حال خواندن PDF…</p>
+      </div>
+      <footer class="pdf-foot">
+        <div class="pdf-pager">
+          <button class="button quiet small" id="pdf-prev" type="button">صفحهٔ قبل</button>
+          <label class="pdf-page-field" for="pdf-page">صفحه
+            <input id="pdf-page" type="number" min="1" value="1" inputmode="numeric">
+          </label>
+          <button class="button quiet small" id="pdf-next" type="button">صفحهٔ بعد</button>
+        </div>
+        <div class="pdf-share">
+          <button class="button quiet small" id="pdf-stop" type="button" disabled>پایان اشتراک</button>
+          <button class="button quiet small" id="pdf-sync" type="button" disabled>همگام‌سازی</button>
+          <button class="button" id="pdf-send" type="button">ارسال به آنلاین‌ها</button>
+        </div>
+        <p class="help pdf-reader-status" id="pdf-reader-status" role="status"></p>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="compose" id="compose">
+    <form method="dialog" class="compose-form">
+      <span class="eyebrow">پیام معلم</span>
+      <h2 class="title">پیام برای یک دستگاه</h2>
+      <p class="hint" id="compose-device">—</p>
+      <label class="field-label" for="compose-text">متن پیام</label>
+      <textarea class="field area" id="compose-text" rows="4" placeholder="چند جمله برای این دستگاه…"></textarea>
+      <div class="actions">
+        <button class="button quiet" value="cancel" formnovalidate>بستن</button>
+        <button class="button" id="compose-send" value="send">فرستادن پیام</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

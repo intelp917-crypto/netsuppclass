@@ -18,6 +18,7 @@ PORT=9334
 
 ui_pid=""
 agent_pid=""
+agent2_pid=""
 
 stop() {
     local pid=$1
@@ -26,6 +27,7 @@ stop() {
 }
 
 cleanup() {
+    stop "$agent2_pid"
     stop "$agent_pid"
     stop "$ui_pid"
 }
@@ -87,7 +89,7 @@ echo "console-shot: class code $code"
 
 # The tray icon belongs to the student's desktop; a script stops the agent
 # with a kill and would leave a dead icon, so this run keeps it away.
-NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -96,6 +98,11 @@ agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
 
 wait_for "$DIR/teacher/console.log" "thumbnail"
 echo "console-shot: the console drew a live picture"
+
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-drawer.png --wait 350 \
+    --eval "const card = document.getElementById('devices').firstElementChild; if (!card) throw new Error('no device card to open'); card.click();"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/live.png" --wait 250 \
+    --eval "document.getElementById('drawer-close').click()"
 
 for _ in $(seq 1 100); do
     curl -fsS "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1 && break
@@ -168,7 +175,7 @@ stop "$agent_pid"
 agent_pid=""
 rm -f "$DIR/agent/netsupp.pid"
 "$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
-NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -177,8 +184,109 @@ agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
 wait_for "$DIR/teacher/console.log" "help request device=$device"
 echo "console-shot: the window got a help request"
 
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-reports.png --wait 400 \
+    --eval "document.querySelector('[data-page=\"reports\"]').click()"
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-devices.png --wait 400 \
+    --eval "document.querySelector('[data-page=\"devices\"]').click()"
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-content.png --wait 400 \
+    --eval "document.querySelector('[data-page=\"content\"]').click()"
+
+# The PDF reader, on a real three-page file: the console shows it, the file
+# goes to the student, and the student's loopback reader is asked what page
+# and mode it is on.
+node tools/sample-pdf.mjs "$DIR/sample.pdf"
+pdf="$(pwd -W)/$DIR/sample.pdf"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/pdf-send.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('send_file_to_online', { path: '$pdf' })"
+wait_for "$DIR/teacher/console.log" "file delivered"
+node tools/screenshot.mjs --port "$PORT" --out docs/screenshots/console-pdf.png --wait 1400 \
+    --eval "(async () => { await setFile('pdf', '$pdf'); openPdfReader(); })()"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/pdf-sync.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('pdf_to_online', { path: '$pdf', page: 2, locked: true })"
+
+reader_port=""
+for _ in $(seq 1 100); do
+    reader_port=$(cat "$DIR/agent/reader.port" 2>/dev/null || true)
+    [ -n "$reader_port" ] && break
+    sleep 0.1
+done
+[ -n "$reader_port" ] || { echo "console-shot: FAILED: the student started no reader" >&2; exit 1; }
+reader_state=$(curl -fsS "http://127.0.0.1:$reader_port/state.json" || true)
+case "$reader_state" in
+    *'"page":2'*'"locked":1'*) ;;
+    *) echo "console-shot: FAILED: the reader is not on page 2, locked ($reader_state)" >&2; exit 1 ;;
+esac
+curl -fsS "http://127.0.0.1:$reader_port/pdf" -o "$DIR/reader.pdf" \
+    || { echo "console-shot: FAILED: the reader served no pdf" >&2; exit 1; }
+cmp -s "$DIR/sample.pdf" "$DIR/reader.pdf" || {
+    echo "console-shot: FAILED: the reader served different bytes" >&2
+    exit 1
+}
+curl -fsS "http://127.0.0.1:$reader_port/" | grep -q 'خوانندهٔ PDF' \
+    || { echo "console-shot: FAILED: the reader page is not the reader" >&2; exit 1; }
+echo "console-shot: the student reader follows page 2, locked"
+
+# A device that is set up after the share started must still receive the file
+# and the page, without another click: the console replays its running share
+# to every device that comes online.
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 \
+    "$CLI" --data-dir "$DIR/agent2" student --code "$code" >"$DIR/agent2.out" 2>&1 &
+for _ in $(seq 1 100); do
+    [ -f "$DIR/agent2/netsupp.pid" ] && break
+    sleep 0.05
+done
+agent2_pid=$(cat "$DIR/agent2/netsupp.pid" 2>/dev/null || true)
+reader2=""
+for _ in $(seq 1 300); do
+    reader2=$(cat "$DIR/agent2/reader.port" 2>/dev/null || true)
+    [ -n "$reader2" ] && break
+    sleep 0.1
+done
+[ -n "$reader2" ] || {
+    echo "console-shot: FAILED: a device that joined after the share got no reader" >&2
+    cat "$DIR/agent2/agent.log" >&2 2>/dev/null || true
+    exit 1
+}
+late_state=$(curl -fsS "http://127.0.0.1:$reader2/state.json" || true)
+case "$late_state" in
+    *'"page":2'*'"locked":1'*) ;;
+    *) echo "console-shot: FAILED: the late device missed the share ($late_state)" >&2; exit 1 ;;
+esac
+cmp -s "$DIR/sample.pdf" "$DIR/agent2/received/sample.pdf" || {
+    echo "console-shot: FAILED: the late device did not receive the file" >&2
+    exit 1
+}
+echo "console-shot: a device that joined late got the running share (page 2, locked)"
+
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/pdf-stop.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('pdf_stop')"
+late_state=$(curl -fsS "http://127.0.0.1:$reader2/state.json" || true)
+case "$late_state" in
+    *'"stopped":1'*) ;;
+    *) echo "console-shot: FAILED: the reader was not told the share ended ($late_state)" >&2; exit 1 ;;
+esac
+echo "console-shot: ending the share reaches the reader"
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/pdf-again.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('pdf_to_online', { path: '$pdf', page: 2, locked: true })"
+
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/pdf-free.png" --wait 400 \
+    --eval "window.__TAURI__.core.invoke('pdf_to_online', { path: '$pdf', page: 2, locked: false })"
+reader_state=$(curl -fsS "http://127.0.0.1:$reader_port/state.json" || true)
+case "$reader_state" in
+    *'"page":2'*'"locked":0'*) ;;
+    *) echo "console-shot: FAILED: the reader did not switch to a free scroll ($reader_state)" >&2; exit 1 ;;
+esac
+echo "console-shot: the student reader can scroll freely"
+
+node tools/screenshot.mjs --port "$PORT" --out "$DIR/live.png" --wait 300 \
+    --eval "document.querySelector('[data-page=\"live\"]').click()"
+
 node tools/screenshot.mjs --port "$PORT" --out "$LIGHT" --wait 1500
 node tools/screenshot.mjs --port "$PORT" --out "$DARK" --scheme dark --wait 1200
+
+# Last: the reader page itself, as the student's browser draws it.
+node tools/screenshot.mjs --port "$PORT" --url "http://127.0.0.1:$reader_port/" \
+    --out docs/screenshots/reader.png --wait 1800
 
 stop "$agent_pid"
 agent_pid=""

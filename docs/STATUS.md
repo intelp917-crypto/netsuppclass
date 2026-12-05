@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 127 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 143 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -59,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 127 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 143 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -145,6 +145,24 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 | The card shows the title, the deadline and the answer | ✅ | screenshot: `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`, 0 page errors |
 | A title cannot leave `assignments/` | ✅ | the same `lesson_file_name` rule as a lesson; the id in front keeps the name unique |
 
+## M9 — sharing a file and a PDF the class reads together (2.4.0)
+
+Measured with `bash tools/console-shot.sh .tmp/m8ui` (the run printed
+`console-shot: ok`, every screenshot reported `page errors: 0`).
+
+| Item | State | Evidence |
+|---|---|---|
+| A file is chosen with the Windows dialog | ✅ | `pick_file` calls `GetOpenFileNameW` (the same dialog Explorer shows); `console-shot` sent the chosen path through `send_file_to_online` and compared the bytes with `cmp` |
+| The content page shows two drop zones instead of a typed path | ✅ | `docs/screenshots/console-content.png`; the old `مسیر فایل روی این رایانه` input is gone |
+| A file dropped onto the window | ⬜ | Tauri's `onDragDropEvent` and the HTML5 `drop` path are wired and highlight the zone, but this machine's tools cannot drop a file into the window; only the code and the zone are built, and the dialog is the measured path |
+| A dedicated PDF reader in the console | ✅ | `docs/screenshots/console-pdf.png`: the real window shows `sample.pdf`, page 1 of 3, drawn by WebView2, with page buttons and the `اسکرول با معلم` switch |
+| The student's own reader page | ✅ | `docs/screenshots/reader.png` (`خوانندهٔ PDF`), served by the agent on loopback from `received/`; 0 page errors |
+| Follow the teacher by page, or scroll freely | ✅ | `console-shot`: `the student reader follows page 2, locked`, then after `lock=0` `the student reader can scroll freely`; both read from the agent's `/state.json` |
+| A device that joins after the share started | ✅ | `console-shot`: `a device that joined late got the running share (page 2, locked)` — the second agent (set up after the share began) received the file and the page with no click, and the reader served the same bytes (`cmp`) |
+| The share survives a quiet session | ✅ | `wire::read_idle` keeps a silent connection instead of ending it; before this fix the session churned every 30 s and lost the `pdf` command (the console now shows one session, and the late device got its share in the same run) |
+| Ending the share | ✅ | `console-shot`: `pdf_stop` reached the reader, whose `/state.json` said `"stopped":1` |
+| A PDF reader inside the student's Win32 overlay | ⬜ | The overlay draws text with UniScribe, not PDF pages; a reader inside it needs its own window and rendering, so the dedicated reader is a loopback page this build serves and the overlay stays a lock/message window |
+
 ## Not in 2.2.0, and why
 
 | Item | Why not |
@@ -162,7 +180,7 @@ Build `20261204.13`, released as
 with both `2.2.0.13` MSIs. Measured at this build:
 
 ```bash
-cargo test --workspace        # 127 tests, 0 failed
+cargo test --workspace        # 143 tests, 0 failed
 bash tools/e2e.sh .tmp/m2      # e2e: ok, both audit trails intact,
                               # attendance kept 3 session(s), the report
                               # has 1 device row with the name

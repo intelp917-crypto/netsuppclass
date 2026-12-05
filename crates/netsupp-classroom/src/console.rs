@@ -20,10 +20,10 @@ use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
 use netsupp_protocol::Message;
-use netsupp_store::{Attendance, DeviceRecord, Devices, SqliteStore};
+use netsupp_store::{Attendance, DeviceDetails, DeviceInfoRecord, DeviceRecord, Devices, SqliteStore};
 
 use crate::identity;
-use crate::state::{ClassroomState, CommandView, HelpView, Thumbnail};
+use crate::state::{ClassroomState, CommandView, DeviceInfoView, HelpView, Thumbnail};
 use crate::wire;
 
 /// The console binds loopback until the firewall rule of the local-network
@@ -128,6 +128,9 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         for record in store.devices()? {
             if record.authorized {
                 state.upsert(&record.device_id, &record.name, false, record.last_seen_ms);
+                if let Some(info) = store.info(&record.device_id)? {
+                    state.set_info(&record.device_id, inventory_view(info));
+                }
             }
         }
     }
@@ -575,6 +578,55 @@ fn read_session(
                     &format!("device={device} id={id} {detail}"),
                 );
             }
+            Message::Inventory {
+                hostname,
+                os,
+                ip,
+                user,
+                room,
+                battery_percent,
+                wifi_ssid,
+                wifi_signal,
+                usb_count,
+            } => {
+                let at = now_ms();
+                let record = DeviceInfoRecord {
+                    device_id: key.to_string(),
+                    hostname: hostname.clone(),
+                    os: os.clone(),
+                    ip: ip.clone(),
+                    user: user.clone(),
+                    room: room.clone(),
+                    battery_percent,
+                    wifi_ssid: wifi_ssid.clone(),
+                    wifi_signal,
+                    usb_count,
+                    updated_ms: at,
+                };
+                store.upsert_info(&record)?;
+                lock(state).set_info(
+                    key,
+                    DeviceInfoView {
+                        hostname,
+                        os,
+                        ip,
+                        user,
+                        room,
+                        battery_percent,
+                        wifi_ssid,
+                        wifi_signal,
+                        usb_count,
+                        updated_ms: at,
+                    },
+                );
+                log_line(
+                    data_dir,
+                    &format!(
+                        "inventory device={device} ip={} room={} battery={:?} usb={:?}",
+                        record.ip, record.room, record.battery_percent, record.usb_count
+                    ),
+                );
+            }
             Message::AskHelp { text } => {
                 {
                     let mut state = lock(state);
@@ -599,6 +651,21 @@ fn read_session(
             }
             _ => {}
         }
+    }
+}
+
+fn inventory_view(info: DeviceInfoRecord) -> DeviceInfoView {
+    DeviceInfoView {
+        hostname: info.hostname,
+        os: info.os,
+        ip: info.ip,
+        user: info.user,
+        room: info.room,
+        battery_percent: info.battery_percent,
+        wifi_ssid: info.wifi_ssid,
+        wifi_signal: info.wifi_signal,
+        usb_count: info.usb_count,
+        updated_ms: info.updated_ms,
     }
 }
 

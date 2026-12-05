@@ -198,12 +198,35 @@ fn session(
 
     let reporter = tx.clone();
     let reporter_name = settings.display_name.clone();
+    let reporter_inventory = settings.clone();
     std::thread::spawn(move || {
         let mut next_health = Instant::now();
         let mut next_shot = Instant::now();
+        let mut next_inventory = Instant::now();
         let mut warned = false;
         loop {
             let now = Instant::now();
+            if now >= next_inventory {
+                let inventory = netsupp_inventory::collect(
+                    &reporter_inventory.display_name,
+                    &reporter_inventory.room,
+                );
+                let message = Message::Inventory {
+                    hostname: inventory.hostname,
+                    os: inventory.os,
+                    ip: inventory.ip,
+                    user: inventory.user,
+                    room: inventory.room,
+                    battery_percent: inventory.battery_percent,
+                    wifi_ssid: inventory.wifi_ssid,
+                    wifi_signal: inventory.wifi_signal,
+                    usb_count: inventory.usb_count,
+                };
+                if reporter.send(message).is_err() {
+                    break;
+                }
+                next_inventory = now + Duration::from_secs(30);
+            }
             if now >= next_health {
                 let health = Message::Health {
                     uptime_secs: started.elapsed().as_secs(),
@@ -243,10 +266,22 @@ fn session(
         let received = settings.data_dir.join("received");
         let mut incoming: Option<Incoming> = None;
         loop {
-            let frame = wire::read(&mut reader)?;
+            // A quiet console is not a closed one: the teacher may be reading
+            // rather than clicking, so a read that times out keeps the session
+            // instead of dropping it and re-enrolling every half minute.
+            let frame = match wire::read_idle(&mut reader, wire::READ_TIMEOUT)? {
+                Some(frame) => frame,
+                None => continue,
+            };
             match Message::from_frame(&frame)? {
                 Message::Command { id, kind, text } => {
-                    let (ok, detail) = run_command(&kind, &text, started, settings);
+                    // A PDF share is not a screen command: it keeps the reader
+                    // on this computer in step with the teacher's page.
+                    let (ok, detail) = if kind == "pdf" {
+                        crate::reader::apply(&text, &received)
+                    } else {
+                        run_command(&kind, &text, started, settings)
+                    };
                     audit_event(
                         audit,
                         "student",
