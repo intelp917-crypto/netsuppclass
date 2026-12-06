@@ -38,13 +38,51 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 static NEXT_COMMAND: AtomicU64 = AtomicU64::new(1);
 
+/// One item on a student's writer queue. A screen picture is already a
+/// complete wire frame, so the writer can send it without building or copying
+/// the same message once per student.
+pub enum Outbound {
+    Message(Message),
+    Screen(Arc<Vec<u8>>),
+}
+
+/// One connection's queue. The token stays the same for every clone of this
+/// sender and changes when the student reconnects, so the screen share can
+/// tell a new session apart from the old one even when the device id is the
+/// same.
+#[derive(Clone)]
+pub struct OutboundSender {
+    sender: mpsc::Sender<Outbound>,
+    session: Arc<()>,
+}
+
+impl OutboundSender {
+    fn new(sender: mpsc::Sender<Outbound>) -> Self {
+        Self {
+            sender,
+            session: Arc::new(()),
+        }
+    }
+
+    pub fn send(&self, outbound: Outbound) -> Result<(), mpsc::SendError<Outbound>> {
+        self.sender.send(outbound)
+    }
+
+    pub fn same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.session, &other.session)
+    }
+}
+
+/// The live connections, in one table the screen share and the tools share.
+pub type SenderTable = Arc<Mutex<HashMap<String, OutboundSender>>>;
+
 pub struct ConsoleHandle {
     pub state: Arc<Mutex<ClassroomState>>,
     /// The same database the console writes; the window reads attendance
     /// from it instead of keeping a second copy of the sessions.
     pub store: Arc<SqliteStore>,
     pub control_port: u16,
-    senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
+    senders: SenderTable,
     audit: Option<Audit>,
     data_dir: PathBuf,
 }
@@ -74,7 +112,7 @@ impl ConsoleHandle {
     /// The one queue table. The teacher's screen share writes to the whole
     /// class through it; a student that connects afterwards is in this table
     /// before the next frame, so a late device is never left out.
-    pub fn senders(&self) -> Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> {
+    pub fn senders(&self) -> SenderTable {
         Arc::clone(&self.senders)
     }
 
@@ -85,7 +123,7 @@ impl ConsoleHandle {
         };
         let mut sent = 0;
         for sender in senders.values() {
-            if sender.send(message.clone()).is_ok() {
+            if sender.send(Outbound::Message(message.clone())).is_ok() {
                 sent += 1;
             }
         }
@@ -106,7 +144,7 @@ impl ConsoleHandle {
             .to_frame()
             .map_err(|err| anyhow::anyhow!("the command is too long: {err}"))?;
         sender
-            .send(message)
+            .send(Outbound::Message(message))
             .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
         log_line(
             &self.data_dir,
@@ -273,8 +311,7 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     let accept_store = Arc::clone(&store);
     let accept_state = Arc::clone(&state);
     let accept_audit = audit.clone();
-    let senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let senders: SenderTable = Arc::new(Mutex::new(HashMap::new()));
     let accept_senders = Arc::clone(&senders);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -353,9 +390,12 @@ fn session(
     store: &SqliteStore,
     state: &Arc<Mutex<ClassroomState>>,
     data_dir: &Path,
-    senders: &Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
+    senders: &SenderTable,
     audit: Option<&Audit>,
 ) -> anyhow::Result<()> {
+    // Pictures are small and must not wait for Nagle to gather another one:
+    // a live frame is already a complete, self-contained message.
+    let _ = stream.set_nodelay(true);
     // A hello is only useful for one connection: the console chooses the
     // nonce, the student signs it with its pinned key, and a recorded hello
     // from another day is refused.
@@ -511,13 +551,18 @@ fn session(
     let mut writer = stream
         .try_clone()
         .context("the student connection could not be shared")?;
-    let (tx, rx) = mpsc::channel::<Message>();
+    let (tx, rx) = mpsc::channel::<Outbound>();
+    let tx = OutboundSender::new(tx);
     std::thread::spawn(move || {
-        for message in rx {
-            let Ok(frame) = message.to_frame() else {
-                break;
+        for outbound in rx {
+            let result = match outbound {
+                Outbound::Message(message) => match message.to_frame() {
+                    Ok(frame) => wire::write(&mut writer, &frame).map_err(|_| ()),
+                    Err(_) => Err(()),
+                },
+                Outbound::Screen(bytes) => wire::write_bytes(&mut writer, &bytes).map_err(|_| ()),
             };
-            if wire::write(&mut writer, &frame).is_err() {
+            if result.is_err() {
                 break;
             }
         }

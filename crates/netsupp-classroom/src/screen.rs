@@ -1,31 +1,34 @@
 //! The teacher's screen, shared with the class.
 //!
-//! Twelve H.264 pictures a second go out through the console's own queue
+//! Fifteen H.264 pictures a second go out through the console's own queue
 //! table. A picture that did not change is not sent, so a still desktop costs
-//! nothing; only changed pictures are encoded. A student that joins late
-//! waits at most one second (one GOP) for a keyframe, then sees the screen at
-//! 1600 × 900 instead of the old 160 × 90 raw picture. The loop sleeps only
-//! the time the frame budget has left, so capture and encoding do not add
-//! latency on top of the frame interval.
+//! nothing; only changed pictures are encoded. A student that joins late asks
+//! for a keyframe immediately and sees the screen at 1600 × 900 instead of the
+//! old 160 × 90 raw picture. The loop sleeps only the time the frame budget
+//! has left, so capture and encoding do not add latency on top of the frame
+//! interval.
 //!
 //! A capture that fails (the lock screen, a driver reset) is retried instead
 //! of ending the share. An empty frame (zero width) is the end of the share.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use netsupp_protocol::Message;
 
-use crate::console::{ConsoleHandle, log_line};
+use crate::console::{ConsoleHandle, Outbound, OutboundSender, SenderTable, log_line};
 
-/// Twelve pictures a second: enough for typing and scrolling, and a still
+/// Fifteen pictures a second: enough for typing and scrolling, and a still
 /// desktop is not sent at all. The loop keeps this cadence even when capture
 /// and encoding take part of the interval.
-pub const FRAME_EVERY: Duration = Duration::from_millis(83);
+pub const FRAME_EVERY: Duration = Duration::from_millis(66);
 /// The live picture fits this box; the screen's own shape is kept. 1600 × 900
-/// is the best balance for a 1080p lab screen: text is sharper than 720p,
-/// while the encoder still leaves the CPU free for the class.
+/// is the best balance for a 1080p lab screen: a 1920 × 1080 capture measured
+/// ~38 ms plus ~40 ms of encoding here, so it could not hold fifteen frames a
+/// second on the same CPU; 1600 × 900 does, and text is still sharper than
+/// 720p.
 pub const WIDTH: u32 = 1600;
 pub const HEIGHT: u32 = 900;
 /// A capture that keeps failing for this many frames is a broken share, not a
@@ -97,7 +100,7 @@ pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
 
 /// Sleep only the unused part of this frame's budget. Encoding, capture and
 /// sending already took their time; adding a full interval after them would
-/// silently turn twelve pictures a second into eight or nine.
+/// silently turn fifteen pictures a second into ten or eleven.
 fn pace(frame_started: Instant) {
     let spent = frame_started.elapsed();
     if spent < FRAME_EVERY {
@@ -105,17 +108,15 @@ fn pace(frame_started: Instant) {
     }
 }
 
-fn run(
-    senders: std::sync::Arc<
-        Mutex<std::collections::HashMap<String, std::sync::mpsc::Sender<Message>>>,
-    >,
-    data_dir: std::path::PathBuf,
-    epoch: u64,
-) {
+fn run(senders: SenderTable, data_dir: std::path::PathBuf, epoch: u64) {
     let mut failures = 0u32;
     let mut skipped = 0u64;
     let mut seq = 0u32;
     let mut encoder: Option<netsupp_win::screen_codec::VideoEncoder> = None;
+    // Which connection received the previous picture. A student that was not
+    // here then, or that reconnected with the same device id, gets a keyframe
+    // at the next frame even when the screen did not change.
+    let mut known: HashMap<String, OutboundSender> = HashMap::new();
     // The first frame is worth a line too: a teacher looks for a sign that
     // the share is on, not for the size of the log.
     let mut last_log: Option<Instant> = None;
@@ -150,15 +151,28 @@ fn run(
                 continue;
             }
         };
+        // Take one snapshot of the queue: a student that joins during the
+        // encode is picked up at the next frame, and no lock is held while the
+        // CPU encodes. The snapshot also tells us who has never seen a picture.
+        let targets: Vec<(String, OutboundSender)> = match senders.lock() {
+            Ok(table) => table
+                .iter()
+                .map(|(device, sender)| (device.clone(), sender.clone()))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let fresh = targets.iter().any(|(device, sender)| {
+            known
+                .get(device)
+                .is_none_or(|previous| !previous.same_session(sender))
+        });
+        known = targets.iter().cloned().collect();
+
         let changed = match LAST.lock() {
-            Ok(mut last) => {
-                let changed = last.as_deref() != Some(frame.rgb.as_slice());
-                *last = Some(frame.rgb.clone());
-                changed
-            }
+            Ok(last) => last.as_deref() != Some(frame.rgb.as_slice()),
             Err(_) => true,
         };
-        if !changed {
+        if !changed && !fresh {
             skipped += 1;
             pace(frame_started);
             continue;
@@ -176,6 +190,13 @@ fn run(
                     }
                     break;
                 }
+            }
+        }
+        if fresh {
+            if let Some(encoder) = encoder.as_mut() {
+                // A new student must not wait for the regular GOP boundary.
+                encoder.request_keyframe();
+                log_line(&data_dir, "screen: a new student asked for a keyframe");
             }
         }
         let data = match encoder.as_mut() {
@@ -204,24 +225,34 @@ fn run(
             data,
         };
         seq = seq.wrapping_add(1);
+        // The picture just encoded is the next "unchanged" comparison. Move
+        // its RGB buffer into the slot instead of cloning 4.3 MB per frame.
+        if let Ok(mut last) = LAST.lock() {
+            *last = Some(frame.rgb);
+        }
+        let wire = match message.to_frame() {
+            Ok(frame) => Arc::new(frame.encode()),
+            Err(err) => {
+                log_line(
+                    &data_dir,
+                    &format!("the screen picture does not fit one frame: {err}"),
+                );
+                pace(frame_started);
+                continue;
+            }
+        };
         let _send = SEND_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if EPOCH.load(Ordering::Acquire) != epoch || !RUNNING.load(Ordering::Acquire) {
             break;
         }
-        let sent_devices = match senders.lock() {
-            Ok(table) => {
-                let mut sent = 0u64;
-                for sender in table.values() {
-                    if sender.send(message.clone()).is_ok() {
-                        sent += 1;
-                    }
-                }
-                sent
-            }
-            Err(_) => 0,
-        };
+        // One encoded frame, one Arc: every student gets the same bytes,
+        // without a per-student message copy or a per-student encode.
+        let sent_devices = targets
+            .iter()
+            .filter(|(_, sender)| sender.send(Outbound::Screen(Arc::clone(&wire))).is_ok())
+            .count() as u64;
         DEVICES.store(sent_devices, Ordering::Relaxed);
         FRAMES.fetch_add(1, Ordering::Relaxed);
         drop(_send);
@@ -293,7 +324,7 @@ mod tests {
         assert_eq!(HEIGHT, 900);
         assert_eq!(WIDTH % 2, 0);
         assert_eq!(HEIGHT % 2, 0);
-        assert!(FRAME_EVERY <= std::time::Duration::from_millis(100));
+        assert!(FRAME_EVERY <= std::time::Duration::from_millis(66));
         // The old raw picture was 160 × 90: this is 100 times the pixels.
         assert_eq!((WIDTH * HEIGHT) / (160 * 90), 100);
     }

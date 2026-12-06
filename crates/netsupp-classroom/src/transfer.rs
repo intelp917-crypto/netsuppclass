@@ -14,7 +14,7 @@ use anyhow::{Context, bail};
 use netsupp_protocol::Message;
 use netsupp_protocol::message::MAX_CHUNK;
 
-use crate::console::log_line;
+use crate::console::{Outbound, OutboundSender, log_line};
 use crate::files;
 use crate::state::{ClassroomState, Transfer, TransferState};
 
@@ -23,7 +23,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub fn send(
     device: &str,
     path: &Path,
-    sender: &std::sync::mpsc::Sender<Message>,
+    sender: &OutboundSender,
     state: &Arc<Mutex<ClassroomState>>,
     data_dir: &Path,
 ) -> anyhow::Result<()> {
@@ -69,7 +69,7 @@ pub fn send(
         sha256,
     };
     sender
-        .send(offer)
+        .send(Outbound::Message(offer))
         .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
 
     // The file is read one chunk at a time; a 64 MB lesson never needs a 64 MB
@@ -91,7 +91,7 @@ pub fn send(
             data: buffer[..read].to_vec(),
         };
         sender
-            .send(message)
+            .send(Outbound::Message(message))
             .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
         offset += read as u64;
         let mut state = state
@@ -103,7 +103,7 @@ pub fn send(
         bail!("the file changed while it was being sent");
     }
     sender
-        .send(Message::FileDone { id })
+        .send(Outbound::Message(Message::FileDone { id }))
         .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
     Ok(())
 }

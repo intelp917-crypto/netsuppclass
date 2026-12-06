@@ -7,15 +7,17 @@
 //! public.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, mpsc};
 
 use netsupp_protocol::Message;
 use netsupp_protocol::message::{
     MAX_ASSIGNMENT_TEXT, MAX_ASSIGNMENT_TITLE, MAX_LESSON_TEXT, MAX_LESSON_TITLE,
 };
 
-use super::{ConsoleHandle, NEXT_COMMAND, audit_event, lock, log_line, now_ms};
+use super::{
+    ConsoleHandle, NEXT_COMMAND, Outbound, OutboundSender, audit_event, lock, log_line, now_ms,
+};
 
 impl ConsoleHandle {
     pub fn send_lesson_to_online(&self, title: &str, text: &str) -> anyhow::Result<usize> {
@@ -45,7 +47,7 @@ impl ConsoleHandle {
                 title: title.to_string(),
                 text: text.to_string(),
             };
-            if sender.send(lesson).is_err() {
+            if sender.send(Outbound::Message(lesson)).is_err() {
                 continue;
             }
             sent += 1;
@@ -103,7 +105,7 @@ impl ConsoleHandle {
                 text: text.to_string(),
                 due_ms,
             };
-            if sender.send(assignment).is_err() {
+            if sender.send(Outbound::Message(assignment)).is_err() {
                 continue;
             }
             sent += 1;
@@ -154,7 +156,7 @@ impl ConsoleHandle {
         Ok(())
     }
 
-    pub(crate) fn sender(&self, device: &str) -> anyhow::Result<mpsc::Sender<Message>> {
+    pub(crate) fn sender(&self, device: &str) -> anyhow::Result<OutboundSender> {
         let senders = self
             .senders
             .lock()

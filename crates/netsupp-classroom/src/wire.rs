@@ -98,8 +98,15 @@ fn checked_header(header: &[u8; HEADER_LEN]) -> anyhow::Result<usize> {
 }
 
 pub fn write(stream: &mut TcpStream, frame: &Frame) -> anyhow::Result<()> {
+    write_bytes(stream, &frame.encode())
+}
+
+/// Write a frame that is already encoded. One screen picture is built once
+/// and then shared by every student, so the writer does not encode the same
+/// body again for each connection.
+pub fn write_bytes(stream: &mut TcpStream, bytes: &[u8]) -> anyhow::Result<()> {
     stream
-        .write_all(&frame.encode())
+        .write_all(bytes)
         .context("the frame could not be written")?;
     stream
         .flush()

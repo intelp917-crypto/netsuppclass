@@ -1,15 +1,31 @@
 //! One picture of the screen, for the teacher's live view and the wall.
 //!
-//! The capture is GDI, but it no longer copies the whole desktop into memory:
-//! `StretchBlt` scales the screen straight into a small DIB of the size the
-//! caller asked for, and only that DIB is read back. A 1280 × 720 picture is
-//! 3.7 MB instead of a 8 MB full-screen read plus a per-pixel sampling loop,
-//! and the graphics card does the scaling.
+//! The capture is GDI. A per-thread surface keeps the screen DC, the memory
+//! DC and a 32-bit DIB section alive, so a live share does not create and
+//! destroy a multi-megabyte bitmap sixty times a second. `StretchBlt` scales
+//! the desktop straight into that DIB, and the pixels are read from its memory
+//! without a second `GetDIBits` copy.
 //!
-//! The picture is plain RGB; the live share compresses it with H.264 in
-//! `screen_codec`, and a thumbnail still travels as it is.
+//! `COLORONCOLOR` is the fast stretch mode. `HALFTONE` spent ~60 ms of a
+//! 1600 × 900 frame dithering a 2560 × 1440 desktop on the machine this was
+//! measured on. The picture is plain RGB; `screen_codec` compresses it with
+//! H.264 for the live share.
 
 use std::io;
+
+#[cfg(windows)]
+use std::cell::RefCell;
+#[cfg(windows)]
+use std::ffi::c_void;
+
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
+    SetStretchBltMode, StretchBlt,
+};
+#[cfg(windows)]
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -31,13 +47,6 @@ pub fn grab(target_width: u32) -> io::Result<Frame> {
 /// H.264 encoder works on 2 × 2 chroma blocks.
 #[cfg(windows)]
 pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HALFTONE, ReleaseDC, SRCCOPY,
-        SelectObject, SetStretchBltMode, StretchBlt,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-
     if max_width == 0
         || max_width > 2048
         || max_height == 0
@@ -71,99 +80,157 @@ pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
     let target_width = scale_width.max(2) as u32 & !1;
     let target_height = scale_height.max(2) as u32 & !1;
 
-    let screen = unsafe { GetDC(0) };
-    if screen == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let memory = unsafe { CreateCompatibleDC(screen) };
-    if memory == 0 {
-        unsafe { ReleaseDC(0, screen) };
-        return Err(io::Error::last_os_error());
-    }
-    let bitmap =
-        unsafe { CreateCompatibleBitmap(screen, target_width as i32, target_height as i32) };
-    if bitmap == 0 {
-        unsafe {
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
+    CAPTURE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.is_none() {
+            *guard = Some(CaptureSurface::new()?);
         }
-        return Err(io::Error::last_os_error());
-    }
-    let previous = unsafe { SelectObject(memory, bitmap) };
-    unsafe {
-        SetStretchBltMode(memory, HALFTONE);
-    }
-    let copied = unsafe {
-        StretchBlt(
-            memory,
-            0,
-            0,
-            target_width as i32,
-            target_height as i32,
-            screen,
-            0,
-            0,
-            screen_width as i32,
-            screen_height as i32,
-            SRCCOPY,
-        )
-    };
-    if copied == 0 {
-        unsafe {
-            SelectObject(memory, previous);
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
+        let surface = guard.as_mut().expect("a capture surface was just made");
+        surface.ensure(target_width, target_height)?;
+        surface.stretch(screen_width, screen_height)?;
+
+        let pixel_len = (target_width as usize) * (target_height as usize) * 4;
+        let pixels = unsafe { std::slice::from_raw_parts(surface.bits.cast::<u8>(), pixel_len) };
+        let mut rgb = vec![0u8; (target_width as usize) * (target_height as usize) * 3];
+        for (destination, pixel) in rgb.chunks_exact_mut(3).zip(pixels.chunks_exact(4)) {
+            // A 32-bit DIB stores blue, green, red, unused.
+            destination[0] = pixel[2];
+            destination[1] = pixel[1];
+            destination[2] = pixel[0];
         }
-        return Err(io::Error::last_os_error());
-    }
-
-    let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
-    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    info.bmiHeader.biWidth = target_width as i32;
-    // A negative height asks for top-down rows, which is the order the share
-    // and the codec read them in.
-    info.bmiHeader.biHeight = -(target_height as i32);
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    let mut pixels = vec![0u8; (target_width as usize) * (target_height as usize) * 4];
-    let lines = unsafe {
-        GetDIBits(
-            memory,
-            bitmap,
-            0,
-            target_height,
-            pixels.as_mut_ptr().cast(),
-            &mut info,
-            DIB_RGB_COLORS,
-        )
-    };
-
-    unsafe {
-        SelectObject(memory, previous);
-        DeleteObject(bitmap);
-        DeleteDC(memory);
-        ReleaseDC(0, screen);
-    }
-
-    if lines == 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    let mut rgb = Vec::with_capacity((target_width as usize) * (target_height as usize) * 3);
-    for pixel in pixels.chunks_exact(4) {
-        // A 32-bit DIB stores blue, green, red, unused.
-        rgb.push(pixel[2]);
-        rgb.push(pixel[1]);
-        rgb.push(pixel[0]);
-    }
-
-    Ok(Frame {
-        width: target_width,
-        height: target_height,
-        rgb,
+        Ok(Frame {
+            width: target_width,
+            height: target_height,
+            rgb,
+        })
     })
+}
+
+#[cfg(windows)]
+thread_local! {
+    static CAPTURE: RefCell<Option<CaptureSurface>> = const { RefCell::new(None) };
+}
+
+/// The GDI objects one thread reuses for every picture it captures. The
+/// screen DC, memory DC and DIB section are expensive to make; the DIB is
+/// also writable memory, so no `GetDIBits` readback copy is needed.
+#[cfg(windows)]
+struct CaptureSurface {
+    screen: isize,
+    memory: isize,
+    bitmap: isize,
+    previous: isize,
+    bits: *mut c_void,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(windows)]
+impl CaptureSurface {
+    fn new() -> io::Result<Self> {
+        let screen = unsafe { GetDC(0) };
+        if screen == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let memory = unsafe { CreateCompatibleDC(screen) };
+        if memory == 0 {
+            unsafe { ReleaseDC(0, screen) };
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            screen,
+            memory,
+            bitmap: 0,
+            previous: 0,
+            bits: std::ptr::null_mut(),
+            width: 0,
+            height: 0,
+        })
+    }
+
+    fn ensure(&mut self, width: u32, height: u32) -> io::Result<()> {
+        if self.bitmap != 0 && self.width == width && self.height == height {
+            return Ok(());
+        }
+        if self.bitmap != 0 {
+            unsafe {
+                SelectObject(self.memory, self.previous);
+                DeleteObject(self.bitmap);
+                DeleteDC(self.memory);
+            }
+            self.bitmap = 0;
+            self.bits = std::ptr::null_mut();
+            self.memory = unsafe { CreateCompatibleDC(self.screen) };
+            if self.memory == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+
+        let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width as i32;
+        // A negative height asks for top-down rows, which is the order the
+        // share and the codec read them in.
+        info.bmiHeader.biHeight = -(height as i32);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bitmap =
+            unsafe { CreateDIBSection(self.screen, &info, DIB_RGB_COLORS, &mut bits, 0, 0) };
+        if bitmap == 0 || bits.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        self.bitmap = bitmap;
+        self.bits = bits;
+        self.width = width;
+        self.height = height;
+        self.previous = unsafe { SelectObject(self.memory, bitmap) };
+        unsafe {
+            SetStretchBltMode(self.memory, COLORONCOLOR);
+        }
+        Ok(())
+    }
+
+    fn stretch(&mut self, screen_width: u32, screen_height: u32) -> io::Result<()> {
+        let copied = unsafe {
+            StretchBlt(
+                self.memory,
+                0,
+                0,
+                self.width as i32,
+                self.height as i32,
+                self.screen,
+                0,
+                0,
+                screen_width as i32,
+                screen_height as i32,
+                SRCCOPY,
+            )
+        };
+        if copied == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for CaptureSurface {
+    fn drop(&mut self) {
+        unsafe {
+            if self.bitmap != 0 {
+                SelectObject(self.memory, self.previous);
+                DeleteObject(self.bitmap);
+            }
+            if self.memory != 0 {
+                DeleteDC(self.memory);
+            }
+            if self.screen != 0 {
+                ReleaseDC(0, self.screen);
+            }
+        }
+    }
 }
 
 #[cfg(not(windows))]

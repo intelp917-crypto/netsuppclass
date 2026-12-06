@@ -146,10 +146,11 @@ machine's real 1600 × 900 stream, and with `cargo test --workspace`.
 
 | Item | State | Evidence |
 |---|---|---|
-| The live picture is HD, not 160 × 90 | ✅ | the console captures 1600 × 900 (100 times the pixels) and sends up to twelve pictures a second; `netsupp-classroom::screen` tests pin the size and the rate |
-| Only what changed is sent | ✅ | a still desktop costs nothing after its first picture; `screen.rs` compares the captured RGB before it encodes, and the log counts `skipped` |
-| It is compressed between pictures | ✅ | `live-bench` at 1600 × 900: first keyframe 133,297 bytes, the following pictures 5,997–10,666 bytes; encode **31.7 ms** per frame on one core, inside the 83 ms frame budget |
-| The student can decode it | ✅ | `live-bench` at 1600 × 900: **10.4 ms** per frame; `screen_codec` tests encode and decode a 160 × 96 picture and check the colours survive |
+| The live picture is HD, not 160 × 90 | ✅ | the console captures 1600 × 900 (100 times the pixels) and sends up to fifteen pictures a second; `netsupp-classroom::screen` tests pin the size and the rate |
+| Only what changed is sent | ✅ | a still desktop costs nothing after its first picture; `screen.rs` compares the captured RGB before it encodes, and the log counts `skipped`; a newly connected student gets an on-demand keyframe instead of waiting for the GOP |
+| It is compressed between pictures | ✅ | `live-bench` at 1600 × 900: first keyframe 127,959 bytes, later pictures 8,344–15,846 bytes; encode **28.2 ms** average, p50 26.3 ms, p95 **38.9 ms**, inside the 66 ms frame budget |
+| The capture path is faster | ✅ | the reusable GDI DIB-section surface at 1600 × 900: capture p50 **39.1 ms**, p95 **49.0 ms**; `COLORONCOLOR` replaced the ~60 ms `HALFTONE` stretch, and the DIB removed the `GetDIBits` copy |
+| The student can decode it | ✅ | `live-bench` at 1600 × 900: **9.4 ms** average, p95 **13.3 ms**; `screen_codec` tests encode and decode a 160 × 96 picture and check the colours survive |
 | The picture survives the real wire | ✅ | `netsupp-classroom/tests/screen_stream.rs` encodes, wraps the access unit in the real `Message::Screen` and `Frame`, decodes the frame and the H.264; `wire` test sends a 300,000-byte keyframe over a real loopback TCP socket |
 | The old 64 KiB frame limit is gone | ✅ | protocol version 4, 32-bit body length, `MAX_BODY` 4 MiB; `netsupp-protocol` tests refuse one byte over the limit and round-trip a 300 KB body |
 | The student's thumbnail is readable | ✅ | 800 × 450 JPEG at quality 72, sent once a second; the console logged `thumbnail device=… 800x450` for the real agent, twenty-five times the pixels of the old 160 × 90 raw picture |

@@ -84,11 +84,12 @@ The thumbnail is a JPEG, not raw RGB: the student samples the screen to
 A thumbnail over 300,000 bytes, or one with a zero size, is refused.
 
 The teacher's live screen is the other direction and is compressed: `Screen`
-carries one H.264 access unit, ten a second, at up to 1280 × 720. The first
-picture of a share and every tenth picture are keyframes (the `keyframe` flag
-is a hint; a student can also find the IDR by its NAL type), so a student that
-joins late waits at most one second for a picture it can decode. A picture
-that does not change is not sent at all, and an empty frame ends the share.
+carries one H.264 access unit, fifteen a second, at 1600 × 900 and a 4 Mbit/s
+target. The first picture of a share and every thirtieth picture are keyframes,
+and a newly connected student asks for one immediately (the `keyframe` flag is
+a hint; a student can also find the IDR by its NAL type), so a late student
+does not wait for the GOP boundary. A picture that does not change is not sent
+at all, and an empty frame ends the share.
 
 A file is one offer, many chunks and one `FileDone`, and the student answers
 exactly once with `FileResult`. The offer's `size` and `sha256` are the
