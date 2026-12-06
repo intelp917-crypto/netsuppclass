@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("NetSupp Classroom Uninstaller")]
 [assembly: AssemblyProduct("NetSupp Classroom")]
 [assembly: AssemblyCompany("National University of Skills, Karaj (Shahid Beheshti)")]
-[assembly: AssemblyFileVersion("2.5.0.13")]
-[assembly: AssemblyVersion("2.5.0.13")]
+[assembly: AssemblyFileVersion("2.5.0.14")]
+[assembly: AssemblyVersion("2.5.0.14")]
 
 internal static class Program
 {

@@ -8,7 +8,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The date of the build, `YYYYMMDD.N`, so two builds of the same version are
 /// still told apart in a bug report.
-pub const BUILD_NUMBER: &str = "20261206.13";
+pub const BUILD_NUMBER: &str = "20261207.14";
 
 /// What About shows: the version, the build and the institute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student joins with nothing typed; a teacher needs no code | ✅ | tests in `crates/netsupp-core/src/setup.rs` (role and room only); `tools/e2e.sh` started `netsupp student` with no arguments and it joined |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | build 7: `target/release/netsupp-ui.exe` 8,201,216 bytes and `netsupp.exe` 5,260,800 bytes |
+| Release binary size of the window | ✅ | the current release build: `target/release/netsupp-ui.exe` 8,211,456 bytes and `netsupp.exe` 5,262,848 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration by discovery, with nothing typed | ✅ | M2: `tools/e2e.sh` joined, left and reconnected on its own (see the M2 table) |
 
@@ -137,7 +137,7 @@ build `20261206.13`.
 | The setup screen has the product's look | ✅ | `packaging/setup-banner.bmp` (493 × 58) puts the icon, `NetSupp Classroom` and `Classroom console` on every role/progress/finish page; the dialogs are 493 × 312 rather than the default 370 × 270. `docs/screenshots/setup-role.png` is the real page, not a mock-up |
 | The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSI and the standalone `NetSuppUninstall.exe`; `dist/2.5.0.13/SHA256SUMS` names both |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,201,216 bytes; `netsupp.exe` 5,260,800 bytes |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,211,456 bytes; `netsupp.exe` 5,262,848 bytes |
 
 ## M12 — the live screen in H.264 (2.5.0.10, tuned in 2.5.0.13)
 
@@ -230,28 +230,26 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 ## The build measured now, and the last tag
 
-The newest build measured here is `20261206.13`, whose MSI is `2.5.0.13`;
+The newest build measured here is `20261207.14`, whose MSI is `2.5.0.14`;
 that is tag
-[`v2.5.0.13`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.13).
+[`v2.5.0.14`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.14).
 The tag before it is
-[`v2.5.0.12`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.12)
-(build `20261206.12`). Measured at `20261206.13`:
+[`v2.5.0.13`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.13)
+(build `20261206.13`). Measured at `20261207.14`:
 
 ```bash
-cargo test --workspace           # 164 tests, 0 failed
-bash tools/e2e.sh .tmp/e2e-auth  # e2e: ok (signed hello, approval, reconnect,
-                                 #   offline notice, queued help, audit, attendance)
+cargo test --workspace           # 166 tests, 0 failed
 bash tools/msi.sh                # one dual-purpose MSI, ICE-validated, SHA256SUMS
 bash tools/status-check.sh       # the documents and the tree agree
 ```
 
+This build adds the Jalali deadline picker and the faster live-screen path.
 The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.13`
 in the M5 table above. The `2.5.0.13` MSI also passed both install/uninstall
 scripts on this machine: `msi-e2e: ok` for per-user/repair/upgrade/removal and
 `msi-machine: ok` for an elevated per-machine teacher install and an elevated
-per-machine student install. The installed window was opened after the CSP
-change and its main page loaded with no page errors; it was not driven with a
-click.
+per-machine student install. The `2.5.0.14` MSI was built and ICE-validated by
+`tools/msi.sh`; the install/uninstall runs were not repeated for this build.
 
 What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
