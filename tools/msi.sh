@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Build the two MSIs of 2.0 from the release binaries: one per user and one
-# per machine. The product version is the crate version plus the build
+# Build the one MSI of 2.0 from the release binaries. It is a dual-purpose
+# package: Windows Installer installs it for everyone on the computer when the
+# person may, and for one user otherwise; `MSIINSTALLPERUSER=1` asks for
+# per-user explicitly. The product version is the crate version plus the build
 # count, so two builds of the same version still upgrade each other:
 #
-#   bash tools/msi.sh                       # both scopes
-#   NETSUPP_MSI_SCOPES=perUser bash tools/msi.sh
+#   bash tools/msi.sh
 #   NETSUPP_MSI_VERSION=2.0.1.0 NETSUPP_MSI_OUT=dist/2.0.1 bash tools/msi.sh
 #
 # WiX is the dotnet tool `wix` (https://wixtoolset.org); `dotnet tool
@@ -22,6 +23,10 @@ for exe in netsupp.exe netsupp-ui.exe; do
         exit 2
     }
 done
+[ -f resources/uninstall.ps1 ] || {
+    echo "msi: resources/uninstall.ps1 is missing" >&2
+    exit 2
+}
 
 VERSION=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
 BUILD=$(sed -n 's/.*BUILD_NUMBER: &str = "\([^"]*\)".*/\1/p' crates/netsupp-core/src/version.rs)
@@ -32,7 +37,7 @@ BUILD=$(sed -n 's/.*BUILD_NUMBER: &str = "\([^"]*\)".*/\1/p' crates/netsupp-core
 COUNT=${BUILD##*.}
 MSI_VERSION=${NETSUPP_MSI_VERSION:-$VERSION.$COUNT}
 OUT=${NETSUPP_MSI_OUT:-dist/$MSI_VERSION}
-SCOPES=${NETSUPP_MSI_SCOPES:-perUser perMachine}
+NAME="NetSuppClassroom-$MSI_VERSION.msi"
 
 export PATH="$PATH:$HOME/.dotnet/tools"
 command -v wix >/dev/null 2>&1 || {
@@ -41,33 +46,29 @@ command -v wix >/dev/null 2>&1 || {
 }
 
 mkdir -p "$OUT"
-for scope in $SCOPES; do
-    name="NetSuppClassroom-$MSI_VERSION-$scope.msi"
-    wix build -arch x64 \
-        -d Scope="$scope" \
-        -d ProductVersion="$MSI_VERSION" \
-        -d BinDir="$(pwd -W)/$BIN" \
-        packaging/netsupp.wxs \
-        -o "$OUT/$name"
-    echo "msi: $OUT/$name"
-    # The Windows Installer ICE checks read the database we just built: a
-    # component keyed by the wrong hive, a folder an uninstall would leave
-    # behind, an upgrade that would remove the wrong product. Three rules are
-    # suppressed, each for a written reason:
-    #   ICE61 — two builds of one version must upgrade each other, so the
-    #           Maximum reachable version is the current one on purpose;
-    #   ICE91 — the per-user build installs under the user's profile on
-    #           purpose, and ICE91 is that statement;
-    #   ICE43/ICE57 — the per-machine build keys its shortcuts in HKLM (they
-    #           land in the shared Desktop and Start Menu, measured by
-    #           tools/msi-machine.ps1), which those two rules expect to be
-    #           HKCU-only.
-    if [ "$scope" = "perUser" ]; then
-        wix msi validate "$OUT/$name" -sice ICE91 -sice ICE61 -sice ICE20 -sice ICE31
-    else
-        wix msi validate "$OUT/$name" -sice ICE43 -sice ICE57 -sice ICE61 -sice ICE20 -sice ICE31
-    fi
-done
+wix build -arch x64 \
+    -d ProductVersion="$MSI_VERSION" \
+    -d BinDir="$(pwd -W)/$BIN" \
+    packaging/netsupp.wxs \
+    -o "$OUT/$NAME"
+echo "msi: $OUT/$NAME"
+# The Windows Installer ICE checks read the database we just built: a component
+# keyed by the wrong hive, a folder an uninstall would leave behind, an upgrade
+# that would remove the wrong product. Four rules are suppressed, each for a
+# written reason:
+#   ICE61 — two builds of one version must upgrade each other, so the Maximum
+#           reachable version is the current one on purpose;
+#   ICE91 — a per-user install of this dual-purpose package lives in the user's
+#           profile on purpose, and ICE91 is that statement;
+#   ICE43/ICE57 — HKMU follows the install context, so on a per-machine install
+#           the shortcut and its key live in HKLM and the shared Start Menu,
+#           which those two rules do not model;
+#   ICE105 — the firewall actions run without impersonation and in SystemFolder
+#           on purpose, and only when ALLUSERS=1; the package is dual-purpose,
+#           so the rule reads it as per-user and warns about actions that never
+#           run in that context.
+wix msi validate "$OUT/$NAME" \
+    -sice ICE43 -sice ICE57 -sice ICE61 -sice ICE91 -sice ICE105 -sice ICE20 -sice ICE31
 
 # The installer a school downloads is checked against this list.
 ( cd "$OUT" && sha256sum *.msi > SHA256SUMS )

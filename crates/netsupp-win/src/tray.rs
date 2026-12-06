@@ -48,10 +48,12 @@ mod windows {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Shell::{
         NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-        NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
+        ExtractIconExW, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
+        Shell_NotifyIconW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
         MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
         TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
@@ -169,7 +171,11 @@ mod windows {
             let mut data = base(hwnd);
             data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             data.uCallbackMessage = WM_TRAY;
-            data.hIcon = LoadIconW(0, IDI_APPLICATION);
+            // The product's own icon, taken from this executable's resource
+            // table (the same .ico the Start Menu and Properties show). Only an
+            // executable built without a resource compiler falls back to the
+            // generic application icon.
+            data.hIcon = load_app_icon().unwrap_or_else(|| LoadIconW(0, IDI_APPLICATION));
             fill(&mut data.szTip, &super::waiting());
             if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
                 let _ = DestroyWindow(hwnd);
@@ -228,6 +234,22 @@ mod windows {
             }
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
+    }
+
+    /// The icon the programs already wear: extracted from this executable, so
+    /// the tray, Explorer, the Start Menu and the Properties tab show one
+    /// picture. Only a build without an icon resource falls back to the
+    /// generic application icon.
+    fn load_app_icon() -> Option<isize> {
+        use std::os::windows::ffi::OsStrExt;
+        let exe = std::env::current_exe().ok()?;
+        let mut wide: Vec<u16> = exe.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut large: isize = 0;
+        let count = unsafe {
+            ExtractIconExW(wide.as_ptr(), 0, &mut large, std::ptr::null_mut(), 1)
+        };
+        (count > 0 && large != 0).then_some(large)
     }
 
     fn open_menu(hwnd: HWND) {

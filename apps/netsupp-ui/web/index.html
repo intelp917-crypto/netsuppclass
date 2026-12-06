@@ -42,7 +42,7 @@
         <p class="lede">
           این انتخاب یک‌بار انجام می‌شود و در همین رایانه می‌ماند. از آن پس
           برنامه با همان نقش باز می‌شود؛ معلم کنسول کلاس را می‌بیند، دانش‌آموز
-          خودش پیدا می‌کند و می‌پیوندد، و تکنسین وضعیت همین رایانه را می‌بیند.
+          خودش پیدا می‌کند و می‌پیوندد.
         </p>
       </section>
 
@@ -87,24 +87,6 @@
           </span>
         </label>
 
-        <label class="role" data-role="technician">
-          <input type="radio" name="role" value="technician">
-          <span class="role-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M4.4 17.6a8.2 8.2 0 1 1 15.2 0"/><path d="M12 14l3.6-3.2"/><circle cx="12" cy="14.6" r="1.7"/></svg>
-          </span>
-          <span class="role-body">
-            <span class="role-kicker">برای تکنسین</span>
-            <span class="role-title">این رایانه تکنسین است</span>
-            <span class="role-text">وضعیت همین رایانه: موجودی سخت‌افزار، نسخه، مسیر داده و سلامت زنجیرهٔ ممیزی.</span>
-            <span class="role-points">
-              <span>بدون تنظیم دستی</span>
-              <span>ابزار مدرسه در فاز ۷</span>
-            </span>
-          </span>
-          <span class="role-check" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-          </span>
-        </label>
       </div>
 
       <div class="setup-grid">
@@ -157,57 +139,6 @@
           <button class="button quiet" id="change" type="button">تغییر انتخاب</button>
         </div>
       </div>
-    </section>
-
-    <section class="page tech-page" id="technician" hidden>
-      <div class="tech-head">
-        <div>
-          <span class="eyebrow">کنسول تکنسین</span>
-          <h2 class="display small">این رایانه چه وضعی دارد؟</h2>
-          <p class="lede">نام، سیستم‌عامل، شبکه، باتری و مسیر دادهٔ همین دستگاه.</p>
-        </div>
-        <div class="actions">
-          <button class="button quiet" id="tech-refresh" type="button">تازه‌سازی</button>
-          <button class="button quiet" id="tech-copy" type="button">کپی مسیر داده</button>
-          <button class="button quiet" id="tech-change" type="button">تغییر نقش</button>
-        </div>
-      </div>
-      <p class="error" id="tech-error" role="alert" hidden></p>
-      <div class="tech-grid">
-        <section class="card tech-card">
-          <div class="card-head">
-            <span class="card-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M4 5h16v11H4z"/><path d="M9 20h6"/><path d="M12 16v4"/></svg>
-            </span>
-            <div><h3 class="card-title">این دستگاه</h3><p class="card-text">نام، سیستم‌عامل و شبکهٔ محلی.</p></div>
-          </div>
-          <dl class="tech-facts" id="tech-device"></dl>
-        </section>
-        <section class="card tech-card">
-          <div class="card-head">
-            <span class="card-icon mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
-            </span>
-            <div><h3 class="card-title">برنامه و داده</h3><p class="card-text">نسخه، مسیر داده و دستگاه‌های ثبت‌شده.</p></div>
-          </div>
-          <dl class="tech-facts" id="tech-app"></dl>
-        </section>
-        <section class="card tech-card">
-          <div class="card-head">
-            <span class="card-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.4-3 8.4-7 9.5C8 19.4 5 15.4 5 11V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
-            </span>
-            <div><h3 class="card-title">ممیزی</h3><p class="card-text">زنجیرهٔ هش‌دار رویدادهای محلی.</p></div>
-          </div>
-          <dl class="tech-facts" id="tech-audit"></dl>
-        </section>
-      </div>
-      <p class="honest">
-        این کنسول تکنسین فقط همین رایانه را می‌بیند. مانیتور مدرسه، چند کلاس و
-        ابزار سرویس/رجیستری در فاز ۷ می‌آیند و تا آن روز هیچ دکمه‌ای برای آن‌ها
-        ساخته نمی‌شود. برای تغییر نقش، «تغییر انتخاب» را از صفحهٔ تنظیمات
-        همین برنامه بزنید.
-      </p>
     </section>
 
     <section class="console-shell" id="console" hidden>

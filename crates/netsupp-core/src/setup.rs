@@ -2,7 +2,7 @@
 //! have to agree on before anything is written.
 //!
 //! The rules live here, away from the window and away from the installer: a
-//! teacher, a student or a technician, and nothing else. `netsupp setup` and
+//! a teacher or a student, and nothing else. `netsupp setup` and
 //! the first screen both call this, so a silent install and a person clicking
 //! cannot disagree.
 
@@ -11,7 +11,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SetupError {
-    #[error("the role must be teacher, student or technician, not {0}")]
+    #[error("the role must be teacher or student, not {0}")]
     Role(String),
 }
 
@@ -20,7 +20,6 @@ pub fn apply(settings: &mut Settings, role: &str, room: Option<&str>) -> Result<
     let role = match role {
         "teacher" => Role::Teacher,
         "student" => Role::Student,
-        "technician" => Role::Technician,
         other => return Err(SetupError::Role(other.to_string())),
     };
     settings.room = room.unwrap_or_default().trim().to_string();
@@ -36,13 +35,6 @@ mod tests {
 
     fn settings() -> Settings {
         Settings::at(PathBuf::from("unused"))
-    }
-
-    #[test]
-    fn a_technician_needs_no_room() {
-        let mut settings = settings();
-        assert_eq!(apply(&mut settings, "technician", None), Ok(()));
-        assert_eq!(settings.role, Some(Role::Technician));
     }
 
     #[test]

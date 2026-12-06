@@ -50,9 +50,9 @@ if (-not $Work) { $Work = Join-Path $root '.tmp\msi-machine' }
 if (-not $Version) { Fail 'a version is required' }
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-$machineMsi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version-perMachine.msi"
-$userMsi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version-perUser.msi"
-foreach ($file in @($machineMsi, $userMsi)) {
+$msi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version.msi"
+if (-not (Test-Path $msi)) { Fail "missing MSI: $msi" }
+foreach ($file in @($msi)) {
     if (-not (Test-Path $file)) { Fail "missing MSI: $file" }
 }
 
@@ -85,7 +85,7 @@ foreach ($rule in @('NetSupp console control', 'NetSupp console discovery', 'Net
 }
 Remove-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NetSuppAgent' -ErrorAction SilentlyContinue
 Write-Host "msi-machine: installing $Version for every user"
-$code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\install.log`""
+$code = Run-Msi "/i `"$msi`" /qn ALLUSERS=1 /l*v `"$Work\install.log`""
 if ($code -ne 0) { Fail "the per-machine install returned $code, see $Work\install.log" }
 
 foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
@@ -108,7 +108,7 @@ function Shortcut-Target([string]$Path) {
 }
 
 $menuLinks = @(Get-ChildItem $menuDir -Filter *.lnk -ErrorAction SilentlyContinue)
-if ($menuLinks.Count -lt 2) { Fail "the shared Start Menu folder has $($menuLinks.Count) shortcut(s), expected 2" }
+if ($menuLinks.Count -lt 3) { Fail "the shared Start Menu folder has $($menuLinks.Count) shortcut(s), expected 3" }
 $targets = @($menuLinks | ForEach-Object { Shortcut-Target $_.FullName })
 foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
     if ($targets -notcontains (Join-Path $installDir $exe)) { Fail "no shared Start Menu shortcut starts $exe" }
@@ -129,27 +129,11 @@ $run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -E
 if (-not $run -or -not $run.NetSuppAgent) { Fail 'the machine install left no login entry for every user' }
 Write-Host 'msi-machine: the three firewall rules and the machine-wide login entry are there'
 
-Write-Host 'msi-machine: the per-user build must refuse to sit next to it'
-# A folder an earlier run left behind is not evidence about this attempt.
-$userInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\NetSupp'
-if (Test-Path $userInstallDir) { Remove-Item $userInstallDir -Recurse -Force }
-$code = Run-Msi "/i `"$userMsi`" /qn /l*v `"$Work\other-scope.log`""
-if ($code -eq 0) {
-    $null = Run-Msi "/x `"$userMsi`" /qn"
-    Fail 'the per-user install was allowed next to the per-machine one'
-}
-$log = Get-Content (Join-Path $Work 'other-scope.log') -Raw
-if ($log -notmatch 'already installed for the other scope') {
-    Fail "the refusal did not explain itself, see $Work\other-scope.log"
-}
-if (Test-Path $userInstallDir) {
-    Fail 'the refused per-user install still wrote into the user profile'
-}
-Write-Host "msi-machine: the per-user install was refused with the sentence the source carries"
-
-Write-Host 'msi-machine: uninstalling the machine product'
-$code = Run-Msi "/x `"$machineMsi`" /qn /l*v `"$Work\uninstall.log`""
-if ($code -ne 0) { Fail "the uninstall returned $code, see $Work\uninstall.log" }
+Write-Host 'msi-machine: uninstalling the machine product with its uninstaller'
+$uninstaller = Join-Path $installDir 'uninstall.ps1'
+if (-not (Test-Path $uninstaller)) { Fail 'the machine install left no uninstall.ps1' }
+$code = (Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Quiet" -Wait -PassThru).ExitCode
+if ($code -ne 0) { Fail "the uninstaller returned $code" }
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the programs in Program Files' }
 if (Test-Path $installDir) {
     # Windows Installer removes its own files and an empty folder; this machine
@@ -169,7 +153,7 @@ if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the machine login en
 Write-Host 'msi-machine: the uninstall removed the files, the three shortcuts, the folders, the entry, the firewall rules and the login entry'
 
 Write-Host 'msi-machine: FIREWALL=0 and AUTOSTART=0 touch neither the firewall nor the login list'
-$code = Run-Msi "/i `"$machineMsi`" /qn FIREWALL=0 AUTOSTART=0 /l*v `"$Work\quiet.log`""
+$code = Run-Msi "/i `"$msi`" /qn ALLUSERS=1 FIREWALL=0 AUTOSTART=0 /l*v `"$Work\quiet.log`""
 if ($code -ne 0) { Fail "the quiet install returned $code, see $Work\quiet.log" }
 foreach ($rule in $rules) {
     if (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue) {
@@ -178,7 +162,7 @@ foreach ($rule in $rules) {
 }
 $run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if ($run -and $run.NetSuppAgent) { Fail 'AUTOSTART=0 still added the machine login entry' }
-$code = Run-Msi "/x `"$machineMsi`" /qn"
+$code = Run-Msi "/x `"$msi`" /qn"
 if ($code -ne 0) { Fail "the uninstall of the quiet install returned $code" }
 Write-Host 'msi-machine: the two switches kept the machine as it was'
 

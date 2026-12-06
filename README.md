@@ -7,22 +7,22 @@
 <p align="center">کنسول معلم و عامل دانش‌آموز برای کلاس آزمایشگاه ویندوز — فارسی، راست‌به‌چپ، یک MSI.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/نسخه-۲.۴.۰.۸-0B5D4E?style=flat-square" alt="نسخه">
+  <img src="https://img.shields.io/badge/نسخه-۲.۴.۰.۹-0B5D4E?style=flat-square" alt="نسخه">
   <img src="https://img.shields.io/badge/ویندوز-۱۰%20%7C%201۱-0D1B16?style=flat-square" alt="ویندوز">
 </p>
 
 ## نصب
 
-[**دانلود ۲.۴.۰.۸**](release/2.4.0.8/) — هر دو MSI و `SHA256SUMS` کنار هم در همین مخزن.
+[**دانلود ۲.۴.۰.۹**](release/2.4.0.9/) — یک MSI و `SHA256SUMS` کنارش در همین مخزن.
 
 ```bat
-msiexec /i NetSuppClassroom-2.4.0.8-perUser.msi /qn
-msiexec /i NetSuppClassroom-2.4.0.8-perMachine.msi /qn ROLE=student ROOM=LAB3
+msiexec /i NetSuppClassroom-2.4.0.9.msi /qn ROLE=student ROOM=LAB3
+msiexec /i NetSuppClassroom-2.4.0.9.msi /qn ALLUSERS=1 ROLE=student
 ```
 
 نصب تعاملی نخست نقش را می‌پرسد (معلم یا دانش‌آموز)؛ با نقش دانش‌آموز فقط عامل نصب می‌شود، همان لحظه در سینی می‌نشیند و از ویندوز بالا می‌آید.
 
-`AUTOSTART=0` و `FIREWALL=0` اجرای خودکار و قواعد فایروال را خاموش می‌کنند؛ `REMOVEDATA=1` تنظیمات را هم پاک می‌کند.
+برای نصب فقط برای یک کاربر `MSIINSTALLPERUSER=1` را اضافه کنید. حذف از منوی شروع («حذف نتساپ کلاس») انجام می‌شود. `AUTOSTART=0` و `FIREWALL=0` اجرای خودکار و قواعد فایروال را خاموش می‌کنند؛ `REMOVEDATA=1` تنظیمات را هم پاک می‌کند.
 
 ## ساخت
 

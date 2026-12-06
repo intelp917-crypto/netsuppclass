@@ -10,7 +10,6 @@
 
 mod broadcast;
 mod console_bridge;
-mod technician;
 
 use std::path::PathBuf;
 
@@ -77,8 +76,7 @@ fn main() {
             console_bridge::file_facts,
             console_bridge::pdf_to_online,
             console_bridge::pdf_stop,
-            console_bridge::screen_share,
-            technician::technician_state
+            console_bridge::screen_share
         ])
         .on_page_load(move |_webview, _payload| {
             log_line(&format!(
@@ -127,6 +125,5 @@ mod tests {
     fn the_role_words_are_the_ones_the_screen_sends() {
         assert_eq!(Role::Teacher.as_str(), "teacher");
         assert_eq!(Role::Student.as_str(), "student");
-        assert_eq!(Role::Technician.as_str(), "technician");
     }
 }

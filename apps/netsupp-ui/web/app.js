@@ -109,14 +109,6 @@ const elements = {
   drawerLock: $('#drawer-lock'),
   drawerMessage: $('#drawer-message'),
   drawerUnlock: $('#drawer-unlock'),
-  technician: $('#technician'),
-  techDevice: $('#tech-device'),
-  techApp: $('#tech-app'),
-  techAudit: $('#tech-audit'),
-  techError: $('#tech-error'),
-  techRefresh: $('#tech-refresh'),
-  techCopy: $('#tech-copy'),
-  techChange: $('#tech-change'),
 };
 
 const state = {
@@ -156,7 +148,7 @@ function showError(message) {
 function readBrowser() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (saved && ['teacher', 'student', 'technician'].includes(saved.role)) {
+    if (saved && ['teacher', 'student'].includes(saved.role)) {
       return saved;
     }
   } catch {
@@ -184,18 +176,10 @@ function showSaved(role, where, room = '') {
   }
   elements.room.value = state.room;
   paint();
-  if (role === 'technician') {
-    showTechnician();
-  } else {
-    finish();
-  }
+  finish();
 }
 
 function finish() {
-  if (state.role === 'technician') {
-    showTechnician();
-    return;
-  }
   const teacher = state.role === 'teacher';
   elements.doneTitle.textContent = teacher
     ? 'این رایانه اکنون نقش معلم را دارد'
@@ -220,7 +204,6 @@ function reset() {
   showError('');
   paint();
   elements.done.hidden = true;
-  elements.technician.hidden = true;
   elements.setup.hidden = false;
   elements.room.value = '';
 }
@@ -824,61 +807,6 @@ async function sendCommand(id, kind, text) {
   }
 }
 
-function techRow(parent, label, value) {
-  const row = document.createElement('div');
-  const dt = document.createElement('dt');
-  const dd = document.createElement('dd');
-  dt.textContent = label;
-  dd.textContent = value || '—';
-  row.append(dt, dd);
-  parent.append(row);
-}
-
-function renderTechnician(data) {
-  elements.techDevice.replaceChildren();
-  elements.techApp.replaceChildren();
-  elements.techAudit.replaceChildren();
-  techRow(elements.techDevice, 'نام رایانه', data.hostname);
-  techRow(elements.techDevice, 'سیستم‌عامل', data.os);
-  techRow(elements.techDevice, 'IP', data.ip);
-  techRow(elements.techDevice, 'کاربر', data.user);
-  techRow(elements.techDevice, 'اتاق', data.room || 'بدون اتاق');
-  techRow(elements.techDevice, 'باتری', data.battery_percent !== null && data.battery_percent !== undefined ? `${data.battery_percent.toLocaleString('fa-IR')}٪` : '—');
-  techRow(elements.techDevice, 'Wi‑Fi', data.wifi_ssid || '—');
-  techRow(elements.techDevice, 'USB', data.usb_count !== null && data.usb_count !== undefined ? `${data.usb_count.toLocaleString('fa-IR')} دستگاه` : '—');
-  techRow(elements.techApp, 'نسخه', data.version);
-  techRow(elements.techApp, 'ساخت', data.build);
-  techRow(elements.techApp, 'دستگاه‌های ثبت‌شده', data.devices.toLocaleString('fa-IR'));
-  techRow(elements.techApp, 'مسیر داده', data.data_dir);
-  techRow(elements.techAudit, 'وضعیت زنجیره', data.audit);
-  techRow(elements.techAudit, 'نوع', 'هش‌دار، فقط محلی');
-}
-
-async function refreshTechnician() {
-  elements.techError.hidden = true;
-  const invoke = tauriInvoke();
-  if (!invoke) {
-    elements.techError.hidden = false;
-    elements.techError.textContent = 'این صفحه در اجرای مرورگری داده‌ای ندارد؛ برنامهٔ ویندوز را باز کنید.';
-    return;
-  }
-  try {
-    const data = await invoke('technician_state');
-    state.tech = data;
-    renderTechnician(data);
-  } catch (error) {
-    elements.techError.hidden = false;
-    elements.techError.textContent = `خواندن وضعیت نشد: ${error}`;
-  }
-}
-
-function showTechnician() {
-  elements.setup.hidden = true;
-  elements.done.hidden = true;
-  elements.console.hidden = true;
-  elements.technician.hidden = false;
-  refreshTechnician();
-}
 
 async function refresh() {
   const invoke = tauriInvoke();
@@ -896,7 +824,6 @@ async function refresh() {
 async function showConsole() {
   elements.setup.hidden = true;
   elements.done.hidden = true;
-  elements.technician.hidden = true;
   elements.console.hidden = false;
   showPage(state.page || 'live');
   await refresh();
@@ -936,10 +863,6 @@ async function submit() {
   state.where = where;
   if (state.role === 'teacher' && tauriInvoke()) {
     await startTeacherConsole();
-    return;
-  }
-  if (state.role === 'technician') {
-    showTechnician();
     return;
   }
   finish();
@@ -1047,20 +970,6 @@ elements.drawerUnlock.addEventListener('click', () => state.drawer && sendComman
 elements.drawerMessage.addEventListener('click', () => {
   const device = state.view && state.view.devices.find((item) => item.id === state.drawer);
   if (device) openCompose(device, (kind, text) => sendCommand(device.id, kind, text));
-});
-
-elements.techRefresh.addEventListener('click', refreshTechnician);
-elements.techChange.addEventListener('click', reset);
-elements.techCopy.addEventListener('click', async () => {
-  if (!state.tech || !state.tech.data_dir) return;
-  try {
-    await navigator.clipboard.writeText(state.tech.data_dir);
-    elements.techCopy.textContent = 'کپی شد';
-    setTimeout(() => { elements.techCopy.textContent = 'کپی مسیر داده'; }, 1400);
-  } catch {
-    elements.techError.hidden = false;
-    elements.techError.textContent = 'کپی نشد؛ مسیر را از فهرست بالا بردارید.';
-  }
 });
 
 elements.sendLesson.addEventListener('click', async () => {

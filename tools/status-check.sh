@@ -45,13 +45,11 @@ while IFS= read -r row; do
 done < "$WORK/sizes.txt"
 
 echo 'status-check: the MSI folder the table names'
-msi=$(grep -oE 'dist/[0-9.]+/NetSuppClassroom-[0-9.]+-perUser\.msi' "$STATUS" | head -1)
+msi=$(grep -oE 'dist/[0-9.]+/NetSuppClassroom-[0-9.]+\.msi' "$STATUS" | head -1)
 if [ -z "$msi" ] || [ ! -f "$msi" ]; then
     echo "status-check: ${msi:-no MSI is named} is not in the tree" >&2
     fail=1
 else
-    machine=${msi/-perUser.msi/-perMachine.msi}
-    [ -f "$machine" ] || { echo "status-check: $machine is missing" >&2; fail=1; }
     [ -f "$(dirname "$msi")/SHA256SUMS" ] || { echo "status-check: SHA256SUMS is missing" >&2; fail=1; }
 fi
 

@@ -57,10 +57,9 @@ New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\NetSupp'
 $shortcutDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\NetSupp'
-$msi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version-perUser.msi"
-$machineMsi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version-perMachine.msi"
-$upgradeMsi = Join-Path $Work "upgrade\NetSuppClassroom-$UpgradeVersion-perUser.msi"
-foreach ($file in @($msi, $machineMsi, $upgradeMsi)) {
+$msi = Join-Path $root "dist\$Version\NetSuppClassroom-$Version.msi"
+$upgradeMsi = Join-Path $Work "upgrade\NetSuppClassroom-$UpgradeVersion.msi"
+foreach ($file in @($msi, $upgradeMsi)) {
     if (-not (Test-Path $file)) { Fail "missing MSI: $file" }
 }
 
@@ -86,7 +85,7 @@ $roleOptions = @(Msi-Column $msi "SELECT Value FROM RadioButton WHERE Property='
 foreach ($role in @('teacher', 'student', 'unset')) {
     if ($roleOptions -notcontains $role) { Fail "the role page does not offer $role" }
 }
-Write-Host 'msi-e2e: the package asks the role on RoleDlg (teacher, student, technician)'
+Write-Host 'msi-e2e: the package asks the role on RoleDlg (teacher, student)'
 
 # A previous run may have left the product installed.
 $existing = ArpEntry
@@ -97,7 +96,7 @@ if ($existing) {
 Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NetSuppAgent' -ErrorAction SilentlyContinue
 
 Write-Host "msi-e2e: installing $Version per user"
-$code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\install.log`""
+$code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1 /l*v `"$Work\install.log`""
 if ($code -ne 0) { Fail "the per-user install returned $code, see $Work\install.log" }
 
 foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
@@ -110,7 +109,7 @@ if (-not $installDir.StartsWith($env:LOCALAPPDATA, 'OrdinalIgnoreCase')) {
     Fail "the per-user install folder is $installDir"
 }
 $shortcuts = @(Get-ChildItem -Force $shortcutDir -Filter *.lnk -ErrorAction SilentlyContinue)
-if ($shortcuts.Count -lt 2) { Fail "the Start Menu folder has $($shortcuts.Count) shortcut(s), expected 2" }
+if ($shortcuts.Count -lt 3) { Fail "the Start Menu folder has $($shortcuts.Count) shortcut(s), expected 3" }
 
 # Each program carries its own icon and its own name, so Explorer, the
 # Start Menu and the Properties tab can tell them apart.
@@ -172,9 +171,9 @@ $desktopLink = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *
     Select-Object -First 1
 if (-not $desktopLink) { Fail 'the install left no desktop shortcut for the console' }
 if (-not (Shortcut-Uses-Icon $desktopLink.FullName)) { Fail 'the desktop shortcut has no icon' }
-Write-Host 'msi-e2e: two Start Menu shortcuts and one desktop shortcut, each with an icon'
+Write-Host 'msi-e2e: three Start Menu shortcuts and one desktop shortcut, each with an icon'
 
-Write-Host "msi-e2e: Apps & features shows $($entry.Version) in $($entry.Hive); the files are under LOCALAPPDATA; two Start Menu shortcuts"
+Write-Host "msi-e2e: Apps & features shows $($entry.Version) in $($entry.Hive); the files are under LOCALAPPDATA; three Start Menu shortcuts"
 
 if ($entry.Hive -ne 'HKCU') {
     Write-Host "msi-e2e: note: the per-user product registered its entry in $($entry.Hive)"
@@ -189,7 +188,7 @@ Write-Host 'msi-e2e: the repair restored the window'
 
 Write-Host "msi-e2e: upgrading to $UpgradeVersion"
 $before = (ArpEntry).Key
-$code = Run-Msi "/i `"$upgradeMsi`" /qn /l*v `"$Work\upgrade.log`""
+$code = Run-Msi "/i `"$upgradeMsi`" /qn MSIINSTALLPERUSER=1 /l*v `"$Work\upgrade.log`""
 if ($code -ne 0) { Fail "the upgrade returned $code, see $Work\upgrade.log" }
 $after = ArpEntry
 if (-not $after) { Fail 'the upgrade left no entry in Apps & features' }
@@ -200,9 +199,14 @@ foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
 }
 Write-Host "msi-e2e: the upgrade replaced $before with $($after.Key)"
 
-Write-Host 'msi-e2e: uninstalling'
-$code = Run-Msi "/x `"$upgradeMsi`" /qn /l*v `"$Work\uninstall.log`""
-if ($code -ne 0) { Fail "the uninstall returned $code, see $Work\uninstall.log" }
+Write-Host 'msi-e2e: uninstalling with the uninstaller the package ships'
+$uninstaller = Join-Path $installDir 'uninstall.ps1'
+if (-not (Test-Path $uninstaller)) { Fail 'the install left no uninstall.ps1' }
+$uninstallLink = $shortcuts | Where-Object { (Shortcut-Target $_.FullName) -match 'powershell[.]exe$' } | Select-Object -First 1
+if (-not $uninstallLink) { Fail 'the Start Menu has no uninstall shortcut' }
+if ((Shortcut-Target $uninstallLink.FullName) -notmatch 'powershell[.]exe$') { Fail 'the uninstall shortcut does not start powershell' }
+$code = (Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Quiet" -Wait -PassThru).ExitCode
+if ($code -ne 0) { Fail "the uninstaller returned $code" }
 if (ArpEntry) { Fail 'Apps & features still lists NetSupp Classroom' }
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the window behind' }
 if (Test-Path $desktopLink.FullName) { Fail 'the uninstall left the desktop shortcut behind' }
@@ -216,7 +220,7 @@ if (Test-Path $previous) {
     $old = ArpEntry
     if (-not $old) { Fail 'the released build registered no entry' }
     if ($old.Version -ne '2.2.0.13') { Fail "the released build says '$($old.Version)' in Apps & features" }
-    $code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\from-previous.log`""
+    $code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1 /l*v `"$Work\from-previous.log`""
     if ($code -ne 0) { Fail "the upgrade from 2.2.0.13 returned $code, see $Work\from-previous.log" }
     $now = ArpEntry
     if (-not $now) { Fail 'the upgrade from the released build left no entry' }
@@ -232,7 +236,7 @@ if (Test-Path $previous) {
 
 Write-Host 'msi-e2e: the data folder stays unless REMOVEDATA=1'
 $dataDir = Join-Path $Work 'data'
-$code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\data-install.log`""
+$code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1 /l*v `"$Work\data-install.log`""
 if ($code -ne 0) { Fail "the install for the data test returned $code" }
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -243,7 +247,7 @@ if ($code -ne 0) { Fail "the uninstall of the data test returned $code" }
 if (-not (Test-Path (Join-Path $dataDir 'settings.json'))) { Fail 'the uninstall removed the data without being asked' }
 Write-Host 'msi-e2e: an uninstall without REMOVEDATA kept the data'
 
-$code = Run-Msi "/i `"$msi`" /qn"
+$code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1"
 if ($code -ne 0) { Fail "the second install for the data test returned $code" }
 $code = Run-Msi "/x `"$msi`" /qn REMOVEDATA=1 NETSUPP_DATA=`"$dataDir`" /l*v `"$Work\data-remove.log`""
 if ($code -ne 0) { Fail "the uninstall with REMOVEDATA=1 returned $code, see $Work\data-remove.log" }
@@ -255,7 +259,7 @@ Write-Host 'msi-e2e: REMOVEDATA=1 emptied the program files and left the note th
 Write-Host 'msi-e2e: a silent install can set the role and the room'
 $provision = Join-Path $Work 'provision'
 if (Test-Path $provision) { Remove-Item $provision -Recurse -Force }
-$code = Run-Msi "/i `"$msi`" /qn ROLE=student ROOM=Lab3 NETSUPP_DATA=`"$provision`" /l*v `"$Work\provision.log`""
+$code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1 ROLE=student ROOM=Lab3 NETSUPP_DATA=`"$provision`" /l*v `"$Work\provision.log`""
 if ($code -ne 0) { Fail "the provisioning install returned $code, see $Work\provision.log" }
 $settingsFile = Join-Path $provision 'settings.json'
 if (-not (Test-Path $settingsFile)) { Fail 'the provisioning install wrote no settings.json' }
@@ -265,7 +269,7 @@ if ($settings.room -ne 'Lab3') { Fail "the provisioned room is '$($settings.room
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'a student install still brought the console window' }
 $studentLinks = @(Get-ChildItem -Force $shortcutDir -Filter *.lnk -ErrorAction SilentlyContinue)
-if ($studentLinks.Count -ne 1) { Fail "a student install left $($studentLinks.Count) Start Menu shortcut(s), expected only the agent" }
+if ($studentLinks.Count -ne 2) { Fail "a student install left $($studentLinks.Count) Start Menu shortcut(s), expected the agent and the uninstaller" }
 if (-not $run -or -not $run.NetSuppAgent) { Fail 'the install left no login entry' }
 
 # The login entry is only as good as the command it holds: it must quote
@@ -291,7 +295,7 @@ if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the login entry behi
 Write-Host 'msi-e2e: the role and the room were written; the agent joined the login list and left it'
 
 Write-Host 'msi-e2e: AUTOSTART=0 keeps the agent out of the login list'
-$code = Run-Msi "/i `"$msi`" /qn ROLE=student AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""
+$code = Run-Msi "/i `"$msi`" /qn MSIINSTALLPERUSER=1 ROLE=student AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""
 if ($code -ne 0) { Fail "the AUTOSTART=0 install returned $code" }
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if ($run -and $run.NetSuppAgent) { Fail 'AUTOSTART=0 still added the login entry' }
@@ -299,12 +303,12 @@ $code = Run-Msi "/x `"$msi`" /qn"
 if ($code -ne 0) { Fail "the uninstall of the AUTOSTART=0 build returned $code" }
 Write-Host 'msi-e2e: AUTOSTART=0 left the login list alone'
 
-Write-Host 'msi-e2e: trying the per-machine MSI without elevation'
-$code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\machine.log`""
+Write-Host 'msi-e2e: the same file refuses a per-machine install without elevation'
+$code = Run-Msi "/i `"$msi`" /qn ALLUSERS=1 /l*v `"$Work\machine.log`""
 if ($code -eq 0) {
-    Write-Host 'msi-e2e: the per-machine install succeeded without elevation; it must be removed by hand'
-} else {
-    Write-Host "msi-e2e: the per-machine install was refused with $code, as expected without elevation"
+    $null = Run-Msi "/x `"$msi`" /qn"
+    Fail 'a per-machine install succeeded without elevation'
 }
+Write-Host "msi-e2e: the per-machine install was refused with $code, as expected without elevation"
 
 Write-Host 'msi-e2e: ok'

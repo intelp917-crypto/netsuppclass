@@ -1,38 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one MSI installer of 2.0: built twice, once per machine and once
-     per user, from the same source. `tools/msi.sh` passes the scope, the
-     product version, the folder with the release binaries and the icon.
+<!-- The one MSI installer of 2.0: one file, one product. Windows Installer
+     decides the context — an administrator gets a per-machine install in
+     Program Files with the firewall rules and a machine-wide login entry, a
+     standard user gets a per-user install under LocalAppData with the same
+     programs. `MSIINSTALLPERUSER=1` on the command line asks for per-user
+     explicitly, `ALLUSERS=1` for per-machine.
 
      A person who double-clicks the file gets one page that asks what this
      computer is for; a lab that images a room passes ROLE on the command line
      instead. A student's machine gets only the agent: no console window, no
      console shortcut, and the agent in the login list so it sits in the tray
-     after every sign-in.
-
-     The two scopes get their own upgrade code on purpose: an MSI that
-     installs for everyone and one that installs for one user must not see
-     each other as an upgrade, or a per-user install would remove a
-     per-machine one without the rights to write where it lives. Because the
-     codes differ, the other scope's code is watched separately and the
-     second install is refused with a sentence instead of doubling the
-     shortcuts. -->
+     after every sign-in — and it starts as the install finishes. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <?if $(var.Scope) = "perMachine" ?>
-    <?define UpgradeCode = "b7be7654-80fc-4f58-87c2-f7d568df3628" ?>
-    <?define OtherUpgradeCode = "2a88cf18-2079-41ea-b7cb-42684c24e597" ?>
-    <?define KeyRoot = "HKLM" ?>
-  <?else ?>
-    <?define UpgradeCode = "2a88cf18-2079-41ea-b7cb-42684c24e597" ?>
-    <?define OtherUpgradeCode = "b7be7654-80fc-4f58-87c2-f7d568df3628" ?>
-    <?define KeyRoot = "HKCU" ?>
-  <?endif ?>
-
   <Package
     Name="NetSupp Classroom"
     Manufacturer="National University of Skills, Karaj (Shahid Beheshti)"
     Version="$(var.ProductVersion)"
-    UpgradeCode="$(var.UpgradeCode)"
-    Scope="$(var.Scope)"
+    UpgradeCode="2a88cf18-2079-41ea-b7cb-42684c24e597"
+    Scope="perUserOrMachine"
     Language="1033">
 
     <MajorUpgrade
@@ -56,32 +41,13 @@
     <!-- What a lab images once and then never clicks: the role and the room
          are properties on the install command line, and the installed program
          validates and writes them. `AUTOSTART=0` keeps the agent out of the
-         login list; `FIREWALL=0` keeps the per-machine install from opening
-         the discovery and control ports. -->
+         login list; `FIREWALL=0` keeps a per-machine install from opening the
+         discovery and control ports. -->
     <Property Id="ROLE" Value="unset" Secure="yes" />
     <Property Id="ErrorDialog" Value="ErrorDlg" />
     <Property Id="ROOM" Secure="yes" />
     <Property Id="AUTOSTART" Value="1" Secure="yes" />
     <Property Id="FIREWALL" Value="1" Secure="yes" />
-
-    <Upgrade Id="$(var.OtherUpgradeCode)">
-      <UpgradeVersion OnlyDetect="yes" Property="NETSUPP_OTHER_SCOPE" Minimum="0.0.0" IncludeMinimum="yes" />
-    </Upgrade>
-    <!-- Windows Installer's own related-product search deliberately skips a
-         product of the other scope («current install is per-user, related
-         install is per-machine, skipping»), so the marker below is searched
-         directly: the other scope leaves its version under the hive that
-         belongs to it, and this build looks there. -->
-    <Property Id="NETSUPP_OTHER_SCOPE">
-      <?if $(var.Scope) = "perMachine" ?>
-        <RegistrySearch Id="OtherScopeSearch" Root="HKCU" Key="Software\NetSupp\Installed" Name="Version" Type="raw" />
-      <?else ?>
-        <RegistrySearch Id="OtherScopeSearch" Root="HKLM" Key="Software\NetSupp\Installed" Name="Version" Type="raw" />
-      <?endif ?>
-    </Property>
-    <Launch
-      Condition="NOT NETSUPP_OTHER_SCOPE"
-      Message="NetSupp Classroom is already installed for the other scope (this machine, or this user). Uninstall that one from Apps &amp; features first, then install this one." />
 
     <!-- Both custom actions live in the Package: an unreferenced fragment is
          dropped from the built database, and a dropped action is an uninstall
@@ -111,41 +77,35 @@
       Execute="deferred"
       Impersonate="yes"
       Return="check" />
-    <?if $(var.Scope) = "perMachine" ?>
-      <CustomAction Id="AutoStartOn" FileRef="AgentProgramExe" ExeCommand="autostart --machine"
-                    Execute="deferred" Impersonate="yes" Return="ignore" />
-      <CustomAction Id="AutoStartOff" FileRef="AgentProgramExe" ExeCommand="autostart --off --machine"
-                    Execute="deferred" Impersonate="yes" Return="ignore" />
-    <?else ?>
-      <CustomAction Id="AutoStartOn" FileRef="AgentProgramExe" ExeCommand="autostart"
-                    Execute="deferred" Impersonate="yes" Return="ignore" />
-      <CustomAction Id="AutoStartOff" FileRef="AgentProgramExe" ExeCommand="autostart --off"
-                    Execute="deferred" Impersonate="yes" Return="ignore" />
-    <?endif ?>
-    <?if $(var.Scope) = "perMachine" ?>
-      <!-- A per-machine install runs as an administrator, which is the only
-           way Windows lets a program open a port on purpose. The teacher's
-           console listens on TCP 47822 and both programs use UDP 47821 to find
-           each other; the rules name the programs, not the ports alone. -->
-      <CustomAction Id="FirewallConsoleControl" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console control&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=TCP localport=47822 profile=domain,private enable=yes"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="FirewallConsoleDiscovery" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="FirewallAgentDiscovery" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp agent discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="FirewallConsoleControlOff" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console control&quot;"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="FirewallConsoleDiscoveryOff" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console discovery&quot;"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-      <CustomAction Id="FirewallAgentDiscoveryOff" Directory="SystemFolder"
-                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp agent discovery&quot;"
-                    Execute="deferred" Impersonate="no" Return="ignore" />
-    <?endif ?>
+    <!-- A per-machine install writes the login list of every user (HKLM) and
+         is the only one that may open a port; a per-user install keeps the
+         entry in HKCU and leaves the firewall alone. -->
+    <CustomAction Id="AutoStartOnUser" FileRef="AgentProgramExe" ExeCommand="autostart"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="AutoStartOnMachine" FileRef="AgentProgramExe" ExeCommand="autostart --machine"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="AutoStartOffUser" FileRef="AgentProgramExe" ExeCommand="autostart --off"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="AutoStartOffMachine" FileRef="AgentProgramExe" ExeCommand="autostart --off --machine"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="FirewallConsoleControl" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console control&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=TCP localport=47822 profile=domain,private enable=yes"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallConsoleDiscovery" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallAgentDiscovery" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp agent discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallConsoleControlOff" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console control&quot;"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallConsoleDiscoveryOff" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console discovery&quot;"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallAgentDiscoveryOff" Directory="SystemFolder"
+                  ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp agent discovery&quot;"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <!-- A person who picks Student should see the tray at the end of the
          install, not at the next sign-in. This runs after a successful
          execute pass, in the UI sequence only: a silent deployment still
@@ -160,18 +120,28 @@
     <InstallExecuteSequence>
       <Custom Action="SetDataFolder" After="CostFinalize" Condition="NOT NETSUPP_DATA" />
       <Custom Action="ApplyProvisioning" After="InstallFiles" Condition="ROLE&lt;&gt;&quot;unset&quot;" />
-      <Custom Action="AutoStartOn" After="ApplyProvisioning" Condition="AUTOSTART=&quot;1&quot; AND NOT REMOVE" />
-      <Custom Action="AutoStartOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="AutoStartOnUser" After="ApplyProvisioning"
+              Condition="AUTOSTART=&quot;1&quot; AND NOT REMOVE AND ALLUSERS&lt;&gt;1" />
+      <Custom Action="AutoStartOnMachine" After="AutoStartOnUser"
+              Condition="AUTOSTART=&quot;1&quot; AND NOT REMOVE AND ALLUSERS=1" />
+      <Custom Action="AutoStartOffUser" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS&lt;&gt;1" />
+      <Custom Action="AutoStartOffMachine" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS=1" />
       <Custom Action="RemoveDataFolder" Before="RemoveFiles"
               Condition="REMOVEDATA=&quot;1&quot; AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-      <?if $(var.Scope) = "perMachine" ?>
-        <Custom Action="FirewallConsoleControl" After="InstallFiles" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
-        <Custom Action="FirewallConsoleDiscovery" After="FirewallConsoleControl" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
-        <Custom Action="FirewallAgentDiscovery" After="FirewallConsoleDiscovery" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
-        <Custom Action="FirewallConsoleControlOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
-        <Custom Action="FirewallConsoleDiscoveryOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
-        <Custom Action="FirewallAgentDiscoveryOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
-      <?endif ?>
+      <Custom Action="FirewallConsoleControl" After="InstallFiles"
+              Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE AND ALLUSERS=1" />
+      <Custom Action="FirewallConsoleDiscovery" After="FirewallConsoleControl"
+              Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE AND ALLUSERS=1" />
+      <Custom Action="FirewallAgentDiscovery" After="FirewallConsoleDiscovery"
+              Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE AND ALLUSERS=1" />
+      <Custom Action="FirewallConsoleControlOff" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS=1" />
+      <Custom Action="FirewallConsoleDiscoveryOff" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS=1" />
+      <Custom Action="FirewallAgentDiscoveryOff" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS=1" />
     </InstallExecuteSequence>
 
     <!-- One page, one question: the role. The dialogs are authored here
@@ -300,20 +270,12 @@
   </Package>
 
   <Fragment>
-    <?if $(var.Scope) = "perMachine" ?>
-      <StandardDirectory Id="ProgramFiles6432Folder">
-        <Directory Id="INSTALLFOLDER" Name="NetSupp" />
-      </StandardDirectory>
-    <?else ?>
-      <StandardDirectory Id="LocalAppDataFolder">
-        <Directory Id="ProgramsFolder" Name="Programs">
-          <Directory Id="INSTALLFOLDER" Name="NetSupp" />
-        </Directory>
-      </StandardDirectory>
-    <?endif ?>
-    <!-- Windows Installer resolves DesktopFolder and ProgramMenuFolder per
-         scope: this user's Desktop and Start Menu for a per-user install, the
-         shared ones for a per-machine install. One source, one pair of names. -->
+    <!-- Windows Installer redirects ProgramFilesFolder to the user's
+         %LOCALAPPDATA%\Programs for a per-user install of a dual-purpose
+         package, so one directory tree serves both contexts. -->
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="NetSupp" />
+    </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppMenuFolder" Name="NetSupp" />
     </StandardDirectory>
@@ -341,7 +303,7 @@
             Icon="AppIcon" />
         </File>
         <RegistryValue
-          Root="$(var.KeyRoot)"
+          Root="HKMU"
           Key="Software\NetSupp\Components"
           Name="TeacherWindow"
           Type="integer"
@@ -354,9 +316,8 @@
       <!-- Every component is keyed by a registry value, not by a file:
            Windows Installer needs a key outside the install folder so an
            uninstall does not decide a component is still in use because its
-           own file is the key. The hive follows the scope — HKCU for the
-           per-user build, HKLM for the per-machine one — because ICE57 wants
-           the keypath in the same profile as the shortcuts. -->
+           own file is the key. HKMU follows the install context: HKLM for
+           everyone, HKCU for one user. -->
       <Component Id="AgentProgram" Guid="B7D5E2F3-6C80-4D92-8F31-8E9A2B3C4D51" Directory="INSTALLFOLDER">
         <File Id="AgentProgramExe" Source="$(var.BinDir)\netsupp.exe">
           <Shortcut
@@ -368,7 +329,7 @@
             Icon="AppIcon" />
         </File>
         <RegistryValue
-          Root="$(var.KeyRoot)"
+          Root="HKMU"
           Key="Software\NetSupp\Components"
           Name="AgentProgram"
           Type="integer"
@@ -378,40 +339,56 @@
       <Component Id="ProgramIcon" Guid="C8E6F3A4-7D91-4EA3-9A42-9FAB3C4D5E62" Directory="INSTALLFOLDER">
         <File Id="ProgramIconFile" Source="resources/netsupp.ico" />
         <RegistryValue
-          Root="$(var.KeyRoot)"
+          Root="HKMU"
           Key="Software\NetSupp\Components"
           Name="ProgramIcon"
           Type="integer"
           Value="1"
           KeyPath="yes" />
       </Component>
+      <!-- The uninstaller in the Start Menu: one entry that works in both
+           contexts, asks Windows for elevation when the product belongs to
+           every user, and hands the product code to Windows Installer. -->
+      <Component Id="Uninstaller" Guid="D9F7A4B5-8EA2-4FB4-AB53-A0BC4D5E6F73" Directory="INSTALLFOLDER">
+        <File Id="UninstallScript" Source="resources/uninstall.ps1" />
+          <Shortcut
+            Id="UninstallShortcut"
+            Name="حذف نتساپ کلاس"
+            Description="حذف نتساپ کلاس از این رایانه"
+            Directory="AppMenuFolder"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon"
+            Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe"
+            Arguments="-NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]uninstall.ps1&quot;" />
+        <RegistryValue
+          Root="HKMU"
+          Key="Software\NetSupp\Components"
+          Name="Uninstaller"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
       <!-- The folders an uninstall must remove: the program folder, the Start
-           Menu folder and, for a per-user install, the `Programs` folder it
-           made under LocalAppData. ICE64 asks for this list, and without it an
-           uninstall leaves three empty folders behind. -->
+           Menu folder and the shared desktop's shortcut is a link, not a
+           folder. ICE64 asks for this list, and without it an uninstall leaves
+           empty folders behind. -->
       <Component Id="InstallFolders" Guid="*" Directory="INSTALLFOLDER">
         <RegistryValue
-          Root="$(var.KeyRoot)"
+          Root="HKMU"
           Key="Software\NetSupp\Components"
           Name="InstallFolders"
           Type="integer"
           Value="1"
           KeyPath="yes" />
-        <!-- The marker the other scope's build searches for. It lives in the
-             hive of the scope, so it disappears with the product. -->
         <RegistryValue
-          Root="$(var.KeyRoot)"
+          Root="HKMU"
           Key="Software\NetSupp\Installed"
           Name="Version"
           Type="string"
           Value="$(var.ProductVersion)" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
-        <?if $(var.Scope) = "perUser" ?>
-          <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
-        <?endif ?>
       </Component>
     </ComponentGroup>
   </Fragment>
-
 </Wix>

@@ -1,6 +1,7 @@
-//! The installer rules of 2.0 that a build alone cannot show: it is one
-//! MSI source, built for both scopes, with an entry in Apps & features, an
-//! upgrade path and repair. The real install, repair, upgrade and uninstall
+//! The installer rules of 2.0 that a build alone cannot show: it is one MSI
+//! source, one file, dual-purpose (per-machine when the person may, per-user
+//! otherwise), with an entry in Apps & features, an upgrade path, repair and
+//! an uninstaller of its own. The real install, repair, upgrade and uninstall
 //! are measured by `tools/msi-e2e.sh`; this test keeps the files from
 //! drifting away from those rules without a machine.
 
@@ -18,43 +19,55 @@ fn read(relative: &str) -> String {
 }
 
 #[test]
-fn the_installer_is_one_source_for_both_scopes() {
+fn the_installer_is_one_dual_purpose_package() {
     let wxs = read("packaging/netsupp.wxs");
     for needle in [
-        "Scope=\"$(var.Scope)\"",
+        "Scope=\"perUserOrMachine\"",
         "ProgramFiles6432Folder",
-        "LocalAppDataFolder",
         "ProgramMenuFolder",
         "netsupp-ui.exe",
         "netsupp.exe",
+        "uninstall.ps1",
         "MajorUpgrade",
         "AllowSameVersionUpgrades=\"yes\"",
         "ARPPRODUCTICON",
         "AppIcon",
+        "StartStudentAgent",
+        "Root=\"HKMU\"",
     ] {
         assert!(
             wxs.contains(needle),
             "packaging/netsupp.wxs must contain {needle}"
         );
     }
-    let per_machine = "b7be7654-80fc-4f58-87c2-f7d568df3628";
-    let per_user = "2a88cf18-2079-41ea-b7cb-42684c24e597";
-    assert!(wxs.contains(per_machine) && wxs.contains(per_user));
-    assert_ne!(
-        per_machine, per_user,
-        "the two scopes must not share an upgrade code"
+    assert!(
+        !wxs.contains("$(var.Scope)"),
+        "one file must not be built twice for two scopes"
     );
+    assert_eq!(
+        wxs.matches("UpgradeCode=").count(),
+        1,
+        "one product has one upgrade code"
+    );
+
+    let uninstaller = read("resources/uninstall.ps1");
+    for needle in ["msiexec.exe", "/x", "RunAs", "DisplayName"] {
+        assert!(
+            uninstaller.contains(needle),
+            "resources/uninstall.ps1 must contain {needle}"
+        );
+    }
 }
 
 #[test]
-fn the_build_script_builds_both_scopes_and_stamps_the_build() {
+fn the_build_script_builds_one_file_and_stamps_the_build() {
     let script = read("tools/msi.sh");
     for needle in [
         "BUILD_NUMBER",
         "ProductVersion",
-        "NETSUPP_MSI_SCOPES",
-        "perUser",
-        "perMachine",
+        "NetSuppClassroom-$MSI_VERSION.msi",
+        "wix msi validate",
+        "SHA256SUMS",
         "wix build",
     ] {
         assert!(
@@ -62,4 +75,8 @@ fn the_build_script_builds_both_scopes_and_stamps_the_build() {
             "tools/msi.sh must contain {needle}"
         );
     }
+    assert!(
+        !script.contains("NETSUPP_MSI_SCOPES"),
+        "one file must not be built twice for two scopes"
+    );
 }

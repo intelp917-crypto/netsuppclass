@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Measure the per-machine install, the one thing `tools/msi-e2e.sh` cannot do
-# without an administrator: install for every user, check Program Files and the
-# shared shortcuts, prove the per-user build refuses to sit next to it, then
-# uninstall and check the machine is clean.
+# Measure the per-machine install of the same single MSI, the one thing
+# `tools/msi-e2e.sh` cannot do without an administrator: install for every
+# user, check Program Files, the shared shortcuts, the firewall rules and the
+# machine login entry, then uninstall with the shipped uninstaller and check
+# the machine is clean.
 #
 #   bash tools/msi-machine.sh [work-folder]
 #
@@ -20,7 +21,7 @@ BUILD=$(sed -n 's/.*BUILD_NUMBER: &str = "\([^"]*\)".*/\1/p' crates/netsupp-core
 COUNT=${BUILD##*.}
 MSI_VERSION=$VERSION.$COUNT
 
-[ -f "dist/$MSI_VERSION/NetSuppClassroom-$MSI_VERSION-perMachine.msi" ] || {
+[ -f "dist/$MSI_VERSION/NetSuppClassroom-$MSI_VERSION.msi" ] || {
     echo "msi-machine: build the MSIs first: bash tools/msi.sh" >&2
     exit 2
 }

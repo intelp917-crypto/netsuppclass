@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The installer measurement of 2.0: build the per-user and the per-machine
-# MSI, install the per-user one, repair it, upgrade it, uninstall it, and
-# try the per-machine one without elevation where Windows Installer must
-# refuse it instead of installing half a program.
+# The installer measurement of 2.0: build the one dual-purpose MSI, install
+# it per user, repair it, upgrade it, uninstall it with the uninstaller it
+# ships, and try a per-machine install without elevation where Windows
+# Installer must refuse it instead of installing half a program.
 #
 #   bash tools/msi-e2e.sh [work-folder]
 #
@@ -30,7 +30,7 @@ done
 
 mkdir -p "$WORK"
 bash tools/msi.sh
-NETSUPP_MSI_VERSION=$UPGRADE_VERSION NETSUPP_MSI_SCOPES=perUser \
+NETSUPP_MSI_VERSION=$UPGRADE_VERSION \
     NETSUPP_MSI_OUT="$WORK/upgrade" bash tools/msi.sh
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass \

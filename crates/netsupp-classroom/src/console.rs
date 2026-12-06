@@ -29,8 +29,6 @@ use crate::wire;
 /// The console binds loopback until the firewall rule of the local-network
 /// milestone exists: listening on every address would open the Windows
 /// firewall, and that decision belongs to its own milestone.
-const DISCOVERY_AT: [u8; 4] = [127, 0, 0, 1];
-
 /// A student that stops sending for this long is offline.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -166,14 +164,17 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         role: Some(Role::Teacher),
         display_name: settings.display_name.clone(),
     };
-    // Loopback is what one computer running both programs needs; a classroom
-    // sets the machine's own address, and then the broadcaster's source address
-    // is the one students answer on, so the whole run is on the real adapter.
+    // Every address, because the console is the teacher's side of a classroom
+    // on a real network: a socket bound to loopback never hears a broadcast
+    // that arrived on the lab's adapter, which is exactly how students stayed
+    // invisible. `listen_address` still narrows it to one adapter when a
+    // school asks, and the installer opens the firewall for the per-machine
+    // install.
     let bind_ip: std::net::IpAddr = match settings.listen_address.as_deref() {
         Some(text) => text
             .parse()
             .with_context(|| format!("`{text}` is not an address to listen on"))?,
-        None => std::net::Ipv4Addr::from(DISCOVERY_AT).into(),
+        None => std::net::Ipv4Addr::UNSPECIFIED.into(),
     };
     let discovery = Listener::bind_at(SocketAddr::new(bind_ip, DISCOVERY_PORT))
         .context("the discovery port could not be bound")?;

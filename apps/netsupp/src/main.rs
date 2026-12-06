@@ -64,7 +64,7 @@ enum Command {
     Student,
     /// Set this computer's role without the window; the installer calls it
     Setup {
-        /// teacher, student or technician
+        /// teacher or student
         #[arg(long)]
         role: String,
         /// The room or lab this computer sits in

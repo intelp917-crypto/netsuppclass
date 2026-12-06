@@ -22,7 +22,6 @@ pub const MAX_NAME: usize = 64;
 const ROLE_NONE: u8 = 0;
 const ROLE_TEACHER: u8 = 1;
 const ROLE_STUDENT: u8 = 2;
-const ROLE_TECHNICIAN: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announce {
@@ -60,7 +59,6 @@ impl Announce {
             None => ROLE_NONE,
             Some(Role::Teacher) => ROLE_TEACHER,
             Some(Role::Student) => ROLE_STUDENT,
-            Some(Role::Technician) => ROLE_TECHNICIAN,
         });
         out.push(self.display_name.len() as u8);
         out.extend_from_slice(self.display_name.as_bytes());
@@ -84,7 +82,6 @@ impl Announce {
             ROLE_NONE => None,
             ROLE_TEACHER => Some(Role::Teacher),
             ROLE_STUDENT => Some(Role::Student),
-            ROLE_TECHNICIAN => Some(Role::Technician),
             other => return Err(DiscoveryError::Role(other)),
         };
         let len_at = role_at + 1;
