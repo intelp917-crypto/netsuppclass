@@ -70,6 +70,7 @@ if ($existing) {
     Write-Host "msi-e2e: removing a previous install $($existing.Key)"
     $null = Run-Msi "/x $($existing.Key) /qn"
 }
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NetSuppAgent' -ErrorAction SilentlyContinue
 
 Write-Host "msi-e2e: installing $Version per user"
 $code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\install.log`""
@@ -226,6 +227,35 @@ if (Test-Path (Join-Path $dataDir 'settings.json')) { Fail 'REMOVEDATA=1 left se
 if (-not (Test-Path (Join-Path $dataDir 'note-for-the-teacher.txt'))) { Fail 'REMOVEDATA=1 removed a file the program did not write' }
 Remove-Item $dataDir -Recurse -Force
 Write-Host 'msi-e2e: REMOVEDATA=1 emptied the program files and left the note the program did not write'
+
+Write-Host 'msi-e2e: a silent install can set the role, the code and the room'
+$provision = Join-Path $Work 'provision'
+if (Test-Path $provision) { Remove-Item $provision -Recurse -Force }
+$code = Run-Msi "/i `"$msi`" /qn ROLE=student CLASSCODE=ABC123 ROOM=Lab3 NETSUPP_DATA=`"$provision`" /l*v `"$Work\provision.log`""
+if ($code -ne 0) { Fail "the provisioning install returned $code, see $Work\provision.log" }
+$settingsFile = Join-Path $provision 'settings.json'
+if (-not (Test-Path $settingsFile)) { Fail 'the provisioning install wrote no settings.json' }
+$settings = Get-Content $settingsFile -Raw | ConvertFrom-Json
+if ($settings.role -ne 'student') { Fail "the provisioned role is '$($settings.role)'" }
+if ($settings.class_code -ne 'ABC123') { Fail "the provisioned code is '$($settings.class_code)'" }
+if ($settings.room -ne 'Lab3') { Fail "the provisioned room is '$($settings.room)'" }
+$run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if (-not $run -or -not $run.NetSuppAgent) { Fail 'the install left no login entry' }
+if ($run.NetSuppAgent -notmatch 'netsupp\.exe"? student') { Fail "the login entry is '$($run.NetSuppAgent)'" }
+$code = Run-Msi "/x `"$msi`" /qn"
+if ($code -ne 0) { Fail "the uninstall after provisioning returned $code" }
+$run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the login entry behind' }
+Write-Host 'msi-e2e: the role, the code and the room were written; the agent joined the login list and left it'
+
+Write-Host 'msi-e2e: AUTOSTART=0 keeps the agent out of the login list'
+$code = Run-Msi "/i `"$msi`" /qn AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""
+if ($code -ne 0) { Fail "the AUTOSTART=0 install returned $code" }
+$run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if ($run -and $run.NetSuppAgent) { Fail 'AUTOSTART=0 still added the login entry' }
+$code = Run-Msi "/x `"$msi`" /qn"
+if ($code -ne 0) { Fail "the uninstall of the AUTOSTART=0 build returned $code" }
+Write-Host 'msi-e2e: AUTOSTART=0 left the login list alone'
 
 Write-Host 'msi-e2e: trying the per-machine MSI without elevation'
 $code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\machine.log`""

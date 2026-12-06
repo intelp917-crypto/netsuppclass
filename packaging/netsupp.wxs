@@ -47,6 +47,17 @@
          program to empty it, before the program itself is removed. -->
     <Property Id="REMOVEDATA" Value="0" />
 
+    <!-- What a lab images once and then never clicks: the role, the class code
+         and the room are properties on the install command line, and the
+         installed program validates and writes them. `AUTOSTART=0` keeps the
+         agent out of the login list; `FIREWALL=0` keeps the per-machine
+         install from opening the discovery and control ports. -->
+    <Property Id="ROLE" Secure="yes" />
+    <Property Id="CLASSCODE" Secure="yes" />
+    <Property Id="ROOM" Secure="yes" />
+    <Property Id="AUTOSTART" Value="1" Secure="yes" />
+    <Property Id="FIREWALL" Value="1" Secure="yes" />
+
     <Upgrade Id="$(var.OtherUpgradeCode)">
       <UpgradeVersion OnlyDetect="yes" Property="NETSUPP_OTHER_SCOPE" Minimum="0.0.0" IncludeMinimum="yes" />
     </Upgrade>
@@ -84,10 +95,66 @@
       Execute="deferred"
       Impersonate="yes"
       Return="ignore" />
+    <!-- The six-character rule and the role words live in `netsupp-core`, so
+         `netsupp setup` is the same rule the window uses: a wrong code fails
+         the install instead of writing half a class. -->
+    <CustomAction
+      Id="ApplyProvisioning"
+      FileRef="AgentProgramExe"
+      ExeCommand="setup --role &quot;[ROLE]&quot; --code &quot;[CLASSCODE]&quot; --room &quot;[ROOM]&quot; --data-dir &quot;[NETSUPP_DATA]&quot;"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="check" />
+    <?if $(var.Scope) = "perMachine" ?>
+      <CustomAction Id="AutoStartOn" FileRef="AgentProgramExe" ExeCommand="autostart --machine"
+                    Execute="deferred" Impersonate="yes" Return="ignore" />
+      <CustomAction Id="AutoStartOff" FileRef="AgentProgramExe" ExeCommand="autostart --off --machine"
+                    Execute="deferred" Impersonate="yes" Return="ignore" />
+    <?else ?>
+      <CustomAction Id="AutoStartOn" FileRef="AgentProgramExe" ExeCommand="autostart"
+                    Execute="deferred" Impersonate="yes" Return="ignore" />
+      <CustomAction Id="AutoStartOff" FileRef="AgentProgramExe" ExeCommand="autostart --off"
+                    Execute="deferred" Impersonate="yes" Return="ignore" />
+    <?endif ?>
+    <?if $(var.Scope) = "perMachine" ?>
+      <!-- A per-machine install runs as an administrator, which is the only
+           way Windows lets a program open a port on purpose. The teacher's
+           console listens on TCP 47822 and both programs use UDP 47821 to find
+           each other; the rules name the programs, not the ports alone. -->
+      <CustomAction Id="FirewallConsoleControl" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console control&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=TCP localport=47822 profile=domain,private enable=yes"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="FirewallConsoleDiscovery" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp console discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp-ui.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="FirewallAgentDiscovery" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall add rule name=&quot;NetSupp agent discovery&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]netsupp.exe&quot; protocol=UDP localport=47821 profile=domain,private enable=yes"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="FirewallConsoleControlOff" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console control&quot;"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="FirewallConsoleDiscoveryOff" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp console discovery&quot;"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+      <CustomAction Id="FirewallAgentDiscoveryOff" Directory="SystemFolder"
+                    ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp agent discovery&quot;"
+                    Execute="deferred" Impersonate="no" Return="ignore" />
+    <?endif ?>
     <InstallExecuteSequence>
       <Custom Action="SetDataFolder" After="CostFinalize" Condition="NOT NETSUPP_DATA" />
+      <Custom Action="ApplyProvisioning" After="InstallFiles" Condition="ROLE" />
+      <Custom Action="AutoStartOn" After="ApplyProvisioning" Condition="AUTOSTART=&quot;1&quot; AND NOT REMOVE" />
+      <Custom Action="AutoStartOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="RemoveDataFolder" Before="RemoveFiles"
               Condition="REMOVEDATA=&quot;1&quot; AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <?if $(var.Scope) = "perMachine" ?>
+        <Custom Action="FirewallConsoleControl" After="InstallFiles" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
+        <Custom Action="FirewallConsoleDiscovery" After="FirewallConsoleControl" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
+        <Custom Action="FirewallAgentDiscovery" After="FirewallConsoleDiscovery" Condition="FIREWALL=&quot;1&quot; AND NOT REMOVE" />
+        <Custom Action="FirewallConsoleControlOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+        <Custom Action="FirewallConsoleDiscoveryOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+        <Custom Action="FirewallAgentDiscoveryOff" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <?endif ?>
     </InstallExecuteSequence>
 
     <Feature Id="Main" Title="NetSupp Classroom" Level="1">

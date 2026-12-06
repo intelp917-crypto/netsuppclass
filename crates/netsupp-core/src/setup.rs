@@ -1,12 +1,15 @@
-//! What the first screen writes into `settings.json`.
+//! What a computer's role is, and what the first screen and the installer both
+//! have to agree on before anything is written.
 //!
-//! The rules live here, outside the window, so they are tested without a
-//! window: a student must bring a six-character class code, a teacher clears
-//! it, and nothing else is a role.
+//! The rules live here, away from the window and away from the installer: a
+//! student must bring a six-character class code, a teacher and a technician
+//! clear it, and nothing else is a role. `netsupp setup` and the first screen
+//! both call this, so a silent install and a person clicking cannot disagree.
 
-use netsupp_core::config::{Role, Settings};
+use crate::config::{Role, Settings};
 use thiserror::Error;
 
+/// The length of a class code.
 pub const CODE_LEN: usize = 6;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -17,7 +20,7 @@ pub enum SetupError {
     Code,
 }
 
-/// Apply the first screen's choice to the settings of this computer.
+/// Apply a choice to the settings of this computer.
 pub fn apply(
     settings: &mut Settings,
     role: &str,
@@ -44,7 +47,8 @@ pub fn apply(
     Ok(())
 }
 
-fn is_code(code: &str) -> bool {
+/// True when `code` may be a class code: six upper-case letters or digits.
+pub fn is_code(code: &str) -> bool {
     code.len() == CODE_LEN
         && code
             .bytes()
@@ -54,7 +58,7 @@ fn is_code(code: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use netsupp_core::config::Settings;
+    use crate::config::Settings;
     use std::path::PathBuf;
 
     fn settings() -> Settings {
@@ -113,6 +117,12 @@ mod tests {
             Err(SetupError::Code)
         );
         assert_eq!(settings.role, None);
+    }
+
+    #[test]
+    fn a_lower_case_code_is_refused() {
+        assert!(!is_code("abc123"));
+        assert!(is_code("ABC123"));
     }
 
     #[test]

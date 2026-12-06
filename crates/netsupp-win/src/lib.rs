@@ -10,6 +10,7 @@
 //! that started it.
 
 pub mod dpapi;
+pub mod autostart;
 pub mod inventory;
 pub mod overlay;
 pub mod picker;

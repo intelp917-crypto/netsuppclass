@@ -78,6 +78,12 @@ foreach ($code in InstalledProducts) {
     Write-Host "msi-machine: removing an earlier install $code"
     $null = Run-Msi "/x $code /qn"
 }
+# A run that failed halfway may have left rules or a login entry behind; the
+# measurement starts from a machine that has neither.
+foreach ($rule in @('NetSupp console control', 'NetSupp console discovery', 'NetSupp agent discovery')) {
+    & netsh.exe advfirewall firewall delete rule name="$rule" 2>&1 | Out-Null
+}
+Remove-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'NetSuppAgent' -ErrorAction SilentlyContinue
 Write-Host "msi-machine: installing $Version for every user"
 $code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\install.log`""
 if ($code -ne 0) { Fail "the per-machine install returned $code, see $Work\install.log" }
@@ -113,6 +119,16 @@ $desktopLink = Get-ChildItem $publicDesktop -Filter *.lnk -ErrorAction SilentlyC
 if (-not $desktopLink) { Fail 'the per-machine install left no shortcut on the shared desktop' }
 Write-Host 'msi-machine: the programs are in Program Files, the shared Start Menu and the shared desktop have their shortcuts'
 
+$rules = @('NetSupp console control', 'NetSupp console discovery', 'NetSupp agent discovery')
+foreach ($rule in $rules) {
+    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
+        Fail "the install left no firewall rule '$rule'"
+    }
+}
+$run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if (-not $run -or -not $run.NetSuppAgent) { Fail 'the machine install left no login entry for every user' }
+Write-Host 'msi-machine: the three firewall rules and the machine-wide login entry are there'
+
 Write-Host 'msi-machine: the per-user build must refuse to sit next to it'
 # A folder an earlier run left behind is not evidence about this attempt.
 $userInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\NetSupp'
@@ -143,6 +159,27 @@ if (Test-Path $installDir) {
 if (Test-Path $menuDir) { Fail 'the uninstall left the shared Start Menu folder behind' }
 if (Test-Path $desktopLink.FullName) { Fail 'the uninstall left the shared desktop shortcut behind' }
 if (ArpEntry $Version) { Fail 'Apps & features still lists the product' }
-Write-Host 'msi-machine: the uninstall removed the files, the three shortcuts, the folders and the entry'
+foreach ($rule in $rules) {
+    if (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue) {
+        Fail "the uninstall left firewall rule '$rule'"
+    }
+}
+$run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the machine login entry behind' }
+Write-Host 'msi-machine: the uninstall removed the files, the three shortcuts, the folders, the entry, the firewall rules and the login entry'
+
+Write-Host 'msi-machine: FIREWALL=0 and AUTOSTART=0 touch neither the firewall nor the login list'
+$code = Run-Msi "/i `"$machineMsi`" /qn FIREWALL=0 AUTOSTART=0 /l*v `"$Work\quiet.log`""
+if ($code -ne 0) { Fail "the quiet install returned $code, see $Work\quiet.log" }
+foreach ($rule in $rules) {
+    if (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue) {
+        Fail "FIREWALL=0 still added the rule '$rule'"
+    }
+}
+$run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if ($run -and $run.NetSuppAgent) { Fail 'AUTOSTART=0 still added the machine login entry' }
+$code = Run-Msi "/x `"$machineMsi`" /qn"
+if ($code -ne 0) { Fail "the uninstall of the quiet install returned $code" }
+Write-Host 'msi-machine: the two switches kept the machine as it was'
 
 Write-Host 'msi-machine: ok'
