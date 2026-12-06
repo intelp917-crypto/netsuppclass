@@ -371,11 +371,12 @@
           Value="1"
           KeyPath="yes" />
       </Component>
-      <!-- The uninstaller in the Start Menu: one entry that works in both
-           contexts, asks Windows for elevation when the product belongs to
-           every user, and hands the product code to Windows Installer. -->
+      <!-- The uninstaller in the Start Menu: a native executable, one entry
+           that works in both contexts, asks Windows for elevation when the
+           product belongs to every user, and hands the product code to
+           Windows Installer. -->
       <Component Id="Uninstaller" Guid="D9F7A4B5-8EA2-4FB4-AB53-A0BC4D5E6F73" Directory="INSTALLFOLDER">
-        <File Id="UninstallScript" Source="resources/uninstall.ps1" />
+        <File Id="UninstallExe" Source="$(var.UninstallerExe)" />
           <Shortcut
             Id="UninstallShortcut"
             Name="حذف نتساپ کلاس"
@@ -383,8 +384,7 @@
             Directory="AppMenuFolder"
             WorkingDirectory="INSTALLFOLDER"
             Icon="AppIcon"
-            Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe"
-            Arguments="-NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]uninstall.ps1&quot;" />
+            Target="[INSTALLFOLDER]NetSuppUninstall.exe" />
         <RegistryValue
           Root="HKMU"
           Key="Software\NetSupp\Components"

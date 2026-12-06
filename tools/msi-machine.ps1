@@ -130,15 +130,16 @@ function MachineLogin() {
 }
 
 function Uninstall-Shipped {
-    $uninstaller = Join-Path $installDir 'uninstall.ps1'
-    if (-not (Test-Path $uninstaller)) { Fail 'the machine install left no uninstall.ps1' }
-    $code = (Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Quiet" -Wait -PassThru).ExitCode
+    $uninstaller = Join-Path $installDir 'NetSuppUninstall.exe'
+    if (-not (Test-Path $uninstaller)) { Fail 'the machine install left no NetSuppUninstall.exe' }
+    $code = (Start-Process -FilePath $uninstaller -ArgumentList '-Quiet' -Wait -PassThru).ExitCode
     if ($code -ne 0) { Fail "the uninstaller returned $code" }
 }
 
 function Assert-Clean {
     if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the console in Program Files' }
     if (Test-Path (Join-Path $installDir 'netsupp.exe')) { Fail 'the uninstall left the agent in Program Files' }
+    if (Test-Path (Join-Path $installDir 'NetSuppUninstall.exe')) { Fail 'the uninstall left the uninstaller in Program Files' }
     if (Test-Path $menuDir) { Fail 'the uninstall left the shared Start Menu folder behind' }
     $desktop = @(Get-ChildItem $publicDesktop -Filter *.lnk -ErrorAction SilentlyContinue |
         Where-Object { (Shortcut-Target $_.FullName) -eq (Join-Path $installDir 'netsupp-ui.exe') })

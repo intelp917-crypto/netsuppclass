@@ -23,10 +23,12 @@ for exe in netsupp.exe netsupp-ui.exe; do
         exit 2
     }
 done
-[ -f resources/uninstall.ps1 ] || {
-    echo "msi: resources/uninstall.ps1 is missing" >&2
-    exit 2
-}
+for source in resources/uninstall.cs resources/uninstall.xaml tools/build-uninstaller.ps1; do
+    [ -f "$source" ] || {
+        echo "msi: $source is missing" >&2
+        exit 2
+    }
+done
 
 VERSION=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
 BUILD=$(sed -n 's/.*BUILD_NUMBER: &str = "\([^"]*\)".*/\1/p' crates/netsupp-core/src/version.rs)
@@ -46,9 +48,13 @@ command -v wix >/dev/null 2>&1 || {
 }
 
 mkdir -p "$OUT"
+UNINSTALLER="$OUT/NetSuppUninstall.exe"
+powershell.exe -NoProfile -ExecutionPolicy Bypass \
+    -File tools/build-uninstaller.ps1 -Out "$(pwd -W)/$UNINSTALLER"
 wix build -arch x64 \
     -d ProductVersion="$MSI_VERSION" \
     -d BinDir="$(pwd -W)/$BIN" \
+    -d UninstallerExe="$(pwd -W)/$UNINSTALLER" \
     packaging/netsupp.wxs \
     -o "$OUT/$NAME"
 echo "msi: $OUT/$NAME"
@@ -71,5 +77,5 @@ wix msi validate "$OUT/$NAME" \
     -sice ICE43 -sice ICE57 -sice ICE61 -sice ICE91 -sice ICE105 -sice ICE20 -sice ICE31
 
 # The installer a school downloads is checked against this list.
-( cd "$OUT" && sha256sum *.msi > SHA256SUMS )
+( cd "$OUT" && sha256sum *.msi NetSuppUninstall.exe > SHA256SUMS )
 echo "msi: $OUT/SHA256SUMS"

@@ -6,7 +6,7 @@
 | design tokens | `resources/design-tokens.json` | generated into `apps/netsupp-ui/web/tokens.css`; a drift test fails |
 | student reader page | `apps/netsupp/web/reader.html` | `include_str!` in `apps/netsupp/src/reader.rs` |
 | application icon | `resources/netsupp.ico` | installer shortcuts and both executables |
-| uninstall helper | `resources/uninstall.ps1` | MSI custom action |
+| uninstaller | `resources/uninstall.cs`, `resources/uninstall.xaml` | compiled to `NetSuppUninstall.exe` by `tools/build-uninstaller.ps1` and shipped by the MSI |
 | about / version / developer | `crates/netsupp-core/src/version.rs` | `AboutInfo` |
 
 ## Typeface

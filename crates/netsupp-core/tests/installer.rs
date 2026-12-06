@@ -27,7 +27,7 @@ fn the_installer_is_one_dual_purpose_package() {
         "ProgramMenuFolder",
         "netsupp-ui.exe",
         "netsupp.exe",
-        "uninstall.ps1",
+        "NetSuppUninstall.exe",
         "MajorUpgrade",
         "AllowSameVersionUpgrades=\"yes\"",
         "ARPPRODUCTICON",
@@ -50,11 +50,18 @@ fn the_installer_is_one_dual_purpose_package() {
         "one product has one upgrade code"
     );
 
-    let uninstaller = read("resources/uninstall.ps1");
-    for needle in ["msiexec.exe", "/x", "RunAs", "DisplayName"] {
+    let uninstaller = read("resources/uninstall.cs");
+    let window = read("resources/uninstall.xaml");
+    for needle in ["msiexec.exe", "/x", "runas", "DisplayName"] {
         assert!(
             uninstaller.contains(needle),
-            "resources/uninstall.ps1 must contain {needle}"
+            "resources/uninstall.cs must contain {needle}"
+        );
+    }
+    for needle in ["DataCheck", "ProgressPanel", "ResultPanel"] {
+        assert!(
+            window.contains(needle),
+            "resources/uninstall.xaml must contain {needle}"
         );
     }
 }

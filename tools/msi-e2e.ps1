@@ -201,15 +201,16 @@ foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
 Write-Host "msi-e2e: the upgrade replaced $before with $($after.Key)"
 
 Write-Host 'msi-e2e: uninstalling with the uninstaller the package ships'
-$uninstaller = Join-Path $installDir 'uninstall.ps1'
-if (-not (Test-Path $uninstaller)) { Fail 'the install left no uninstall.ps1' }
-$uninstallLink = $shortcuts | Where-Object { (Shortcut-Target $_.FullName) -match 'powershell[.]exe$' } | Select-Object -First 1
+$uninstaller = Join-Path $installDir 'NetSuppUninstall.exe'
+if (-not (Test-Path $uninstaller)) { Fail 'the install left no NetSuppUninstall.exe' }
+$uninstallLink = $shortcuts | Where-Object { (Shortcut-Target $_.FullName) -match 'NetSuppUninstall[.]exe$' } | Select-Object -First 1
 if (-not $uninstallLink) { Fail 'the Start Menu has no uninstall shortcut' }
-if ((Shortcut-Target $uninstallLink.FullName) -notmatch 'powershell[.]exe$') { Fail 'the uninstall shortcut does not start powershell' }
-$code = (Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Quiet" -Wait -PassThru).ExitCode
+if ((Shortcut-Target $uninstallLink.FullName) -notmatch 'NetSuppUninstall[.]exe$') { Fail 'the uninstall shortcut does not start the uninstaller' }
+$code = (Start-Process -FilePath $uninstaller -ArgumentList '-Quiet' -Wait -PassThru).ExitCode
 if ($code -ne 0) { Fail "the uninstaller returned $code" }
 if (ArpEntry) { Fail 'Apps & features still lists NetSupp Classroom' }
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the window behind' }
+if (Test-Path $uninstaller) { Fail 'the uninstall left the uninstaller behind' }
 if (Test-Path $desktopLink.FullName) { Fail 'the uninstall left the desktop shortcut behind' }
 Write-Host 'msi-e2e: the uninstall removed the files, the shortcuts and the entry'
 
