@@ -6,8 +6,7 @@
    rest of the program reads. Opened as a plain page (for development and for
    the screenshots), it falls back to this browser's storage and says so. */
 
-const KEY = 'netsupp.setup.v1';
-const CODE = /^[A-Z0-9]{6}$/;
+const KEY = 'netsupp.setup.v2';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -19,8 +18,6 @@ const elements = {
   setup: $('#setup'),
   done: $('#done'),
   roles: $$('.role'),
-  codePanel: $('#code-panel'),
-  code: $('#class-code'),
   room: $('#room'),
   error: $('#form-error'),
   next: $('#continue'),
@@ -28,13 +25,10 @@ const elements = {
   doneTitle: $('#done-title'),
   doneText: $('#done-text'),
   doneRole: $('#done-role'),
-  doneCodeRow: $('#done-code-row'),
-  doneCode: $('#done-code'),
   doneNext: $('#done-next'),
   doneWhere: $('#done-where'),
   console: $('#console'),
   consoleSubtitle: $('#console-subtitle'),
-  consoleCode: $('#class-code-view'),
   onlineCount: $('#online-count'),
   devicesCount: $('#devices-count'),
   shareScreen: $('#share-screen'),
@@ -47,7 +41,6 @@ const elements = {
   reportMinutes: $('#report-minutes'),
   reportTable: $('#report-table'),
   roomGroups: $('#room-groups'),
-  manageCode: $('#manage-code'),
   search: $('#device-search'),
   onlineFilter: $('#online-filter'),
   roomFilter: $('#room-filter'),
@@ -128,7 +121,6 @@ const elements = {
 
 const state = {
   role: null,
-  code: '',
   room: '',
   where: '',
   query: '',
@@ -149,22 +141,11 @@ function tauriInvoke() {
     : null;
 }
 
-function normalizeCode(text) {
-  return text.toUpperCase().replace(/\s+/g, '');
-}
-
-function codeIsValid() {
-  return state.role !== 'student' || CODE.test(state.code);
-}
-
 function paint() {
   for (const card of elements.roles) {
     card.dataset.checked = String(card.dataset.role === state.role);
   }
-  elements.codePanel.hidden = state.role !== 'student';
-  elements.next.disabled = state.role === null || !codeIsValid();
-  const invalid = state.role === 'student' && state.code !== '' && !CODE.test(state.code);
-  elements.code.setAttribute('aria-invalid', String(invalid));
+  elements.next.disabled = state.role === null;
 }
 
 function showError(message) {
@@ -184,25 +165,23 @@ function readBrowser() {
   return null;
 }
 
-function writeBrowser(role, code, room) {
+function writeBrowser(role, room) {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ role, code, room }));
+    localStorage.setItem(KEY, JSON.stringify({ role, room }));
     return true;
   } catch {
     return false;
   }
 }
 
-function showSaved(role, code, where, room = '') {
+function showSaved(role, where, room = '') {
   state.role = role;
-  state.code = code || '';
   state.room = room || '';
   state.where = where;
   const input = document.querySelector(`input[name="role"][value="${role}"]`);
   if (input) {
     input.checked = true;
   }
-  elements.code.value = state.code;
   elements.room.value = state.room;
   paint();
   if (role === 'technician') {
@@ -222,14 +201,12 @@ function finish() {
     ? 'این رایانه اکنون نقش معلم را دارد'
     : 'این رایانه اکنون نقش دانش‌آموز را دارد';
   elements.doneText.textContent = teacher
-    ? 'کنسول معلم در این رایانه باز می‌شود و کد کلاس را به دانش‌آموزها می‌دهد.'
+    ? 'کنسول معلم در این رایانه باز می‌شود و هر دستگاه دانش‌آموز خودش پیدا می‌شود.'
     : 'عامل دانش‌آموز در سینی سیستم اجرا می‌شود و با همین کد به کلاس می‌پیوندد.';
   elements.doneRole.textContent = teacher ? 'معلم' : 'دانش‌آموز';
-  elements.doneCodeRow.hidden = teacher;
-  elements.doneCode.textContent = state.code;
   elements.doneWhere.textContent = state.where;
   elements.doneNext.textContent = teacher
-    ? 'کد کلاس در کنسول دیده می‌شود؛ همان را به دانش‌آموزها بدهید.'
+    ? 'عامل را روی دستگاه‌های دانش‌آموز اجرا کنید؛ پیوند خودکار است.'
     : 'عامل دانش‌آموز در سینی سیستم اجرا می‌شود و با همین کد به کلاس می‌پیوندد.';
   elements.setup.hidden = true;
   elements.done.hidden = false;
@@ -237,8 +214,6 @@ function finish() {
 
 function reset() {
   state.role = null;
-  state.code = '';
-  elements.code.value = '';
   for (const input of $$('input[name="role"]')) {
     input.checked = false;
   }
@@ -253,14 +228,7 @@ function reset() {
 function choose(role) {
   state.role = role;
   showError('');
-  if (role !== 'student') {
-    state.code = '';
-    elements.code.value = '';
-  }
   paint();
-  if (role === 'student') {
-    elements.code.focus();
-  }
 }
 
 async function persist() {
@@ -269,7 +237,6 @@ async function persist() {
     try {
       await invoke('save_setup', {
         role: state.role,
-        code: state.role === 'student' ? state.code : null,
         room: state.room,
       });
       return 'در settings.json همین رایانه ذخیره شد.';
@@ -278,7 +245,7 @@ async function persist() {
       return null;
     }
   }
-  return writeBrowser(state.role, state.code, state.room)
+  return writeBrowser(state.role, state.room)
     ? 'در همین مرورگر ذخیره شد؛ اجرای برنامه آن را در settings.json نگه می‌دارد.'
     : null;
 }
@@ -291,10 +258,10 @@ let composeTarget = null;
 
 /* One icon set, drawn inline: no emoji, no image downloads. */
 const ICONS = {
-  info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/></svg>',
-  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
-  message: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H10l-5 4z"/></svg>',
-  unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 7.7-1.5"/></svg>',
+  info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4"/><path d="M12 11.2v5.2"/><path d="M12 7.9v.5"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.8" y="10.2" width="14.4" height="9.6" rx="3"/><path d="M8.4 10.2V7.7a3.6 3.6 0 0 1 7.2 0v2.5"/><path d="M12 13.9v2.3"/></svg>',
+  message: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15.4a2.6 2.6 0 0 1-2.6 2.6H9.2L5 21v-3H6.6A2.6 2.6 0 0 1 4 15.4V8.6A2.6 2.6 0 0 1 6.6 6h10.8A2.6 2.6 0 0 1 20 8.6z"/></svg>',
+  unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.8" y="10.2" width="14.4" height="9.6" rx="3"/><path d="M8.4 10.2V7.7a3.6 3.6 0 0 1 6.7-1.7"/><path d="M12 13.9v2.3"/></svg>',
 };
 
 function createCard() {
@@ -450,8 +417,6 @@ function draw(canvas, device) {
 
 function render(view) {
   state.view = view;
-  elements.consoleCode.textContent = view.class_code || '——';
-  elements.manageCode.textContent = view.class_code || '——';
   elements.consoleSubtitle.textContent = view.devices.length
     ? `${view.devices.length.toLocaleString('fa-IR')} دستگاه در این کلاس؛ هر ثانیه تازه می‌شود.`
     : 'با پیوستن اولین دستگاه، این دیوار زنده می‌شود.';
@@ -756,7 +721,7 @@ function applyFilters() {
   elements.devicesEmpty.hidden = visible > 0;
   if (total === 0) {
     elements.emptyTitle.textContent = 'هنوز دستگاهی نپیوسته است.';
-    elements.emptyText.textContent = 'کد کلاس را به دانش‌آموزها بدهید؛ هر دستگاه با اولین اتصال اینجا ظاهر می‌شود.';
+    elements.emptyText.textContent = 'عامل را روی دستگاه‌های دانش‌آموز اجرا کنید؛ هر دستگاه خودش پیدا می‌شود و اینجا ظاهر می‌شود.';
   } else if (visible === 0) {
     elements.emptyTitle.textContent = 'چیزی با این فیلتر پیدا نشد.';
     elements.emptyText.textContent = 'جستجو را پاک کنید یا فیلتر اتاق و آنلاین را بردارید.';
@@ -960,11 +925,6 @@ async function submit() {
     showError('اول نقش این رایانه را انتخاب کنید.');
     return;
   }
-  if (state.role === 'student' && !CODE.test(state.code)) {
-    showError('کد کلاس باید شش کاراکتر لاتین یا رقم باشد، مثل ABC123.');
-    elements.code.focus();
-    return;
-  }
   showError('');
   elements.next.disabled = true;
   const where = await persist();
@@ -1002,22 +962,14 @@ for (const card of elements.roles) {
   card.querySelector('input').addEventListener('change', () => choose(card.dataset.role));
 }
 
-elements.code.addEventListener('input', () => {
-  state.code = normalizeCode(elements.code.value);
-  elements.code.value = state.code;
-  paint();
-});
-
 elements.room.addEventListener('input', () => {
   state.room = elements.room.value;
 });
 
-elements.code.addEventListener('keydown', (event) => {
+elements.room.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();
-    if (state.role && codeIsValid()) {
-      submit();
-    }
+    submit();
   }
 });
 
@@ -1458,7 +1410,7 @@ async function bootstrap() {
         if (saved.role === 'teacher' && (await startTeacherConsole())) {
           return;
         }
-        showSaved(saved.role, saved.code, 'از settings.json همین رایانه خوانده شد.', saved.room);
+        showSaved(saved.role, 'از settings.json همین رایانه خوانده شد.', saved.room);
         return;
       }
     } catch {
@@ -1467,7 +1419,7 @@ async function bootstrap() {
   } else {
     const saved = readBrowser();
     if (saved) {
-      showSaved(saved.role, saved.code, 'از حافظهٔ همین مرورگر خوانده شد.', saved.room);
+      showSaved(saved.role, 'از حافظهٔ همین مرورگر خوانده شد.', saved.room);
       return;
     }
   }

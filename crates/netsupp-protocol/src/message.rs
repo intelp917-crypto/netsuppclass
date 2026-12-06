@@ -1,6 +1,6 @@
 //! The messages a frame can carry.
 //!
-//! Version 2 starts with the ping, the hello, the welcome and the health
+//! Version 3 starts with the ping, the hello, the welcome and the health
 //! report: enough for one student to join a class, be accepted and keep
 //! telling the teacher it is alive. Every later message is added one at a
 //! time, with its own test and its own row in `docs/PROTOCOL.md`.
@@ -32,7 +32,6 @@ const KIND_SCREEN: u8 = 32;
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
 const MAX_REASON: usize = 255;
-const CODE_LEN: usize = 6;
 
 /// The largest raw picture one frame may carry: 200 × 105 × 3 = 63,000 bytes,
 /// under the frame's 64 KiB body limit.
@@ -73,13 +72,12 @@ pub enum Message {
     Pong {
         nonce: u64,
     },
-    /// A student asks to join a class. The code is present only on the first
-    /// join; a remembered student sends no code.
+    /// A student asks to join a class. Nothing is typed by hand: the agent
+    /// announces itself and the teacher's console takes it in.
     Hello {
         version: u16,
         device: DeviceId,
         name: String,
-        code: Option<String>,
     },
     /// The teacher's answer to one hello.
     Welcome {
@@ -205,16 +203,11 @@ impl Message {
                 version,
                 device,
                 name,
-                code,
             } => {
                 out.push(KIND_HELLO);
                 out.extend_from_slice(&version.to_be_bytes());
                 out.extend_from_slice(device.as_bytes());
                 put_str(&mut out, name);
-                match code {
-                    Some(code) => put_str(&mut out, code),
-                    None => out.push(0),
-                }
             }
             Message::Welcome { accepted, reason } => {
                 out.push(KIND_WELCOME);
@@ -361,13 +354,10 @@ impl Message {
                     *slot = byte(rest, &mut at)?;
                 }
                 let name = string(rest, &mut at, MAX_NAME)?;
-                let code = string(rest, &mut at, CODE_LEN)?;
-                let code = if code.is_empty() { None } else { Some(code) };
                 Message::Hello {
                     version,
                     device: DeviceId::from_bytes(device),
                     name,
-                    code,
                 }
             }
             KIND_WELCOME => {
@@ -585,7 +575,6 @@ mod tests {
             version: VERSION,
             device: device(),
             name: "کلاس ۱۰۲".to_string(),
-            code: Some("ABC123".to_string()),
         }
     }
 
@@ -734,17 +723,6 @@ mod tests {
             Message::decode(&bytes),
             Err(ProtocolError::Message("the thumbnail size is out of range"))
         );
-    }
-
-    #[test]
-    fn a_remembered_student_sends_no_code() {
-        let message = Message::Hello {
-            version: VERSION,
-            device: device(),
-            name: "کلاس ۱۰۲".to_string(),
-            code: None,
-        };
-        round_trip(message);
     }
 
     #[test]

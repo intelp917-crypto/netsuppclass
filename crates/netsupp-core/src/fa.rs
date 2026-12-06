@@ -1,7 +1,7 @@
 //! The two Persian text rules every screen and every report follows.
 //!
 //! 1. Numbers the reader looks at are Persian digits; numbers the reader types
-//!    or copies (an address, a port, the class code) stay Latin inside their own
+//!    or copies (an address, a port) stay Latin inside their own
 //!    left-to-right span, so they can be typed back exactly.
 //! 2. Nothing is ever inserted between the letters of a word: no `letter-spacing`
 //!    and no breaking inside a word, because a gap between letters breaks the

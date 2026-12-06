@@ -1,0 +1,843 @@
+/* NetSupp Classroom: the visual refresh.
+   These rules sit on top of the two layers above (tokens.css and theme.css)
+   and keep every class and every hook the window's script uses. The aim is
+   one calm, deliberate surface: a paper-quiet canvas, one deep teal that
+   carries meaning, copper only where something is live, and depth made of
+   hairline borders rather than heavy shadows. */
+
+:root {
+  --card-shadow:
+    0 1px 0 color-mix(in srgb, var(--surface) 70%, transparent) inset,
+    0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent),
+    0 18px 40px -26px color-mix(in srgb, var(--ink) 34%, transparent);
+  --card-shadow-hover:
+    0 1px 0 color-mix(in srgb, var(--surface) 80%, transparent) inset,
+    0 2px 4px color-mix(in srgb, var(--ink) 6%, transparent),
+    0 28px 56px -26px color-mix(in srgb, var(--ink) 40%, transparent);
+  --button-shadow:
+    0 1px 0 color-mix(in srgb, #fff 16%, transparent) inset,
+    0 10px 22px -14px color-mix(in srgb, var(--accent) 80%, transparent);
+  --ring-hairline: color-mix(in srgb, var(--accent) 14%, transparent);
+  --plate: linear-gradient(
+    152deg,
+    color-mix(in srgb, var(--accent) 12%, var(--surface)),
+    color-mix(in srgb, var(--accent) 4%, var(--surface))
+  );
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --card-shadow:
+      0 1px 0 color-mix(in srgb, #fff 4%, transparent) inset,
+      0 1px 2px color-mix(in srgb, #000 40%, transparent),
+      0 20px 44px -28px color-mix(in srgb, #000 80%, transparent);
+    --card-shadow-hover:
+      0 1px 0 color-mix(in srgb, #fff 6%, transparent) inset,
+      0 2px 6px color-mix(in srgb, #000 46%, transparent),
+      0 30px 60px -28px color-mix(in srgb, #000 90%, transparent);
+    --plate: linear-gradient(
+      152deg,
+      color-mix(in srgb, var(--accent) 14%, var(--surface)),
+      color-mix(in srgb, var(--accent) 5%, var(--surface))
+    );
+  }
+}
+
+/* --- the room ------------------------------------------------------- */
+
+body {
+  line-height: 1.75;
+  background-image: radial-gradient(
+    120% 80% at 50% -10%,
+    color-mix(in srgb, var(--accent) 7%, transparent),
+    transparent 62%
+  );
+  background-attachment: fixed;
+}
+
+.ambient-orb {
+  filter: blur(120px);
+  opacity: 0.5;
+}
+
+.ambient-grid {
+  background-size: 112px 112px;
+  opacity: 0.22;
+  mask-image: radial-gradient(ellipse at 50% -6%, black 12%, transparent 66%);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 40%, transparent) transparent;
+}
+
+/* --- top bar -------------------------------------------------------- */
+
+.topbar {
+  padding-block: 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: color-mix(in srgb, var(--bg) 76%, transparent);
+  backdrop-filter: blur(22px) saturate(160%);
+}
+
+.brand-mark {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  border: 1px solid var(--card-border);
+  background: var(--plate);
+  box-shadow: var(--card-shadow);
+}
+
+.brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+
+.brand-mark img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.brand-name {
+  font-size: 17px;
+  letter-spacing: -0.002em;
+}
+
+.brand-sub {
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--muted) 92%, transparent);
+}
+
+.pill {
+  min-height: 32px;
+  border-radius: 11px;
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-weight: 600;
+}
+
+.pill-quiet {
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.version {
+  padding-inline: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- page & type ---------------------------------------------------- */
+
+.page {
+  gap: clamp(26px, 3.2vw, 38px);
+  padding-top: clamp(20px, 3vw, 34px);
+}
+
+.intro {
+  max-width: 640px;
+  gap: 10px;
+}
+
+.eyebrow {
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 82%, var(--ink));
+}
+
+.eyebrow::before {
+  width: 18px;
+  height: 2px;
+  background: var(--highlight);
+}
+
+.display {
+  font-size: clamp(29px, 3.6vw, 40px);
+  line-height: 1.42;
+  letter-spacing: -0.006em;
+}
+
+.display.small {
+  font-size: clamp(23px, 2.6vw, 29px);
+  line-height: 1.45;
+}
+
+.lede {
+  font-size: 15px;
+  line-height: 1.95;
+  color: color-mix(in srgb, var(--muted) 96%, var(--ink));
+  max-width: 58ch;
+}
+
+.honest {
+  border-top: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  padding-top: 14px;
+  font-size: 11.5px;
+}
+
+/* --- surfaces ------------------------------------------------------- */
+
+.card,
+.role,
+.device,
+.table-card,
+.rail,
+.console-head {
+  border-radius: var(--radius-card);
+  border-color: color-mix(in srgb, var(--line) 88%, transparent);
+}
+
+.card {
+  padding: clamp(20px, 2.2vw, 26px);
+  gap: 14px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 100%, transparent),
+    color-mix(in srgb, var(--surface) 96%, var(--bg))
+  );
+}
+
+.card-icon,
+.tool-icon {
+  border-radius: 12px;
+  background: var(--plate);
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  color: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+
+.card-icon svg,
+.tool-icon svg {
+  stroke-width: 1.6;
+}
+
+.card-title {
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.card-text {
+  font-size: 13px;
+  line-height: 1.95;
+  color: color-mix(in srgb, var(--muted) 96%, var(--ink));
+}
+
+/* --- role chooser --------------------------------------------------- */
+
+.roles {
+  gap: 16px;
+}
+
+.role {
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 14px;
+  row-gap: 12px;
+  padding: clamp(18px, 2vw, 24px);
+  background: linear-gradient(
+    180deg,
+    var(--surface),
+    color-mix(in srgb, var(--surface) 97%, var(--bg))
+  );
+}
+
+.role-icon {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.role-body {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.role-points {
+  grid-column: 1 / -1;
+}
+
+.role:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  box-shadow: var(--card-shadow-hover);
+}
+
+.role-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: color-mix(in srgb, var(--accent) 96%, var(--ink));
+  box-shadow: none;
+}
+
+.role-icon svg {
+  width: 27px;
+  height: 27px;
+  stroke-width: 1.75;
+}
+
+.role-title {
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.role-text {
+  font-size: 13px;
+  line-height: 1.9;
+}
+
+.role-points span {
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 86%, transparent);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.role-check {
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+  width: 21px;
+  height: 21px;
+  border-width: 1.5px;
+  background: transparent;
+  opacity: 0;
+  transform: scale(0.9);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.role[data-checked="true"] .role-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.role[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 7%, var(--surface)),
+    var(--surface)
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
+    var(--card-shadow-hover);
+}
+
+.role[data-checked="true"] .role-icon {
+  background: linear-gradient(
+    152deg,
+    var(--accent),
+    color-mix(in srgb, var(--accent) 76%, var(--ink))
+  );
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.role[data-checked="true"] .role-check {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* --- forms and buttons ---------------------------------------------- */
+
+.field {
+  border-radius: var(--radius-field);
+  border-color: color-mix(in srgb, var(--line) 96%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.field:focus {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
+    inset 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--ink) 86%, var(--muted));
+}
+
+.code-input {
+  height: 62px;
+  letter-spacing: 0.22em;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+}
+
+.button {
+  padding-inline: 20px;
+  border-radius: 13px;
+  font-size: 13.5px;
+  font-weight: 600;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 94%, #fff),
+    var(--accent)
+  );
+}
+
+.button:hover {
+  background: linear-gradient(
+    180deg,
+    var(--accent),
+    color-mix(in srgb, var(--accent) 84%, var(--ink))
+  );
+}
+
+.button.quiet {
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border-color: color-mix(in srgb, var(--line) 96%, transparent);
+}
+
+.button.quiet:hover {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.help {
+  font-size: 11.5px;
+}
+
+/* --- the receipt ----------------------------------------------------- */
+
+.receipt {
+  max-width: 600px;
+  overflow: hidden;
+}
+
+.receipt::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 70%, transparent),
+    transparent
+  );
+}
+
+.summary {
+  gap: 10px;
+}
+
+.summary div {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  border-color: color-mix(in srgb, var(--line) 92%, transparent);
+}
+
+.summary dt {
+  font-size: 11px;
+}
+
+.summary dd {
+  font-size: 15px;
+}
+
+/* --- console head and rail ------------------------------------------ */
+
+.console-shell {
+  gap: 16px;
+}
+
+.console-head {
+  padding: 18px clamp(16px, 2vw, 24px);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent) 5%, var(--surface)),
+      var(--surface) 70%
+    );
+}
+
+.console-heading .title {
+  font-size: 18px;
+}
+
+.search-box {
+  height: 44px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.search-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.stat {
+  min-width: 92px;
+  padding: 7px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 66%, transparent);
+}
+
+.stat span {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.stat strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail {
+  padding: 9px;
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+}
+
+.rail-nav {
+  gap: 2px;
+}
+
+.rail-item {
+  position: relative;
+  min-height: 44px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.rail-item::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -9px;
+  inset-block: 12px;
+  width: 3px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.rail-item svg {
+  width: 17px;
+  height: 17px;
+  color: color-mix(in srgb, var(--muted) 92%, transparent);
+}
+
+.rail-item.active {
+  color: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.rail-item.active::before {
+  background: var(--accent);
+}
+
+.rail-item.active svg {
+  color: inherit;
+}
+
+.rail-card {
+  gap: 4px;
+  padding: 13px;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--line) 84%, transparent);
+  background: var(--plate);
+}
+
+.rail-card strong {
+  font-size: 21px;
+  letter-spacing: 0.1em;
+  color: color-mix(in srgb, var(--accent) 90%, var(--ink));
+  direction: ltr;
+  text-align: center;
+  padding-block: 2px;
+}
+
+/* --- the wall of devices -------------------------------------------- */
+
+.page-title {
+  font-size: 18px;
+}
+
+.devices {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.device {
+  background: var(--surface);
+}
+
+.device-shot {
+  background:
+    radial-gradient(
+      120% 140% at 18% 0%,
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(
+      168deg,
+      color-mix(in srgb, var(--ink) 4%, var(--field)),
+      color-mix(in srgb, var(--ink) 10%, var(--field))
+    );
+}
+
+.device-online {
+  top: 9px;
+  inset-inline-start: 9px;
+  padding: 3px 9px 3px 8px;
+  border-radius: 999px;
+  border-color: color-mix(in srgb, #fff 22%, transparent);
+  background: color-mix(in srgb, #000 40%, transparent);
+  color: #F4F8F6;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.device-online .dot {
+  background: var(--success);
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--plate);
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  font-size: 13px;
+}
+
+.device-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.device-tags {
+  gap: 5px;
+  padding: 0 14px 10px;
+}
+
+.device-tag {
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.device-tag.room {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: color-mix(in srgb, var(--accent) 84%, var(--ink));
+}
+
+.icon-btn {
+  width: 33px;
+  height: 33px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  border-color: color-mix(in srgb, var(--line) 92%, transparent);
+}
+
+.icon-btn:hover {
+  color: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.command-result {
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font-size: 11px;
+}
+
+.device-lesson,
+.device-assignment {
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+}
+
+.device-help {
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--highlight) 11%, transparent);
+  color: color-mix(in srgb, var(--highlight) 78%, var(--ink));
+}
+
+.transfer-bar {
+  height: 4px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+/* --- the empty wall -------------------------------------------------- */
+
+.empty-state {
+  gap: 12px;
+  padding: clamp(30px, 6vw, 66px) var(--space-l);
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--line) 96%, transparent);
+  background:
+    radial-gradient(
+      90% 120% at 50% 0%,
+      color-mix(in srgb, var(--accent) 7%, transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.empty-state svg {
+  width: clamp(104px, 15vw, 138px);
+}
+
+.empty-state p {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* --- tables and reports --------------------------------------------- */
+
+.table-card {
+  background: var(--surface);
+}
+
+.data-table th {
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  color: color-mix(in srgb, var(--muted) 96%, transparent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  backdrop-filter: blur(10px);
+}
+
+.data-table td {
+  padding: 10px 14px;
+}
+
+.data-table tbody tr:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+
+.status-pill {
+  padding: 2px 9px;
+  border-radius: 8px;
+}
+
+.status-pill.online {
+  color: color-mix(in srgb, var(--success) 76%, var(--ink));
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.mini-stat {
+  padding: 15px 16px;
+  border-radius: 14px;
+}
+
+.mini-stat strong {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.class-code-big {
+  border-radius: 13px;
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: color-mix(in srgb, var(--accent) 90%, var(--ink));
+  letter-spacing: 0.2em;
+}
+
+/* --- dialogs -------------------------------------------------------- */
+
+.compose,
+.pdf-reader,
+.drawer-panel {
+  border-radius: var(--radius-dialog);
+  border-color: color-mix(in srgb, var(--line) 90%, transparent);
+}
+
+.compose::backdrop,
+.pdf-reader::backdrop {
+  background: color-mix(in srgb, var(--ink) 34%, transparent);
+  backdrop-filter: blur(8px) saturate(120%);
+}
+
+.drawer-panel {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 99%, transparent),
+    var(--surface)
+  );
+}
+
+.drawer-shot {
+  border-radius: 14px;
+}
+
+.drawer-facts > div,
+.tech-facts > div {
+  border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.dropzone {
+  border-radius: 14px;
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+.dropzone:hover,
+.dropzone.over {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.picked {
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--line));
+}
+
+/* --- footer --------------------------------------------------------- */
+
+.foot {
+  padding-top: 20px;
+  gap: 10px;
+  font-size: 11.5px;
+  border-top-color: color-mix(in srgb, var(--line) 72%, transparent);
+}
+
+.foot .sep {
+  color: color-mix(in srgb, var(--highlight) 70%, transparent);
+  opacity: 1;
+}
+
+/* a quiet pill keeps its own width inside a column */
+.promise .pill {
+  align-self: flex-start;
+}
+
+.role {
+  height: 100%;
+}

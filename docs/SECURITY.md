@@ -32,7 +32,7 @@ Honest list, not a promise:
   machine (`MachineGuid`), so a Deep Freeze restore keeps the same identity.
 - The teacher's public key is pinned at enrollment in M2; today a key is only
   checked as a valid Ed25519 key, not as the key of this class.
-- The class code is an HMAC over a one-time code in M2; today the field exists
+- A signed hello replaces the class code; today the console accepts any hello
   in `settings.json` and is not yet used by a handshake.
 - The session handshake (X25519 ephemeral key, AEAD with directional
   counters) is not built; M2 owns it.

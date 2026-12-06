@@ -6,13 +6,15 @@
 #
 #   bash tools/e2e.sh [data-folder]
 #
-# The console listens on loopback until the firewall milestone; a classroom on
-# the local network is a later measurement and STATUS.md says so.
+# The console listens on loopback unless NETSUPP_LAN names this machine's own
+# address; then it binds every address and the run must hear the student's
+# announcement arrive from that address, which is what tools/lan.sh measures.
 
 set -euo pipefail
 
 BIN=${NETSUPP_BIN:-./target/debug/netsupp.exe}
 DIR=${1:-.tmp/m2}
+LAN_IP=${NETSUPP_LAN:-}
 WINDOWS=0
 case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) WINDOWS=1 ;;
@@ -74,33 +76,22 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 rm -rf "$DIR"
 mkdir -p "$DIR/console" "$DIR/agent"
 
-"$BIN" --data-dir "$DIR/console" teacher >"$DIR/console.out" 2>&1 &
+console_cmd=("$BIN" --data-dir "$DIR/console" teacher)
+if [ -n "$LAN_IP" ]; then
+    console_cmd+=(--bind 0.0.0.0)
+fi
+"${console_cmd[@]}" >"$DIR/console.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/console/netsupp.pid" ] && break
     sleep 0.05
 done
 teacher_pid=$(cat "$DIR/console/netsupp.pid" 2>/dev/null || true)
 
-code=""
-for _ in $(seq 1 200); do
-    code=$("$BIN" --data-dir "$DIR/console" code 2>/dev/null | tr -d '\r' || true)
-    if [ "${#code}" = 6 ]; then
-        break
-    fi
-    code=""
-    sleep 0.1
-done
-if [ -z "$code" ]; then
-    echo "e2e: FAILED: the console never made a class code" >&2
-    cat "$DIR/console.out" >&2 || true
-    exit 1
-fi
-echo "e2e: class code $code"
 wait_for "$DIR/console/console.log" "the console listens for students"
 
 # The tray icon belongs to the student's desktop; a script stops the agent
 # with a kill and would leave a dead icon, so the tests keep it away.
-NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -108,6 +99,25 @@ done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
 wait_for "$DIR/agent/agent.log" "joined the class"
 wait_for "$DIR/console/console.log" "device enrolled"
+if [ -n "$LAN_IP" ]; then
+    # The student's own copy on loopback is not the measurement: this waits for
+    # a copy that arrived from an address, and names it.
+    heard=""
+    for _ in $(seq 1 200); do
+        heard=$(grep -oE 'from ([0-9]{1,3}\.){3}[0-9]{1,3}:' "$DIR/console/console.log" 2>/dev/null \
+            | grep -v '127\.0\.0\.1:' | head -1 || true)
+        if [ -n "$heard" ]; then
+            break
+        fi
+        sleep 0.1
+    done
+    if [ -z "$heard" ]; then
+        echo "e2e: FAILED: no announcement arrived over the network" >&2
+        cat "$DIR/console/console.log" >&2 || true
+        exit 1
+    fi
+    echo "e2e: an announcement crossed the network ${heard%:}"
+fi
 wait_for "$DIR/console/console.log" "health"
 echo "e2e: the student joined and reported health"
 
@@ -121,25 +131,6 @@ echo "$devices" | grep -q " student " || {
     exit 1
 }
 echo "e2e: the console remembers the student"
-
-# A wrong code must be refused, and the refused student must not be enrolled.
-wrong_code=ZZZZZZ
-[ "$code" = "$wrong_code" ] && wrong_code=YYYYYY
-mkdir -p "$DIR/wrong"
-NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
-for _ in $(seq 1 100); do
-    [ -f "$DIR/wrong/netsupp.pid" ] && break
-    sleep 0.05
-done
-wrong_pid=$(cat "$DIR/wrong/netsupp.pid" 2>/dev/null || true)
-wait_for "$DIR/console/console.log" "a student was refused"
-wait_for "$DIR/wrong/agent.log" "the teacher refused"
-if grep -q '"enrolled": true' "$DIR/wrong/settings.json" 2>/dev/null; then
-    echo "e2e: FAILED: a refused student was marked enrolled" >&2
-    exit 1
-fi
-stop "$wrong_pid"
-echo "e2e: a wrong class code was refused"
 
 old_pid=$agent_pid
 stop "$old_pid"
@@ -158,7 +149,7 @@ done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
 wait_for "$DIR/console/console.log" "device reconnected"
 wait_count "$DIR/agent/agent.log" "joined the class" 2 400
-echo "e2e: the student reconnected without the code"
+echo "e2e: the student reconnected by itself"
 
 # A help request made while the teacher is away waits on the student's own
 # disk and leaves on the next join; the tray will be the real caller.

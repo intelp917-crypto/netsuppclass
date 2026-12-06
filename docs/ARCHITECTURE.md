@@ -49,7 +49,7 @@ commands write the first screen's choice into the same `settings.json` the
 program reads.
 
 The classroom itself is two runtimes in `apps/netsupp`: `console.rs` (the
-class code, the UDP listener, one TCP session per student, `console.db`) and
+UDP listener, one TCP session per student, `console.db`) and
 `agent.rs` (announce, join, health, reconnect). Both are deliberately
 headless in M2; M3 and M4 put the window and the tray in front of the same
 runtimes instead of writing a second implementation. The console binds
@@ -58,7 +58,7 @@ Firewall prompt; `docs/STATUS.md` records that measurement as a limit, not as
 a finished network feature.
 
 The runtime lives in `crates/netsupp-classroom`, not in either program: it
-owns the class code, the discovery listener, the sessions, the database and
+owns the discovery listener, the sessions, the database and
 the live `ClassroomState` (each device, whether it is online and its last
 picture). `apps/netsupp` calls it for `netsupp teacher`; `apps/netsupp-ui`
 calls the same `start` and reads `state().snapshot()` once a second through

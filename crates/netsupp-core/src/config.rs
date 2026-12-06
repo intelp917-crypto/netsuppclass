@@ -1,9 +1,9 @@
-//! What one computer remembers about itself: its role, the class code and the
+//! What one computer remembers about itself: its role, its room and the
 //! ports every computer in the room must agree on.
 //!
 //! The file is `settings.json` in the data folder. Writing it is the only thing
-//! that survives a restart, and the class code is a secret: anyone who reads it
-//! can join the class, so it is never written to the log.
+//! that survives a restart, and the room is a plain label: a report can count
+//! the machines of one lab without keeping anything secret here.
 
 use std::path::{Path, PathBuf};
 
@@ -65,8 +65,6 @@ pub struct Settings {
     pub data_dir: PathBuf,
     /// `None` until this computer chooses a role on its first run.
     pub role: Option<Role>,
-    /// The six-character class code. A secret, never written to the log.
-    pub class_code: Option<String>,
     /// True once a student was accepted into a class, so it reconnects
     /// without the code on the next start.
     pub enrolled: bool,
@@ -76,6 +74,10 @@ pub struct Settings {
     pub display_name: String,
     /// The room or lab this computer belongs to; a plain label, optional.
     pub room: String,
+    /// The address the teacher's console listens on. `None` is loopback, which
+    /// is what one computer running both programs needs; a classroom sets the
+    /// machine's own address so students on the network can reach it.
+    pub listen_address: Option<String>,
 }
 
 impl Default for Settings {
@@ -83,13 +85,13 @@ impl Default for Settings {
         Self {
             data_dir: default_data_dir(),
             role: None,
-            class_code: None,
             enrolled: false,
             discovery_port: DEFAULT_DISCOVERY_PORT,
             control_port: DEFAULT_CONTROL_PORT,
             http_port: DEFAULT_HTTP_PORT,
             display_name: host_name(),
             room: String::new(),
+            listen_address: None,
         }
     }
 }
@@ -162,7 +164,6 @@ mod tests {
         let dir = temp_dir();
         let settings = Settings::load_or_default(&Settings::path_in(&dir)).expect("a first run");
         assert_eq!(settings.role, None);
-        assert_eq!(settings.class_code, None);
         assert_eq!(settings.discovery_port, DEFAULT_DISCOVERY_PORT);
     }
 
@@ -172,7 +173,6 @@ mod tests {
         let path = Settings::path_in(&dir);
         let mut settings = Settings::at(dir.clone());
         settings.role = Some(Role::Teacher);
-        settings.class_code = Some("ABC123".to_string());
         settings.save_to(&path).expect("a writable folder");
         let loaded = Settings::load_or_default(&path).expect("a saved file");
         assert_eq!(loaded, settings);

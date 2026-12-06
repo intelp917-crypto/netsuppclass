@@ -34,45 +34,43 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Persian right-to-left first screen in a real window | ✅ | `netsupp-ui.exe`; screenshots `docs/screenshots/ui-role.png`, `ui-role-done.png`, `ui-role-dark.png` |
 | No console error on the screen | ✅ | the screenshot tool reported `page errors: 0` on every run |
 | Time to the first frame | ✅ | `netsupp.log`: `interface ready in 136 ms`, `173 ms` (debug build) |
-| The choice is written into the program's `settings.json` | ✅ | after «ادامه»: `"role": "student"`, `"class_code": "ABC123"` |
+| The choice is written into the program's `settings.json` | ✅ | after «ادامه»: `"role": "student"` and the room the person typed |
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
-| A student must bring six letters or digits; a teacher clears the code | ✅ | tests in `crates/netsupp-core/src/setup.rs`; the first screen and `netsupp setup` call the same rule |
+| A student joins with nothing typed; a teacher needs no code | ✅ | tests in `crates/netsupp-core/src/setup.rs` (role and room only); `tools/e2e.sh` started `netsupp student` with no arguments and it joined |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | M5: `target/release/netsupp-ui.exe` 6,702,080 bytes and `netsupp.exe` 3,801,600 bytes |
+| Release binary size of the window | ✅ | build 6: `target/release/netsupp-ui.exe` 6,749,696 bytes and `netsupp.exe` 3,807,744 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
-| Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
+| Registration by discovery, with nothing typed | ✅ | M2: `tools/e2e.sh` joined, left and reconnected on its own (see the M2 table) |
 
 ## M2 — the classroom on one machine
 
 Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
-(class code `NKG48K`; the run printed `e2e: ok`).
+(the run printed `e2e: ok`).
 
 | Item | State | Evidence |
 |---|---|---|
-| The teacher makes one class code and keeps it | ✅ | `netsupp code` printed `NKG48K`; `settings.json` held the same six characters |
+| The first hello enrolls a machine | ✅ | console: `device enrolled`; the agent's `settings.json` then says `"enrolled": true` |
 | Settings and devices survive closing the database | ✅ | SQLite tests: reopen, update, list; schema `user_version = 1` |
 | The console discovers a student on real UDP sockets | ✅ | console log: `heard a student device=… name=…`; sockets tests on loopback |
-| A student joins with the code | ✅ | console: `device enrolled`; agent: `joined the class` |
-| A wrong code is refused and nothing is enrolled | ✅ | console: `a student was refused`; the refused agent's `settings.json` has no `"enrolled": true` |
+| A student joins by itself | ✅ | `netsupp student` with no arguments; console `device enrolled`; agent `joined the class` |
+| A second machine needs nothing on its command line | ✅ | `tools/e2e.sh` starts the agent with no flags; the console logs `device enrolled` |
 | The student reports health | ✅ | console: `health … uptime_secs=6` (every 2 s, logged every 5 s) |
 | A student that stops is noticed | ✅ | console: `device offline` **0.35 s** after the agent was killed |
-| A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
+| A remembered student reconnects by itself | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 157 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 152 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
-| A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
+| A signed hello instead of an open door | ⬜ | The console accepts every hello, so anyone on the wire can join; pinning the teacher's key and signing the hello come with the security milestone |
 
 ## M3 — the teacher's window, commands and files
 
 Measured with the real window and a real student process started by
-`bash tools/console-shot.sh .tmp/m3ui` (class code `ZUP3QU`; the run printed
-`console-shot: ok`).
+`bash tools/console-shot.sh .tmp/m3ui` (the run printed `console-shot: ok`).
 
 | Item | State | Evidence |
 |---|---|---|
 | The window opens the console when the saved role is teacher | ✅ | `start_console` on bootstrap; screenshots show the console without the first screen |
-| The console draws the class code it is really using | ✅ | `ZUP3QU` in the window, in `settings.json` and in the agent's join |
 | The device list comes from live sessions, not a fixture | ✅ | card `DESKTOP-3U3020C`, online, drawn from `ClassroomState` |
 | Live picture at one frame per second | ✅ | agent sends `Thumbnail` every second; console log `thumbnail device=… 160x90`; canvas in the screenshot |
 | The picture is not a saved image | ✅ | the screenshot inside the card shows this desktop (the student ran on this machine) |
@@ -122,7 +120,7 @@ release binaries of build `20261206.4`.
 | Both programs carry their own icon, name, company and build | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes, `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, and `FileVersionRaw` is `2.4.0.4` for both — `apps/netsupp/build.rs` writes the agent block (`2.4.0.4`) and `apps/netsupp-ui/tauri.conf.json` the window block (`2.4.0+4`, the build as Tauri’s semver metadata) |
 | Apps & features lists it | ✅ | the entry said `NetSupp Classroom` and `2.4.0.4`; the per-user product registered itself in HKLM on this machine |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade from the build before | ✅ | installing `2.4.0.5` replaced the old product code, and the entry says `2.4.0.5` |
+| Upgrade from the build before | ✅ | installing `2.4.0.6` replaced the old product code, and the entry says `2.4.0.6` |
 | Upgrade from a released build | ✅ | msi-e2e installed `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi`, then `2.4.0.4`: Apps & features says `2.4.0.4` and the installed agent’s `FileVersionRaw` is `2.4.0.4`, so the files were replaced and not only the entry |
 | The two scopes cannot sit on one machine | ✅ | msi-machine: with the machine product installed, the per-user install is refused with the sentence the source carries (`already installed for the other scope`) and writes nothing into the user profile; without elevation the per-machine attempt is refused with 1603 |
 | The data folder survives an uninstall unless asked | ✅ | msi-e2e: an uninstall kept `settings.json`; the uninstall with `REMOVEDATA=1` removed it and left a note the program did not write; the same rule has tests in `apps/netsupp/src/cleanup.rs` |
@@ -132,7 +130,7 @@ release binaries of build `20261206.4`.
 | The installer's own dialogs in Persian | ⬜ | MSI's built-in dialogs are Win32, English and left to right; a Persian wizard needs a translated dialog set and an RTL-capable bootstrapper, which is a design decision and not a translation file |
 | The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSIs; `dist/2.4.0.4/SHA256SUMS` names both scopes |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size | ✅ | `target/release/netsupp-ui.exe` 6,702,080 bytes; `netsupp.exe` 3,801,600 bytes |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 6,749,696 bytes; `netsupp.exe` 3,807,744 bytes |
 
 ## M11 — what the technician sees (2.4.0)
 

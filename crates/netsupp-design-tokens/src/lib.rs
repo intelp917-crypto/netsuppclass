@@ -300,10 +300,7 @@ mod tests {
                 .join(TOKENS_FILE),
         )
         .expect("the token file");
-        text = text.replace(
-            "\"surface\": [\"#FFFFFF\", \"#111A17\"]",
-            "\"surface\": [\"#FFFFFF\", \"#111A1\"]",
-        );
+        text = text.replace("\"#0F1714\"", "\"#0F171\"");
         assert!(matches!(
             Tokens::from_json(&text),
             Err(TokenError::Color(_))

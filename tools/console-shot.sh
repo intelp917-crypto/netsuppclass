@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The real console window with a real student: start the window as the teacher,
-# read the class code it made, start an agent with that code in another folder,
+# start a real agent in another folder,
 # wait until the console has drawn one live picture, then screenshot the window
 # over WebView2's debugging port and stop only the processes this script
 # started (by the ids the programs themselves wrote).
@@ -77,19 +77,9 @@ ui_pid=$(cat "$DIR/teacher/ui.pid" 2>/dev/null || true)
 
 wait_for "$DIR/teacher/console.log" "the console listens for students"
 
-code=""
-for _ in $(seq 1 200); do
-    code=$(sed -n 's/.*"class_code": "\([A-Z0-9]*\)".*/\1/p' "$DIR/teacher/settings.json" 2>/dev/null | head -1)
-    [ "${#code}" = 6 ] && break
-    code=""
-    sleep 0.1
-done
-[ -n "$code" ] || { echo "console-shot: FAILED: the console made no code" >&2; cat "$DIR/ui.out" >&2; exit 1; }
-echo "console-shot: class code $code"
-
 # The tray icon belongs to the student's desktop; a script stops the agent
 # with a kill and would leave a dead icon, so this run keeps it away.
-NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 "$CLI" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 "$CLI" --data-dir "$DIR/agent" student >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -230,7 +220,7 @@ echo "console-shot: the student reader follows page 2, locked"
 # and the page, without another click: the console replays its running share
 # to every device that comes online.
 NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 NETSUPP_NO_BROWSER=1 \
-    "$CLI" --data-dir "$DIR/agent2" student --code "$code" >"$DIR/agent2.out" 2>&1 &
+    "$CLI" --data-dir "$DIR/agent2" student >"$DIR/agent2.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent2/netsupp.pid" ] && break
     sleep 0.05

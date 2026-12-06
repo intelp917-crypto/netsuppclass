@@ -108,7 +108,6 @@ pub struct DeviceView {
 
 #[derive(Debug, Serialize)]
 pub struct ConsoleView {
-    class_code: String,
     devices: Vec<DeviceView>,
     /// The teacher's screen share, as the button and the status line show it.
     screen: ScreenView,
@@ -126,21 +125,20 @@ pub struct ScreenView {
 #[tauri::command]
 pub fn start_console() -> Result<String, String> {
     let mut held = lock_slot()?;
-    if let Some(handle) = held.as_ref() {
-        return Ok(handle.class_code.clone());
+    if held.is_some() {
+        return Ok("the console is already running".to_string());
     }
     let mut settings = crate::load();
     if settings.role != Some(Role::Teacher) {
         return Err("this computer is not set up as the teacher".to_string());
     }
     let handle = start(&mut settings).map_err(|err| err.to_string())?;
-    let class_code = handle.class_code.clone();
     *held = Some(Arc::new(handle));
-    Ok(class_code)
+    Ok("the class is open".to_string())
 }
 
-/// Everything the console window draws: the class code and one row per
-/// device, with the last picture each device sent.
+/// Everything the console window draws: one row per device, with the last
+/// picture each device sent.
 #[tauri::command]
 pub fn console_state() -> Result<ConsoleView, String> {
     let held = lock_slot()?;
@@ -222,7 +220,6 @@ pub fn console_state() -> Result<ConsoleView, String> {
     crate::broadcast::catch_up(&handle);
     let screen = netsupp_classroom::screen::stats();
     Ok(ConsoleView {
-        class_code: handle.class_code.clone(),
         devices,
         screen: ScreenView {
             sharing: screen.sharing,

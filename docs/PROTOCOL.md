@@ -33,7 +33,7 @@ Version 2 so far:
 |---|---|---|
 | 1 | `Ping { nonce }` | `u8 kind`, `u64 nonce`, big endian |
 | 2 | `Pong { nonce }` | `u8 kind`, `u64 nonce`, big endian |
-| 10 | `Hello { version, device, name, code }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64), `u8 code length` + code (0 or 6) |
+| 10 | `Hello { version, device, name }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64) |
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 | 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
@@ -47,9 +47,11 @@ Version 2 so far:
 | 27 | `Lesson { id, title, text }` | `u8 kind`, `u64 id`, `u8 title length` + title (<=64), `u16 text length` + text (<=1024) |
 | 28 | `LessonResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 
-The hello carries the class code only on the first join. A student whose
-computer is already in the console's database sends an empty code, and the
-console accepts it only if the stored device is authorized.
+Nothing is typed: the agent announces itself and the console takes it in.
+Version 3 dropped the class code that version 2 carried in the hello; the
+console records the device on its first hello and greets it as a returning
+machine on every later one. A signature that lets a console turn a stranger
+away is the security milestone.
 
 The thumbnail is deliberately plain RGB, not JPEG: one frame has to fit the
 64 KiB body limit, so the student samples the screen to 160 × 90 (43,200

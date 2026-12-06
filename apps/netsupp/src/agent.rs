@@ -1,6 +1,6 @@
 //! The student's agent, without a tray icon: it announces itself, joins the
-//! teacher, reports health, answers commands, receives files and reconnects
-//! without the code once enrolled.
+//! teacher, reports health, answers commands, receives files and reconnects on
+//! every start without asking anyone.
 //!
 //! One writer queue per session carries health, pictures and answers, so two
 //! frames never interleave on the wire while the read loop is free to take
@@ -30,7 +30,7 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(2);
 pub const SHOT_EVERY: Duration = Duration::from_secs(1);
 pub const SHOT_WIDTH: u32 = 160;
 
-pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> {
+pub fn run(settings: &mut Settings) -> anyhow::Result<()> {
     crate::logging::init(&settings.data_dir, "agent.log")?;
     crate::pid::write(&settings.data_dir)?;
     crate::requests::set_data_dir(settings.data_dir.clone());
@@ -44,12 +44,6 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
     };
     info!(device = %identity.device_id(), "the agent started");
     audit_event(&mut audit, "student", "started", "the agent started");
-    if !settings.enrolled && code.is_none() {
-        anyhow::bail!(
-            "this computer is not enrolled yet: run `netsupp student --code <class code>` once"
-        );
-    }
-
     // The tray icon is the student's one way in while the agent runs. A
     // script stops the agent with a kill, so `NETSUPP_NO_TRAY=1` keeps the
     // icon out of a test run instead of leaving a dead icon behind.
@@ -69,7 +63,7 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
     // A help request waits on disk in the meantime, never in memory only.
     let mut away = 0u32;
     loop {
-        match join(settings, &identity, code.as_deref(), &mut audit) {
+        match join(settings, &identity, &mut audit) {
             Ok(()) => {
                 away = 0;
                 info!("the session ended");
@@ -91,7 +85,6 @@ pub fn run(settings: &mut Settings, code: Option<String>) -> anyhow::Result<()> 
 fn join(
     settings: &mut Settings,
     identity: &netsupp_crypto::Identity,
-    code: Option<&str>,
     audit: &mut Option<AuditFile>,
 ) -> anyhow::Result<()> {
     let announcer =
@@ -119,11 +112,6 @@ fn join(
         version: VERSION,
         device: identity.device_id(),
         name: settings.display_name.clone(),
-        code: if settings.enrolled {
-            None
-        } else {
-            code.map(str::to_string)
-        },
     };
     wire::write(&mut stream, &hello.to_frame()?)?;
     match Message::from_frame(&wire::read(&mut stream)?)? {

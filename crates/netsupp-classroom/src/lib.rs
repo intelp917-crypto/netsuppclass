@@ -1,6 +1,6 @@
 //! The classroom runtime behind the window.
 //!
-//! The teacher's console is not a drawing: it owns the class code, the
+//! The teacher's console is not a drawing: it owns the discovery listener, the
 //! discovery listener, one session per student and the database. This crate
 //! keeps that runtime and the state a window draws in one place, so the
 //! window and the command line start the same console instead of two

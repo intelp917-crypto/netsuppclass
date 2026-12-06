@@ -228,16 +228,15 @@ if (-not (Test-Path (Join-Path $dataDir 'note-for-the-teacher.txt'))) { Fail 'RE
 Remove-Item $dataDir -Recurse -Force
 Write-Host 'msi-e2e: REMOVEDATA=1 emptied the program files and left the note the program did not write'
 
-Write-Host 'msi-e2e: a silent install can set the role, the code and the room'
+Write-Host 'msi-e2e: a silent install can set the role and the room'
 $provision = Join-Path $Work 'provision'
 if (Test-Path $provision) { Remove-Item $provision -Recurse -Force }
-$code = Run-Msi "/i `"$msi`" /qn ROLE=student CLASSCODE=ABC123 ROOM=Lab3 NETSUPP_DATA=`"$provision`" /l*v `"$Work\provision.log`""
+$code = Run-Msi "/i `"$msi`" /qn ROLE=student ROOM=Lab3 NETSUPP_DATA=`"$provision`" /l*v `"$Work\provision.log`""
 if ($code -ne 0) { Fail "the provisioning install returned $code, see $Work\provision.log" }
 $settingsFile = Join-Path $provision 'settings.json'
 if (-not (Test-Path $settingsFile)) { Fail 'the provisioning install wrote no settings.json' }
 $settings = Get-Content $settingsFile -Raw | ConvertFrom-Json
 if ($settings.role -ne 'student') { Fail "the provisioned role is '$($settings.role)'" }
-if ($settings.class_code -ne 'ABC123') { Fail "the provisioned code is '$($settings.class_code)'" }
 if ($settings.room -ne 'Lab3') { Fail "the provisioned room is '$($settings.room)'" }
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if (-not $run -or -not $run.NetSuppAgent) { Fail 'the install left no login entry' }
@@ -246,7 +245,7 @@ $code = Run-Msi "/x `"$msi`" /qn"
 if ($code -ne 0) { Fail "the uninstall after provisioning returned $code" }
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the login entry behind' }
-Write-Host 'msi-e2e: the role, the code and the room were written; the agent joined the login list and left it'
+Write-Host 'msi-e2e: the role and the room were written; the agent joined the login list and left it'
 
 Write-Host 'msi-e2e: AUTOSTART=0 keeps the agent out of the login list'
 $code = Run-Msi "/i `"$msi`" /qn AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""

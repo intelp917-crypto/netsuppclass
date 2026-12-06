@@ -96,7 +96,7 @@ impl Listener {
         Self::bind_at(SocketAddr::from(([0, 0, 0, 0], port)))
     }
 
-    /// Bind one address. The class code run on one machine binds loopback,
+    /// Bind one address. The run on one machine binds loopback,
     /// because listening on every address would open the Windows firewall,
     /// and the firewall rule is a later milestone with its own decision.
     pub fn bind_at(at: SocketAddr) -> io::Result<Self> {

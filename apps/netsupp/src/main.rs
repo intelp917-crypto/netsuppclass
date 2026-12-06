@@ -5,7 +5,7 @@
 //! shows its output because it attaches to that console first.
 //!
 //! This milestone (M2) is the classroom: a teacher's console generates the
-//! class code, announces itself on loopback, accepts one student and keeps
+//! announces itself on loopback, accepts one student and keeps
 //! the device in SQLite; the student's agent announces itself, joins with
 //! the code once and reconnects without it afterwards. The window (M1) draws
 //! the first screen; the console window (M3), the tray (M4) and the MSI (M5)
@@ -55,23 +55,18 @@ enum Command {
     /// Print the version, the build number and where the data lives
     Doctor,
     /// Run the teacher's console here
-    Teacher,
-    /// Run the student's agent here; the class code is needed once
-    Student {
-        /// The six-character class code the teacher read aloud
+    Teacher {
+        /// Listen on this address instead of loopback, for a classroom on the network
         #[arg(long)]
-        code: Option<String>,
+        bind: Option<String>,
     },
-    /// Print the class code, or say that the console has not made one yet
-    Code,
+    /// Run the student's agent here; it finds the teacher by itself
+    Student,
     /// Set this computer's role without the window; the installer calls it
     Setup {
         /// teacher, student or technician
         #[arg(long)]
         role: String,
-        /// The six-character class code a student needs
-        #[arg(long)]
-        code: Option<String>,
         /// The room or lab this computer sits in
         #[arg(long)]
         room: Option<String>,
@@ -123,17 +118,10 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Run => run(&settings, &path),
-        Command::Teacher => teacher(&mut settings),
-        Command::Student { code } => agent::run(&mut settings, code),
-        Command::Code => {
-            match &settings.class_code {
-                Some(code) => println!("{code}"),
-                None => println!("no class code yet: run `netsupp teacher` first"),
-            }
-            Ok(())
-        }
+        Command::Teacher { bind } => teacher(&mut settings, bind),
+        Command::Student => agent::run(&mut settings),
         Command::Devices => devices(&settings),
-        Command::Setup { role, code, room } => setup(&mut settings, &path, &role, code, room),
+        Command::Setup { role, room } => setup(&mut settings, &path, &role, room),
         Command::Autostart { off, machine } => autostart(off, machine),
         Command::Cleanup => cleanup(&settings),
         Command::Attendance { days, csv } => attendance(&settings, days, csv),
@@ -165,10 +153,9 @@ fn setup(
     settings: &mut Settings,
     path: &std::path::Path,
     role: &str,
-    code: Option<String>,
     room: Option<String>,
 ) -> anyhow::Result<()> {
-    netsupp_core::setup::apply(settings, role, code.as_deref(), room.as_deref())
+    netsupp_core::setup::apply(settings, role, room.as_deref())
         .with_context(|| format!("`{role}` is not a role this program can be"))?;
     settings
         .save_to(path)
@@ -189,10 +176,15 @@ fn autostart(off: bool, machine: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn teacher(settings: &mut Settings) -> anyhow::Result<()> {
+fn teacher(settings: &mut Settings, bind: Option<String>) -> anyhow::Result<()> {
+    if let Some(bind) = bind {
+        settings.listen_address = Some(bind);
+        settings
+            .save()
+            .context("the address the console listens on could not be saved")?;
+    }
     let handle = netsupp_classroom::start(settings)?;
-    println!("class code {}", handle.class_code);
-    println!("control port {}", handle.control_port);
+    println!("the class is open on port {}", handle.control_port);
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
     }
@@ -275,14 +267,6 @@ fn doctor(settings: &Settings) {
         Some(role) => println!("Role: {} ({})", role.as_str(), role.fa()),
         None => println!("Role: not chosen yet"),
     }
-    println!(
-        "Class code: {}",
-        if settings.class_code.is_some() {
-            "saved"
-        } else {
-            "not enrolled"
-        }
-    );
     println!("Enrolled: {}", if settings.enrolled { "yes" } else { "no" });
     println!("Interface: Persian right-to-left (M1)");
     println!("Installer: MSI (M5)");

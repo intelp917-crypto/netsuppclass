@@ -24,7 +24,7 @@ could show either promise, so neither was true.
 
 1. Persian digits for numbers the reader looks at; Latin digits inside a
    left-to-right span for anything the reader types or copies (an address, a
-   port, the class code).
+   port, the room label).
 2. No `letter-spacing` and no `word-break: break-all` on Persian text: a gap
    between letters breaks the cursive joins and turns «اینجوری» into «این ج
    وری». The digit rule is held by the tests in

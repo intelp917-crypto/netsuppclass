@@ -20,7 +20,6 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 struct SetupView {
     role: String,
-    code: Option<String>,
     room: String,
 }
 
@@ -45,16 +44,15 @@ fn read_setup() -> Option<SetupView> {
     let settings = load();
     settings.role.map(|role| SetupView {
         role: role.as_str().to_string(),
-        code: settings.class_code,
         room: settings.room,
     })
 }
 
 #[tauri::command]
-fn save_setup(role: String, code: Option<String>, room: Option<String>) -> Result<(), String> {
+fn save_setup(role: String, room: Option<String>) -> Result<(), String> {
     let path = settings_path();
     let mut settings = load();
-    netsupp_core::setup::apply(&mut settings, &role, code.as_deref(), room.as_deref())
+    netsupp_core::setup::apply(&mut settings, &role, room.as_deref())
         .map_err(|err| err.to_string())?;
     settings.save_to(&path).map_err(|err| err.to_string())?;
     Ok(())

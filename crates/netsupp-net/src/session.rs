@@ -1,9 +1,8 @@
 //! The state of one peer connection.
 //!
-//! The class code is the permission to join, so a connection is only ready
-//! after the teacher answered the hello; a session that never reached that
-//! point refuses every command, and one that speaks a newer protocol version is
-//! refused before it says anything else.
+//! A connection is only ready after the teacher answered the hello; a session
+//! that never reached that point refuses every command, and one that speaks a
+//! newer protocol version is refused before it says anything else.
 
 use netsupp_core::DeviceId;
 use netsupp_protocol::frame::VERSION;

@@ -1,4 +1,4 @@
-//! The teacher's console: the class code, the discovery listener, one session
+//! The teacher's console: the discovery listener, one session
 //! per student and the live state a window draws.
 //!
 //! The runtime is headless on purpose. `netsupp teacher` starts it and waits;
@@ -29,7 +29,6 @@ use crate::wire;
 /// The console binds loopback until the firewall rule of the local-network
 /// milestone exists: listening on every address would open the Windows
 /// firewall, and that decision belongs to its own milestone.
-const CONTROL_AT: [u8; 4] = [127, 0, 0, 1];
 const DISCOVERY_AT: [u8; 4] = [127, 0, 0, 1];
 
 /// A student that stops sending for this long is offline.
@@ -42,7 +41,6 @@ pub struct ConsoleHandle {
     /// The same database the console writes; the window reads attendance
     /// from it instead of keeping a second copy of the sessions.
     pub store: Arc<SqliteStore>,
-    pub class_code: String,
     pub control_port: u16,
     senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
     audit: Option<Audit>,
@@ -135,18 +133,6 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
             .context("the console database could not be opened")?,
     );
 
-    let class_code = match settings.class_code.clone() {
-        Some(code) => code,
-        None => {
-            let code = new_code()?;
-            settings.class_code = Some(code.clone());
-            settings
-                .save()
-                .context("the class code could not be saved")?;
-            code
-        }
-    };
-
     let identity = identity::load_or_create(&settings.data_dir)?;
     let state = Arc::new(Mutex::new(ClassroomState::new()));
     {
@@ -180,7 +166,16 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         role: Some(Role::Teacher),
         display_name: settings.display_name.clone(),
     };
-    let discovery = Listener::bind_at(SocketAddr::from((DISCOVERY_AT, DISCOVERY_PORT)))
+    // Loopback is what one computer running both programs needs; a classroom
+    // sets the machine's own address, and then the broadcaster's source address
+    // is the one students answer on, so the whole run is on the real adapter.
+    let bind_ip: std::net::IpAddr = match settings.listen_address.as_deref() {
+        Some(text) => text
+            .parse()
+            .with_context(|| format!("`{text}` is not an address to listen on"))?,
+        None => std::net::Ipv4Addr::from(DISCOVERY_AT).into(),
+    };
+    let discovery = Listener::bind_at(SocketAddr::new(bind_ip, DISCOVERY_PORT))
         .context("the discovery port could not be bound")?;
     let discovery_dir = settings.data_dir.clone();
     std::thread::spawn(move || {
@@ -193,8 +188,8 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
                     log_line(
                         &discovery_dir,
                         &format!(
-                            "heard a student device={} name={}",
-                            announce.device, announce.display_name
+                            "heard a student device={} name={} from {}",
+                            announce.device, announce.display_name, from
                         ),
                     );
                     if let Err(err) = discovery.reply(from, &reply) {
@@ -216,16 +211,18 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         }
     });
 
-    let at = SocketAddr::from((CONTROL_AT, settings.control_port));
+    let at = SocketAddr::new(bind_ip, settings.control_port);
     let listener =
         TcpListener::bind(at).with_context(|| format!("control port {at} could not be bound"))?;
-    log_line(&settings.data_dir, "the console listens for students");
+    log_line(
+        &settings.data_dir,
+        &format!("the console listens for students on {at}"),
+    );
 
     let accept_dir = settings.data_dir.clone();
     let accept_store = Arc::clone(&store);
     let accept_state = Arc::clone(&state);
     let accept_audit = audit.clone();
-    let accept_code = class_code.clone();
     let senders: Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let accept_senders = Arc::clone(&senders);
@@ -240,7 +237,6 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
             };
             let store = Arc::clone(&accept_store);
             let state = Arc::clone(&accept_state);
-            let code = accept_code.clone();
             let dir = accept_dir.clone();
             let senders = Arc::clone(&accept_senders);
             let audit = accept_audit.clone();
@@ -249,7 +245,6 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
                     stream,
                     &store,
                     &state,
-                    &code,
                     &dir,
                     &senders,
                     audit.as_ref(),
@@ -263,7 +258,6 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     Ok(ConsoleHandle {
         state,
         store: Arc::clone(&store),
-        class_code,
         control_port: settings.control_port,
         senders,
         audit,
@@ -315,48 +309,38 @@ fn session(
     mut stream: TcpStream,
     store: &SqliteStore,
     state: &Arc<Mutex<ClassroomState>>,
-    class_code: &str,
     data_dir: &Path,
     senders: &Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
     audit: Option<&Audit>,
 ) -> anyhow::Result<()> {
-    let (device, name, given_code) = match Message::from_frame(&wire::read(&mut stream)?)? {
+    let (device, name) = match Message::from_frame(&wire::read(&mut stream)?)? {
         Message::Hello {
             version,
             device,
             name,
-            code,
         } => {
             log_line(
                 data_dir,
                 &format!("a student said hello version={version} device={device} name={name}"),
             );
-            (device, name, code)
+            (device, name)
         }
         other => anyhow::bail!("expected a hello, got {other:?}"),
     };
 
+    // Nobody types anything: a machine that announces itself is in the class.
+    // A signature that lets a console turn a stranger away is the security
+    // milestone, and `docs/STATUS.md` keeps that row honest.
     let known = store.device(&device.to_hex())?;
-    let accepted = match &given_code {
-        Some(given) => given.eq_ignore_ascii_case(class_code),
-        None => known.as_ref().is_some_and(|record| record.authorized),
-    };
-    let reason = if accepted {
-        String::new()
-    } else if given_code.is_some() {
-        "the class code does not match".to_string()
-    } else {
-        "this computer is not enrolled".to_string()
-    };
+    let returned = known.as_ref().is_some_and(|record| record.authorized);
     wire::write(
         &mut stream,
-        &Message::Welcome { accepted, reason }.to_frame()?,
+        &Message::Welcome {
+            accepted: true,
+            reason: String::new(),
+        }
+        .to_frame()?,
     )?;
-    if !accepted {
-        log_line(data_dir, &format!("a student was refused device={device}"));
-        audit_event(audit, "teacher", "refused", &format!("device={device}"));
-        return Ok(());
-    }
 
     let key = device.to_hex();
     let at = now_ms();
@@ -389,7 +373,7 @@ fn session(
         let mut state = lock(state);
         state.upsert(&key, &name, true, at);
     }
-    if given_code.is_some() {
+    if !returned {
         log_line(
             data_dir,
             &format!("device enrolled device={device} name={name}"),
@@ -701,17 +685,6 @@ fn lock(state: &Arc<Mutex<ClassroomState>>) -> MutexGuard<'_, ClassroomState> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn new_code() -> anyhow::Result<String> {
-    const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-    let mut raw = [0u8; 6];
-    getrandom::getrandom(&mut raw)
-        .map_err(|err| anyhow::anyhow!("the system random generator failed: {err}"))?;
-    Ok(raw
-        .iter()
-        .map(|byte| ALPHABET[*byte as usize % ALPHABET.len()] as char)
-        .collect())
-}
-
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -735,18 +708,6 @@ pub fn log_line(data_dir: &Path, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_code_is_six_letters_from_the_alphabet() {
-        let code = new_code().expect("the system random generator");
-        assert_eq!(code.len(), 6);
-        assert!(
-            code.bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-        );
-        assert!(!code.contains('I'));
-        assert!(!code.contains('O'));
-    }
 
     #[test]
     fn the_log_line_goes_into_the_console_log() {
