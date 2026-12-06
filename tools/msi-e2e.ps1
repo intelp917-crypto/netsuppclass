@@ -10,6 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
 
 function Fail([string]$Message) {
     Write-Host "msi-e2e: FAILED: $Message" -ForegroundColor Red
@@ -85,6 +86,60 @@ if (-not $installDir.StartsWith($env:LOCALAPPDATA, 'OrdinalIgnoreCase')) {
 }
 $shortcuts = @(Get-ChildItem -Force $shortcutDir -Filter *.lnk -ErrorAction SilentlyContinue)
 if ($shortcuts.Count -lt 2) { Fail "the Start Menu folder has $($shortcuts.Count) shortcut(s), expected 2" }
+
+# Each program carries its own icon and its own name, so Explorer, the
+# Start Menu and the Properties tab can tell them apart.
+foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
+    $path = Join-Path $installDir $exe
+    $info = (Get-Item $path).VersionInfo
+    if ($info.ProductName -ne 'NetSupp Classroom') { Fail "$exe says product '$($info.ProductName)'" }
+    if (-not $info.FileDescription) { Fail "$exe has no file description" }
+    if (-not $info.CompanyName) { Fail "$exe has no company name" }
+    if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($path)) { Fail "$exe has no icon" }
+}
+Write-Host 'msi-e2e: both programs carry their icon, their name and their company'
+
+# A shortcut the installer wrote keeps its target relative to the link and its
+# icon as an %APPDATA% path; WScript.Shell expands neither, and reports both as
+# empty. The shell resolves them, so ask the shell what a double-click starts.
+$shellApp = New-Object -ComObject Shell.Application
+function Shortcut-Target([string]$Path) {
+    $folder = $shellApp.Namespace((Split-Path -Parent $Path))
+    $item = $folder.ParseName((Split-Path -Leaf $Path))
+    if ($null -eq $item) { return '' }
+    return [string]$item.ExtendedProperty('System.Link.TargetParsingPath')
+}
+function Shortcut-Uses-Icon([string]$Path) {
+    # Windows Installer writes the icon as
+    # '%APPDATA%/Microsoft/Installer/{ProductCode}/AppIcon', and the link
+    # keeps that path as text, in one encoding or the other.
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::ASCII.GetString($bytes)
+    return $text.Contains('AppIcon')
+}
+$shortcutTargets = @($shortcuts | ForEach-Object { Shortcut-Target $_.FullName })
+foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
+    $wanted = Join-Path $installDir $exe
+    if ($shortcutTargets -notcontains $wanted) {
+        Fail "no Start Menu shortcut starts $exe (the links start: $($shortcutTargets -join ', '))"
+    }
+}
+foreach ($shortcut in $shortcuts) {
+    if (-not (Shortcut-Uses-Icon $shortcut.FullName)) { Fail "the Start Menu shortcut $($shortcut.Name) has no icon" }
+}
+# The icon the links point at must be the icon this build shipped, byte for byte.
+$shipped = (Get-FileHash (Join-Path $root 'resources/netsupp.ico')).Hash
+$cached = @(Get-ChildItem (Join-Path $env:APPDATA 'Microsoft/Installer') -Recurse -File -Filter AppIcon -ErrorAction SilentlyContinue |
+        Where-Object { (Get-FileHash $_.FullName).Hash -eq $shipped })
+if ($cached.Count -eq 0) { Fail 'the install cached no shortcut icon made from resources/netsupp.ico' }
+
+$desktopLink = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk -ErrorAction SilentlyContinue |
+    Where-Object { (Shortcut-Target $_.FullName) -eq (Join-Path $installDir 'netsupp-ui.exe') } |
+    Select-Object -First 1
+if (-not $desktopLink) { Fail 'the install left no desktop shortcut for the console' }
+if (-not (Shortcut-Uses-Icon $desktopLink.FullName)) { Fail 'the desktop shortcut has no icon' }
+Write-Host 'msi-e2e: two Start Menu shortcuts and one desktop shortcut, each with an icon'
+
 Write-Host "msi-e2e: Apps & features shows $($entry.Version) in $($entry.Hive); the files are under LOCALAPPDATA; two Start Menu shortcuts"
 
 if ($entry.Hive -ne 'HKCU') {
@@ -116,7 +171,8 @@ $code = Run-Msi "/x `"$upgradeMsi`" /qn /l*v `"$Work\uninstall.log`""
 if ($code -ne 0) { Fail "the uninstall returned $code, see $Work\uninstall.log" }
 if (ArpEntry) { Fail 'Apps & features still lists NetSupp Classroom' }
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the window behind' }
-Write-Host 'msi-e2e: the uninstall removed the files and the entry'
+if (Test-Path $desktopLink.FullName) { Fail 'the uninstall left the desktop shortcut behind' }
+Write-Host 'msi-e2e: the uninstall removed the files, the shortcuts and the entry'
 
 Write-Host 'msi-e2e: trying the per-machine MSI without elevation'
 $code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\machine.log`""

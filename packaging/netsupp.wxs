@@ -32,6 +32,8 @@
     <Icon Id="AppIcon" SourceFile="resources/netsupp.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPHELPLINK" Value="https://github.com/intelp917-crypto/netsuppclass" />
+    <Property Id="ARPCONTACT" Value="Siamak Royatvand Ghiasvand" />
+    <Property Id="ARPCOMMENTS" Value="The console and the student agent of one classroom" />
 
     <Feature Id="Main" Title="NetSupp Classroom" Level="1">
       <ComponentGroupRef Id="Program" />
@@ -53,6 +55,7 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppMenuFolder" Name="NetSupp" />
     </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
   </Fragment>
 
   <Fragment>
@@ -64,7 +67,15 @@
             Name="کنسول معلم"
             Description="کنسول معلم نتساپ کلاس"
             Directory="AppMenuFolder"
-            WorkingDirectory="INSTALLFOLDER" />
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon" />
+          <Shortcut
+            Id="TeacherDesktopShortcutLink"
+            Name="کنسول معلم"
+            Description="کنسول معلم نتساپ کلاس"
+            Directory="DesktopFolder"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon" />
         </File>
       </Component>
       <Component Id="AgentProgram" Guid="*" Directory="INSTALLFOLDER">
@@ -74,7 +85,8 @@
             Name="عامل شاگرد"
             Description="عامل شاگرد نتساپ کلاس"
             Directory="AppMenuFolder"
-            WorkingDirectory="INSTALLFOLDER" />
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon" />
         </File>
       </Component>
       <Component Id="ProgramIcon" Guid="*" Directory="INSTALLFOLDER">

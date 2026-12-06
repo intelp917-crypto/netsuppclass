@@ -113,16 +113,20 @@ Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
 
 | Item | State | Evidence |
 |---|---|---|
-| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi` (4,276,692 bytes) and `…-perMachine.msi` (4,280,320 bytes) |
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perUser.msi` (4,382,720 bytes) and `…-perMachine.msi` (4,382,720 bytes) |
 | Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
 | Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
-| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.2.0.13`, and the run noted that this per-user product registered itself in `HKLM` |
+| Each shortcut starts the program it names | ✅ | msi-e2e read every link with `System.Link.TargetParsingPath` (the shell resolves what Windows Installer stores relative): the two Start Menu links start `netsupp-ui.exe` and `netsupp.exe` under `%LOCALAPPDATA%/Programs/NetSupp`, and the desktop link starts `netsupp-ui.exe` |
+| Both programs carry their own icon, name and company | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes with the icon of `resources/netsupp.ico` (the same PNG hash), `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, the company is the university, and the version is `2.4.0`; `apps/netsupp/build.rs` writes the agent resources with `tauri-winres`, `apps/netsupp-ui/tauri.conf.json` the window ones |
+| Every shortcut carries the icon | ✅ | msi-e2e: the three links name the installer `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` (`Get-FileHash`) |
+| A shortcut on the desktop | ✅ | msi-e2e found the console on the desktop, its link starts `netsupp-ui.exe`, and the uninstall removed it |
+| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.4.0.2`, and the run noted that this per-user product registered itself in `HKLM` |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade | ✅ | installing `2.2.0.14` replaced the old product code, the entry says `2.2.0.14`, and the old files are gone |
-| Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the two shortcuts and the uninstall entry |
+| Upgrade | ✅ | installing `2.4.0.3` replaced the old product code, the entry says `2.4.0.3`, and the old files are gone |
+| Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the three shortcuts (two in the Start Menu, one on the desktop) and the uninstall entry |
 | Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,516,224 bytes; `netsupp.exe` 3,650,560 bytes (release build) |
+| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,700,032 bytes; `netsupp.exe` 3,761,152 bytes (release build) |
 
 ## M7 — the attendance report (2.1.0)
 
@@ -193,7 +197,7 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 Build `20261204.13`, released as
 [`v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0)
-with both `2.2.0.13` MSIs. Measured at this build:
+with both `2.4.0.2` MSIs. Measured at this build:
 
 ```bash
 cargo test --workspace        # 152 tests, 0 failed

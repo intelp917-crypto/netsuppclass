@@ -169,22 +169,30 @@ would be worse than none.
 One WiX source, `packaging/netsupp.wxs`, builds the two MSIs from the same
 release binaries: one per user and one per machine. `tools/msi.sh` reads the
 version and the build count and stamps the fourth field of the MSI version,
-so two builds of 2.2.0 still upgrade each other:
+so two builds of 2.4.0 still upgrade each other:
 
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi
-# dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perMachine.msi
+# dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perUser.msi
+# dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perMachine.msi
 ```
 
+Both programs say what they are in Explorer and in their Properties tab:
+`ProductName` is *NetSupp Classroom*, the window is the console, the agent
+says *NetSupp Classroom agent (student)*, the company is the university, and
+both files carry `resources/netsupp.ico` as their icon. The window block
+comes from `apps/netsupp-ui/tauri.conf.json`, the agent block from
+`apps/netsupp/build.rs` (`tauri-winres`), so a file header and an installer
+cannot drift apart. The installer also puts «کنسول معلم» on the desktop,
+next to the two Start Menu entries.
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
 per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.2.0.14 build, sees the product code change and the old files
-go, then uninstalls and checks that the files, the two shortcuts and the
+installs the 2.4.0.3 build, sees the product code change and the old files
+go, then uninstalls and checks that the files, the three shortcuts and the
 entry are gone. The per-machine MSI is built too, but installing it needs
 an administrator: the non-elevated attempt is refused with 1603, and the
 run says so instead of calling it measured.

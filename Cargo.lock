@@ -2050,6 +2050,7 @@ dependencies = [
  "netsupp-protocol",
  "netsupp-store",
  "netsupp-win",
+ "tauri-winres",
  "tracing",
  "tracing-subscriber",
 ]

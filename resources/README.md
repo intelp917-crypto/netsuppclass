@@ -33,8 +33,10 @@ would have to be re-embedded with `include_bytes!`.
 
 ## Application icon
 
-`resources/netsupp.ico` is a real multi-size icon and travels in the package; the installer uses it
-for the desktop and Start-menu shortcuts. It is **not** yet compiled into the executables as a
-resource: a `.ico` plus `VERSIONINFO` would be added in `build.rs` with a crate such as `winresource`
-(phase 9). Until then the running windows draw their icon at runtime and Explorer shows the generic
-executable icon for the `.exe` files themselves.
+`resources/netsupp.ico` is a real multi-size icon, it travels in the package, and it is compiled into
+both executables: Tauri's own resource step puts it in the window, and `apps/netsupp/build.rs` compiles
+it with the SDK's `rc.exe` into the agent together with the file's `VERSIONINFO` (name, description,
+company, copyright and version). The installer uses the same icon for the Apps & features entry, the two
+Start Menu shortcuts and the console's desktop shortcut; `tools/msi-e2e.ps1` reads the icon and the
+version back after installing. A machine without the Windows SDK still builds: the agent then keeps no
+icon and the build says so in a warning, instead of faking one.
