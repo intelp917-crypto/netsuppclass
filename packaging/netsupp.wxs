@@ -146,6 +146,17 @@
                     ExeCommand="netsh.exe advfirewall firewall delete rule name=&quot;NetSupp agent discovery&quot;"
                     Execute="deferred" Impersonate="no" Return="ignore" />
     <?endif ?>
+    <!-- A person who picks Student should see the tray at the end of the
+         install, not at the next sign-in. This runs after a successful
+         execute pass, in the UI sequence only: a silent deployment still
+         just writes the login entry and leaves the machine alone.
+         asyncNoWait lets the installer return while the agent stays up. -->
+    <CustomAction
+      Id="StartStudentAgent"
+      FileRef="AgentProgramExe"
+      ExeCommand="student"
+      Execute="immediate"
+      Return="asyncNoWait" />
     <InstallExecuteSequence>
       <Custom Action="SetDataFolder" After="CostFinalize" Condition="NOT NETSUPP_DATA" />
       <Custom Action="ApplyProvisioning" After="InstallFiles" Condition="ROLE&lt;&gt;&quot;unset&quot;" />
@@ -173,20 +184,18 @@
         <Control Id="Title" Type="Text" X="15" Y="10" Width="340" Height="18"
                  Transparent="yes" NoPrefix="yes" Text="What is this computer for?" />
         <Control Id="Hint" Type="Text" X="15" Y="30" Width="340" Height="40"
-                 Transparent="yes" NoPrefix="yes" Text="Pick one role. Student installs only the agent: it starts with Windows, sits in the tray, and opens no window." />
+                 Transparent="yes" NoPrefix="yes" Text="Pick one role. Student installs only the agent: it starts now, sits in the tray, and starts with Windows." />
         <Control Id="RoleGroup" Type="RadioButtonGroup" Property="ROLE"
-                 X="25" Y="78" Width="320" Height="66" Text="Role">
+                 X="25" Y="78" Width="320" Height="44" Text="Role">
           <RadioButtonGroup Property="ROLE">
             <RadioButton Value="teacher" X="0" Y="0" Width="310" Height="18"
                          Text="Teacher - classroom console" />
             <RadioButton Value="student" X="0" Y="22" Width="310" Height="18"
                          Text="Student - tray only, starts with Windows" />
-            <RadioButton Value="technician" X="0" Y="44" Width="310" Height="18"
-                         Text="Technician - this computer's status" />
             <!-- The property starts as "unset" so Install cannot be pressed
                  before a person picks a role; ICE34 wants that value listed,
                  and a 1x1 box keeps it out of sight. -->
-            <RadioButton Value="unset" X="0" Y="66" Width="1" Height="1" Text=" " />
+            <RadioButton Value="unset" X="0" Y="44" Width="1" Height="1" Text=" " />
           </RadioButtonGroup>
         </Control>
         <Control Id="RoomLabel" Type="Text" X="15" Y="156" Width="340" Height="14"
@@ -231,7 +240,7 @@
         <Control Id="Title" Type="Text" X="15" Y="10" Width="340" Height="18"
                  Transparent="yes" NoPrefix="yes" Text="NetSupp Classroom is installed." />
         <Control Id="Body" Type="Text" X="15" Y="34" Width="340" Height="70"
-                 Transparent="yes" NoPrefix="yes" Text="This computer is ready with the role you picked. With Student, the agent starts at the next sign-in, lives in the tray, and opens no window." />
+                 Transparent="yes" NoPrefix="yes" Text="This computer is ready with the role you picked. With Student, the agent is in the tray now, starts with Windows, and opens no window." />
         <Control Id="Close" Type="PushButton" X="236" Y="243" Width="56" Height="17"
                  Default="yes" Text="Close">
           <Publish Event="EndDialog" Value="Return" Condition="1" />
@@ -266,6 +275,8 @@
       </Dialog>
 
       <InstallUISequence>
+        <Custom Action="StartStudentAgent" After="ExecuteAction"
+                Condition="ROLE=&quot;student&quot; AND NOT Installed" />
         <Show Dialog="RoleDlg" After="CostFinalize" />
         <Show Dialog="ProgressDlg" Before="ExecuteAction" />
         <Show Dialog="FinishDlg" OnExit="success" />
@@ -279,9 +290,9 @@
       </AdminUISequence>
     </UI>
 
-    <!-- One installer, one question: the role. The console is a feature of
-         its own so a student's machine never gets a window to open; the agent
-         (and the login entry that starts it) is always installed. -->
+    <!-- One installer, one question: the role. The console component carries
+         a Condition, so a student's machine never gets a window to open; the
+         agent (and the login entry that starts it) is always installed. -->
     <Feature Id="Main" Title="NetSupp Classroom" Level="1">
       <ComponentGroupRef Id="Program" />
       <ComponentGroupRef Id="ConsoleProgram" />

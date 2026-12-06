@@ -83,7 +83,7 @@ function Msi-Column([string]$Path, [string]$Sql) {
 # The RadioButton table behind the role page: a property that starts unset,
 # three answers, and a hidden fourth entry that ICE34 needs for that default.
 $roleOptions = @(Msi-Column $msi "SELECT Value FROM RadioButton WHERE Property='ROLE'")
-foreach ($role in @('teacher', 'student', 'technician', 'unset')) {
+foreach ($role in @('teacher', 'student', 'unset')) {
     if ($roleOptions -notcontains $role) { Fail "the role page does not offer $role" }
 }
 Write-Host 'msi-e2e: the package asks the role on RoleDlg (teacher, student, technician)'
@@ -267,6 +267,22 @@ if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'a student instal
 $studentLinks = @(Get-ChildItem -Force $shortcutDir -Filter *.lnk -ErrorAction SilentlyContinue)
 if ($studentLinks.Count -ne 1) { Fail "a student install left $($studentLinks.Count) Start Menu shortcut(s), expected only the agent" }
 if (-not $run -or -not $run.NetSuppAgent) { Fail 'the install left no login entry' }
+
+# The login entry is only as good as the command it holds: it must quote
+# the installed path and pass `student`, and that command must really keep
+# an agent up. Start it, look at the process, then stop the one we started.
+$runCommand = [string]$run.NetSuppAgent
+$quoted = '^".+netsupp[.]exe" student$'
+if ($runCommand -notmatch $quoted) { Fail "the login entry is not a quoted netsupp.exe student: $runCommand" }
+$agentPath = Join-Path $installDir 'netsupp.exe'
+if (-not (Test-Path $agentPath)) { Fail 'the login entry points at a missing agent' }
+$agent = Start-Process -FilePath $agentPath -ArgumentList 'student' -PassThru
+Start-Sleep -Milliseconds 2000
+$agent.Refresh()
+if ($agent.HasExited) { Fail 'the agent from the login command exited at once' }
+Stop-Process -Id $agent.Id -Force
+Start-Sleep -Milliseconds 500
+Write-Host 'msi-e2e: the login command starts the agent and it stays up until stopped'
 if ($run.NetSuppAgent -notmatch 'netsupp\.exe"? student') { Fail "the login entry is '$($run.NetSuppAgent)'" }
 $code = Run-Msi "/x `"$msi`" /qn"
 if ($code -ne 0) { Fail "the uninstall after provisioning returned $code" }
