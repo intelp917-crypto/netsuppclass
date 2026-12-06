@@ -106,34 +106,35 @@ printed `console-shot: ok`).
 
 ## M5 — the installer
 
-Measured with `bash tools/msi-e2e.sh .tmp/msi` and `bash tools/msi-machine.sh`
-(the runs printed `msi-e2e: ok` and `msi-machine: ok`), WiX 5.0.2 and the
-release binaries of build `20261206.10`.
+Measured with `bash tools/msi-e2e.sh .tmp/msi-2.5.0.11` and
+`bash tools/msi-machine.sh .tmp/msi-machine-2.5.0.11` (the runs printed
+`msi-e2e: ok` and `msi-machine: ok`), WiX 5.0.2 and the release binaries of
+build `20261206.11`.
 
 | Item | State | Evidence |
 |---|---|---|
-| One file, two contexts | ✅ | `packaging/netsupp.wxs` `Scope="perUserOrMachine"`; `bash tools/msi.sh` writes one `dist/2.5.0.10/NetSuppClassroom-2.5.0.10.msi` (5,255,168 bytes) and its `SHA256SUMS`; msi-e2e installed that file per user (`MSIINSTALLPERUSER=1`, under LOCALAPPDATA) and msi-machine installed the same file for everyone (`ALLUSERS=1`) into Program Files |
+| One file, two contexts | ✅ | `packaging/netsupp.wxs` `Scope="perUserOrMachine"`; `bash tools/msi.sh` writes one `dist/2.5.0.11/NetSuppClassroom-2.5.0.11.msi` (5,406,720 bytes) and its `SHA256SUMS`; msi-e2e installed that file per user (`MSIINSTALLPERUSER=1`, under LOCALAPPDATA) and msi-machine installed the same file for everyone (`ALLUSERS=1`) into Program Files, once as a teacher and once as a student |
 | The database passes the ICE checks | ✅ | `tools/msi.sh` runs `wix msi validate` on the built database and fails on an error; ICE43/ICE57 (HKMU follows the context and the shortcuts land in the shared Start Menu and desktop for everyone), ICE61 (two builds of one version must upgrade each other), ICE91 (the per-user install lives in the profile on purpose) and ICE105 (the firewall actions run only when ALLUSERS=1) are suppressed, each with its reason in the script |
 | Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator; the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
-| Install per machine | ✅ | msi-machine, elevated: the programs are in `C:\Program Files\NetSupp`, Apps & features lists `2.5.0.10` under HKLM, the shared Start Menu and the shared desktop carry the shortcuts, and the uninstall removed the files, the three shortcuts and the entry; the run notes that `C:\Program Files\NetSupp` still holds the 1.x tree this product does not own |
-| Two Start Menu entries, one on the desktop, each with the icon | ✅ | msi-e2e: the links resolve to `netsupp-ui.exe` and `netsupp.exe` (`System.Link.TargetParsingPath`), all three name the installer’s `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` |
-| Both programs carry their own icon, name, company and build | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes, `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, and `FileVersionRaw` is `2.5.0.10` for both — `apps/netsupp/build.rs` writes the agent block (`2.5.0.10`) and `apps/netsupp-ui/tauri.conf.json` the window block (`2.5.0+10`, the build as Tauri’s semver metadata) |
-| Apps & features lists it | ✅ | the entry said `NetSupp Classroom` and `2.5.0.10`; the per-user product registered itself in HKLM on this machine |
+| Install per machine | ✅ | msi-machine, elevated, twice: the teacher install put both programs in `C:\Program Files\NetSupp`, three shared Start Menu links and the shared desktop shortcut in place, the three firewall rules on, and no login entry; the student install put the agent in the same folder, two shared Start Menu links, the three firewall rules and the HKLM login entry, and no console. Apps & features listed `2.5.0.11` under HKLM both times, and each uninstall removed its files, shortcuts, rules and entry; the run notes that `C:\Program Files\NetSupp` still holds the 1.x tree this product does not own |
+| Three Start Menu entries, one on the desktop, each with the icon | ✅ | msi-e2e: the links resolve to `netsupp-ui.exe` and `netsupp.exe` (`System.Link.TargetParsingPath`), all three name the installer’s `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` |
+| Both programs carry their own icon, name, company and build | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes, `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, and `FileVersionRaw` is `2.5.0.11` for both — `apps/netsupp/build.rs` writes the agent block (`2.5.0.11`) and `apps/netsupp-ui/tauri.conf.json` the window block (`2.5.0+11`, the build as Tauri’s semver metadata) |
+| Apps & features lists it | ✅ | the entry said `NetSupp Classroom` and `2.5.0.11`; the per-user product registered itself in HKLM on this machine |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade from the build before | ✅ | msi-e2e built `2.5.0.11` beside the release and installed it over `2.5.0.10`: the entry changed product code and the old install was gone |
-| Upgrade from a released build | ✅ | msi-e2e installed `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi`, then `2.5.0.10`: Apps & features says `2.5.0.10` and the installed agent’s `FileVersionRaw` is `2.5.0.10`, so the files were replaced and not only the entry |
-| The same file installs for one user or everyone | ✅ | msi-e2e without elevation: `MSIINSTALLPERUSER=1` put the programs under `%LOCALAPPDATA%/Programs`; msi-machine elevated: `ALLUSERS=1` put them in `C:/Program Files`, added the three firewall rules and the HKLM login entry; without elevation the `ALLUSERS=1` attempt was refused with 1603 |
+| Upgrade from the build before | ✅ | msi-e2e built `2.5.0.12` beside the release and installed it over `2.5.0.11`: the entry changed product code and the old install was gone |
+| Upgrade from a released build | ✅ | msi-e2e installed `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi`, then `2.5.0.11`: Apps & features says `2.5.0.11` and the installed agent’s `FileVersionRaw` is `2.5.0.11`, so the files were replaced and not only the entry |
+| The same file installs for one user or everyone | ✅ | msi-e2e without elevation: `MSIINSTALLPERUSER=1` put the programs under `%LOCALAPPDATA%/Programs`; msi-machine elevated: `ALLUSERS=1 ROLE=teacher` put both programs in `C:/Program Files` with the firewall rules and no login entry, and `ALLUSERS=1 ROLE=student` put the agent and the HKLM login entry there without a console; without elevation the `ALLUSERS=1` attempt was refused with 1603 |
 | The data folder survives an uninstall unless asked | ✅ | msi-e2e: an uninstall kept `settings.json`; the uninstall with `REMOVEDATA=1` removed it and left a note the program did not write; the same rule has tests in `apps/netsupp/src/cleanup.rs` |
 | A silent install can set the role and the room | ✅ | msi-e2e: `/i … ROLE=student ROOM=Lab3 NETSUPP_DATA=…` wrote `settings.json` with `role=student` and `room=Lab3`; the agent started `netsupp.exe` student from the login list |
 | The installer asks the role on its first page | ✅ | `packaging/netsupp.wxs` `RoleDlg` offers `teacher` and `student` (no technician); msi-e2e reads `RadioButton` for `ROLE` and finds both plus the hidden `unset` default, which keeps Install unpressable until a pick. The page itself was not looked at |
 | A student install brings no window | ✅ | msi-e2e: `/i … ROLE=student` left `netsupp.exe` and one Start Menu link, no `netsupp-ui.exe`, and a login entry that starts `netsupp.exe student` |
 | The tray is there when a UI install ends | ✅ | `wix msi decompile` of the built package shows `StartStudentAgent` (`netsupp.exe student`, `Return="asyncNoWait"`) after `ExecuteAction` in `InstallUISequence`, so picking Student starts the agent as the install returns; the dialog was not clicked through by hand |
 | The login entry really starts the agent | ✅ | msi-e2e read the HKCU Run value, checked it quotes the installed netsupp.exe and passes `student`, started that command and saw the process stay up for 2 s before stopping it |
-| The agent can start at login | ✅ | msi-e2e: the per-user install wrote `HKCU\…\Run\NetSuppAgent` = `"…\netsupp.exe" student` and the uninstall removed it; msi-machine: the per-machine install wrote the same value under HKLM for every user and its uninstall removed it; `AUTOSTART=0` stopped both |
+| The agent can start at login | ✅ | msi-e2e: the per-user install wrote `HKCU\…\Run\NetSuppAgent` = `"…\netsupp.exe" student` and the uninstall removed it; msi-machine: the per-machine student install wrote the same value under HKLM for every user and its uninstall removed it, while the teacher install wrote none; `AUTOSTART=0` stopped both |
 | The classroom ports are opened on purpose | ✅ | msi-machine: the per-machine install added the three rules (`NetSupp console control` TCP 47822, `NetSupp console discovery` and `NetSupp agent discovery` UDP 47821, profile domain+private) and the uninstall deleted them; `FIREWALL=0` added none. A per-user install cannot add them: Windows lets only an administrator open a port |
 | The installer's own dialogs in Persian | ⬜ | the role page is authored here, in English: MSI table text is codepage-bound, and a Persian probe came back as `?`; a Persian, right-to-left wizard needs a Windows-1256 dialog set and an RTL-capable bootstrapper, which is a design decision and not a translation file |
 | The installer ships its own uninstaller | ✅ | `resources/uninstall.ps1` reads the ARP entry, reads the `Software/NetSupp/Installed` marker to learn the context, asks Windows for elevation only for a per-machine product, and runs `msiexec /x`; msi-e2e ran it with `-Quiet` and the product disappeared, msi-machine ran the same script elevated |
-| The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the single MSI; `dist/2.5.0.10/SHA256SUMS` names it |
+| The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the single MSI; `dist/2.5.0.11/SHA256SUMS` names it |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
 | Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,200,192 bytes; `netsupp.exe` 5,259,264 bytes |
 
@@ -242,9 +243,13 @@ bash tools/msi.sh                # one dual-purpose MSI, ICE-validated, SHA256SU
 bash tools/status-check.sh       # the documents and the tree agree
 ```
 
-The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.10`
-in the M5 table above; the `2.5.0.11` MSI builds and passes the same ICE
-validation, but the install/uninstall scripts were not rerun for this build.
+The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.11`
+in the M5 table above. The `2.5.0.11` MSI also passed both install/uninstall
+scripts on this machine: `msi-e2e: ok` for per-user/repair/upgrade/removal and
+`msi-machine: ok` for an elevated per-machine teacher install and an elevated
+per-machine student install. The installed window was opened after the CSP
+change and its main page loaded with no page errors; it was not driven with a
+click.
 
 What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
