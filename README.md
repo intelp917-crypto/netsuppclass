@@ -13,6 +13,8 @@
 
 ## نصب
 
+[**دانلود ۲.۴.۰.۶**](release/2.4.0.6/) — هر دو MSI و `SHA256SUMS` کنار هم در همین مخزن.
+
 ```bat
 msiexec /i NetSuppClassroom-2.4.0.6-perUser.msi /qn
 msiexec /i NetSuppClassroom-2.4.0.6-perMachine.msi /qn ROLE=student ROOM=LAB3
