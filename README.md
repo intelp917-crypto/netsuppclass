@@ -174,9 +174,9 @@ so two builds of 2.4.0 still upgrade each other:
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perUser.msi
-# dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perMachine.msi
-# dist/2.4.0.3/SHA256SUMS
+# dist/2.4.0.4/NetSuppClassroom-2.4.0.4-perUser.msi
+# dist/2.4.0.4/NetSuppClassroom-2.4.0.4-perMachine.msi
+# dist/2.4.0.4/SHA256SUMS
 ```
 
 Both programs say what they are in Explorer and in their Properties tab:
@@ -189,9 +189,9 @@ cannot drift apart. The installer also puts «کنسول معلم» on the deskt
 next to the two Start Menu entries.
 
 The fourth number is the build, in the MSI and in both files: the agent says
-`2.4.0.3` in its Properties tab and the window says `2.4.0+3` (Tauri accepts
+`2.4.0.4` in its Properties tab and the window says `2.4.0+4` (Tauri accepts
 only a semantic version, and `+3` is its build metadata; the numeric file
-version is `2.4.0.3` in both). `tools/msi.sh` also runs `wix msi validate` on
+version is `2.4.0.4` in both). `tools/msi.sh` also runs `wix msi validate` on
 both databases and fails the build on an ICE error, and writes `SHA256SUMS`
 next to the MSIs so a school can check the download.
 
@@ -200,7 +200,7 @@ per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.4.0.4 build, sees the product code change and the old files
+installs the 2.4.0.5 build, sees the product code change and the old files
 go, installs the released `2.2.0.13` MSI first and then upgrades it to this
 build (the files are replaced, not only the entry), and checks the data
 policy: an uninstall keeps `%LOCALAPPDATA%\NetSupp`, and `REMOVEDATA=1`
@@ -208,6 +208,20 @@ empties the program's own files while leaving a note it did not write. Then
 it uninstalls and checks that the files, the three shortcuts and the entry
 are gone.
 
+A lab that images thirty machines does not click thirty windows, so the MSI
+takes the answers on its command line:
+
+```bash
+msiexec /i NetSuppClassroom-2.4.0.4-perMachine.msi /qn \
+    ROLE=student CLASSCODE=ABC123 ROOM=LAB3
+```
+
+`netsupp setup --role … --code … --room …` is the same rule without an MSI,
+and the role, the class code and the room land in the same `settings.json`
+the first screen writes. `AUTOSTART=0` keeps the agent out of the login list
+(otherwise the installer adds it, so the agent is there when the student sits
+down; `netsupp autostart --off` takes it away again), and `FIREWALL=0` keeps a per-machine install from adding the three
+rules that open TCP 47822 and UDP 47821 for the classroom.
 `tools/msi-machine.sh` measures the half that needs an administrator:
 installed for every user the programs land in `C:\Program Files\NetSupp`,
 the shared Start Menu and the shared desktop get their shortcuts, and a
@@ -258,7 +272,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 155 tests, plus the 800-line guard
+cargo test --workspace         # 157 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -314,7 +328,7 @@ bash tools/status-check.sh
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files, lessons | 🟡 window, devices, 1 fps live view, the `info` command, one file and one lesson measured; policy is not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair and policy are not here |
-| M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ✅ both scopes measured end to end (`tools/msi-e2e.sh`: per-user install, Apps & features, three shortcuts with the icon, repair, upgrade from `2.4.0.3` and from the released `2.2.0.13`, data policy; `tools/msi-machine.sh`, elevated: Program Files, shared shortcuts, scope guard), the databases pass `wix msi validate`, and `SHA256SUMS` ships with them; the MSI is unsigned |
+| M5 | MSI installer with WiX (per machine and per user), upgrade, repair, unattended provisioning, autostart and the classroom firewall rules | ✅ both scopes measured end to end (`tools/msi-e2e.sh`: per-user install, Apps & features, three shortcuts with the icon, repair, upgrade from `2.4.0.4` and from the released `2.2.0.13`, data policy; `tools/msi-machine.sh`, elevated: Program Files, shared shortcuts, scope guard, the three firewall rules and the machine login entry with their removal, and `FIREWALL=0`/`AUTOSTART=0` leaving both alone; `ROLE`/`CLASSCODE`/`ROOM` on the install command line write the same `settings.json` the first screen writes), the databases pass `wix msi validate`, and `SHA256SUMS` ships with them; the MSI is unsigned |
 | M11 | The technician's view and the inventory (2.4.0) | 🟡 `tools/tech-shot.sh` wrote `technician.png` with this computer's real inventory, audit state and device count, 0 page errors; the inventory message has protocol tests and is wired to the card and the drawer, but no run in this session showed those fields for a live device |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ✅ build `20261204.11`: 122 tests, `e2e.sh`, `console-shot.sh` and `msi-e2e.sh` green; [release `v2.0.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.0.0) shipped both `2.0.0.11` MSIs |
 | M8 | The assignment with a deadline (2.2.0) | ✅ `assignment_to_online` from the window; `console-shot`: the student saved `assignments/3-تکلیف ۴.txt` with `due_ms=…`, the console logged `ok=true`, and the card said `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`; [release `v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0) ships both `2.2.0.13` MSIs |

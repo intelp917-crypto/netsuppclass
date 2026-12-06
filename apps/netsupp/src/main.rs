@@ -64,6 +64,27 @@ enum Command {
     },
     /// Print the class code, or say that the console has not made one yet
     Code,
+    /// Set this computer's role without the window; the installer calls it
+    Setup {
+        /// teacher, student or technician
+        #[arg(long)]
+        role: String,
+        /// The six-character class code a student needs
+        #[arg(long)]
+        code: Option<String>,
+        /// The room or lab this computer sits in
+        #[arg(long)]
+        room: Option<String>,
+    },
+    /// Put the agent in the login list, or take it out again
+    Autostart {
+        /// Remove the entry instead of adding it
+        #[arg(long)]
+        off: bool,
+        /// The login list of every user (needs an administrator)
+        #[arg(long)]
+        machine: bool,
+    },
     /// Print the devices the console remembers
     Devices,
     /// Empty the data folder of this computer (what `REMOVEDATA=1` asks an
@@ -112,6 +133,8 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
+        Command::Setup { role, code, room } => setup(&mut settings, &path, &role, code, room),
+        Command::Autostart { off, machine } => autostart(off, machine),
         Command::Cleanup => cleanup(&settings),
         Command::Attendance { days, csv } => attendance(&settings, days, csv),
     }
@@ -134,6 +157,34 @@ fn cleanup(settings: &Settings) -> anyhow::Result<()> {
         println!("the data folder is gone");
     } else {
         println!("the data folder holds something this program did not write; it stayed");
+    }
+    Ok(())
+}
+
+fn setup(
+    settings: &mut Settings,
+    path: &std::path::Path,
+    role: &str,
+    code: Option<String>,
+    room: Option<String>,
+) -> anyhow::Result<()> {
+    netsupp_core::setup::apply(settings, role, code.as_deref(), room.as_deref())
+        .with_context(|| format!("`{role}` is not a role this program can be"))?;
+    settings
+        .save_to(path)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    let chosen = settings.role.unwrap_or(Role::Teacher);
+    println!("this computer is set up as {} ({})", chosen.as_str(), chosen.fa());
+    Ok(())
+}
+
+fn autostart(off: bool, machine: bool) -> anyhow::Result<()> {
+    if off {
+        netsupp_win::autostart::disable(machine).context("the login entry could not be removed")?;
+        println!("the agent no longer starts at login");
+    } else {
+        netsupp_win::autostart::enable(machine).context("the login entry could not be written")?;
+        println!("the agent starts at login");
     }
     Ok(())
 }

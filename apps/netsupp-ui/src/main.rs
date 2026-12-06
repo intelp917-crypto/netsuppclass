@@ -10,7 +10,6 @@
 
 mod broadcast;
 mod console_bridge;
-mod setup;
 mod technician;
 
 use std::path::PathBuf;
@@ -55,7 +54,7 @@ fn read_setup() -> Option<SetupView> {
 fn save_setup(role: String, code: Option<String>, room: Option<String>) -> Result<(), String> {
     let path = settings_path();
     let mut settings = load();
-    setup::apply(&mut settings, &role, code.as_deref(), room.as_deref())
+    netsupp_core::setup::apply(&mut settings, &role, code.as_deref(), room.as_deref())
         .map_err(|err| err.to_string())?;
     settings.save_to(&path).map_err(|err| err.to_string())?;
     Ok(())

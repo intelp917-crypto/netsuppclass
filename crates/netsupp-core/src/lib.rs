@@ -9,6 +9,7 @@
 pub mod config;
 pub mod fa;
 pub mod ids;
+pub mod setup;
 pub mod version;
 
 pub use config::{Role, Settings};
