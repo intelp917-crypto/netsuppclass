@@ -10,7 +10,7 @@ A classroom management program for Windows teaching labs: one program for the
 teacher's console and the student's agent, one Persian right-to-left interface,
 one standard MSI installer.
 
-> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2), the teacher's live window with commands and files (M3), the student's agent (M4) and the per-user installer (M5).**
+> **Status: 2.0 rewrite in progress — M0, the first screen (M1), the classroom on one machine (M2), the teacher's live window with commands and files (M3), the student's agent (M4), the installer for both scopes (M5), the attendance report (M7), assignments (M8), the shared PDF (M9), the teacher's screen (M10) and the technician's view (M11).**
 > The 1.19 tree was deleted on purpose and is kept only as the tag
 > [`legacy-1.19.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/legacy-1.19.0),
 > so nothing is lost but nothing old is carried into the new tree.
@@ -174,8 +174,9 @@ so two builds of 2.4.0 still upgrade each other:
 ```bash
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
-# dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perUser.msi
-# dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perMachine.msi
+# dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perUser.msi
+# dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perMachine.msi
+# dist/2.4.0.3/SHA256SUMS
 ```
 
 Both programs say what they are in Explorer and in their Properties tab:
@@ -186,20 +187,38 @@ comes from `apps/netsupp-ui/tauri.conf.json`, the agent block from
 `apps/netsupp/build.rs` (`tauri-winres`), so a file header and an installer
 cannot drift apart. The installer also puts «کنسول معلم» on the desktop,
 next to the two Start Menu entries.
+
+The fourth number is the build, in the MSI and in both files: the agent says
+`2.4.0.3` in its Properties tab and the window says `2.4.0+3` (Tauri accepts
+only a semantic version, and `+3` is its build metadata; the numeric file
+version is `2.4.0.3` in both). `tools/msi.sh` also runs `wix msi validate` on
+both databases and fails the build on an ICE error, and writes `SHA256SUMS`
+next to the MSIs so a school can check the download.
+
 `tools/msi-e2e.sh` measures what a build cannot show. It installs the
 per-user MSI as a non-administrator (`msiexec /i … /qn` returned 0, the
 files landed under `%LOCALAPPDATA%\Programs\NetSupp`, and the Start Menu
 folder got «کنسول معلم» and «عامل شاگرد»), reads the entry in
 Apps & features, deletes `netsupp-ui.exe` and repairs it with `msiexec /fa`,
-installs the 2.4.0.3 build, sees the product code change and the old files
-go, then uninstalls and checks that the files, the three shortcuts and the
-entry are gone. The per-machine MSI is built too, but installing it needs
-an administrator: the non-elevated attempt is refused with 1603, and the
-run says so instead of calling it measured.
+installs the 2.4.0.4 build, sees the product code change and the old files
+go, installs the released `2.2.0.13` MSI first and then upgrades it to this
+build (the files are replaced, not only the entry), and checks the data
+policy: an uninstall keeps `%LOCALAPPDATA%\NetSupp`, and `REMOVEDATA=1`
+empties the program's own files while leaving a note it did not write. Then
+it uninstalls and checks that the files, the three shortcuts and the entry
+are gone.
+
+`tools/msi-machine.sh` measures the half that needs an administrator:
+installed for every user the programs land in `C:\Program Files\NetSupp`,
+the shared Start Menu and the shared desktop get their shortcuts, and a
+per-user install is refused with the sentence the source carries (the two
+scopes watch each other through a registry marker, because Windows Installer
+skips a related product of the other scope on purpose). Without elevation the
+per-machine attempt is refused with 1603, and the run says so.
 
 Not here, and said so in `docs/STATUS.md`: a signed MSI (there is no
-code-signing certificate) and the per-machine install (it needs an
-administrator; this session does not elevate).
+code-signing certificate), and the installer's own dialogs are still English
+and minimal.
 
 ---
 
@@ -207,7 +226,7 @@ administrator; this session does not elevate).
 
 ```text
 netsupp/
-├── Cargo.toml                    # the workspace, version 2.2.0
+├── Cargo.toml                    # the workspace, version 2.4.0
 ├── resources/
 │   ├── design-tokens.json       # the one source of colours, type, spacing
 │   └── netsupp.ico              # the icon of the window, shortcut and MSI
@@ -219,6 +238,7 @@ netsupp/
 │   ├── netsupp-discovery       # the announcement packet and the peer table
 │   ├── netsupp-net             # the state of one peer connection
 │   ├── netsupp-store           # what the program remembers
+│   ├── netsupp-inventory       # what a console may know about a machine
 │   ├── netsupp-audit           # the hash-chained audit trail
 │   └── netsupp-win             # the few Win32 calls
 ├── apps/
@@ -238,7 +258,7 @@ reaches back into the programs.
 
 ```bash
 cargo build                    # debug build of the whole workspace
-cargo test --workspace         # 152 tests, plus the 800-line guard
+cargo test --workspace         # 155 tests, plus the 800-line guard
 cargo run -p netsupp -- doctor # version, build, data folder, role
 cargo run -p netsupp -- run    # M0 state report (settings and log)
 
@@ -276,6 +296,11 @@ bash tools/console-shot.sh .tmp/m3ui
 cargo build --release -p netsupp -p netsupp-ui
 bash tools/msi.sh
 bash tools/msi-e2e.sh .tmp/msi
+# the per-machine half, run elevated (request_elevation): Program Files,
+# the shared shortcuts, and the per-user build refusing to sit next to it
+bash tools/msi-machine.sh .tmp/msi-machine
+# the documents against the tree: screenshots, sizes, the MSI folder
+bash tools/status-check.sh
 ```
 
 ---
@@ -289,7 +314,8 @@ bash tools/msi-e2e.sh .tmp/msi
 | M2 | Discovery sockets, enrollment with the class code, sessions, SQLite, DPAPI seed | ✅ measured on one machine |
 | M3 | Teacher console: devices, live thumbnail, control, files, lessons | 🟡 window, devices, 1 fps live view, the `info` command, one file and one lesson measured; policy is not here |
 | M4 | Student agent: tray, watchdog, overlay, offline queue | 🟡 the tray icon, the offline help queue, the teacher's row, the watchdog and the lock/message window measured (right-to-left Persian, captured at 2560×1440); the button on a real pair and policy are not here |
-| M5 | MSI installer with WiX (per machine and per user), upgrade, repair | 🟡 the per-user install, Apps & features entry, Start Menu shortcuts, repair, upgrade and uninstall measured end to end; the per-machine MSI is built but installing it needs an administrator, and the MSI is unsigned |
+| M5 | MSI installer with WiX (per machine and per user), upgrade, repair | ✅ both scopes measured end to end (`tools/msi-e2e.sh`: per-user install, Apps & features, three shortcuts with the icon, repair, upgrade from `2.4.0.3` and from the released `2.2.0.13`, data policy; `tools/msi-machine.sh`, elevated: Program Files, shared shortcuts, scope guard), the databases pass `wix msi validate`, and `SHA256SUMS` ships with them; the MSI is unsigned |
+| M11 | The technician's view and the inventory (2.4.0) | 🟡 `tools/tech-shot.sh` wrote `technician.png` with this computer's real inventory, audit state and device count, 0 page errors; the inventory message has protocol tests and is wired to the card and the drawer, but no run in this session showed those fields for a live device |
 | M6 | End-to-end run, screenshots, release `2.0.0` | ✅ build `20261204.11`: 122 tests, `e2e.sh`, `console-shot.sh` and `msi-e2e.sh` green; [release `v2.0.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.0.0) shipped both `2.0.0.11` MSIs |
 | M8 | The assignment with a deadline (2.2.0) | ✅ `assignment_to_online` from the window; `console-shot`: the student saved `assignments/3-تکلیف ۴.txt` with `due_ms=…`, the console logged `ok=true`, and the card said `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`; [release `v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0) ships both `2.2.0.13` MSIs |
 | M7 | The attendance report for the institute (2.1.0) | ✅ `netsupp attendance --days N --csv <path>` writes the same rows the card shows; `report` tests: a comma or a quote is quoted, an open session counts to now, a backwards clock counts 0; e2e: `the report has 1 device row(s)` with the header, the name and the totals; [release `v2.1.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.1.0) ships both `2.1.0.12` MSIs |

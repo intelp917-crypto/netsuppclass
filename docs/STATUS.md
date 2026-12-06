@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 152 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 155 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student must bring six letters or digits; a teacher clears the code | ✅ | tests in `apps/netsupp-ui/src/setup.rs` |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | M5: `target/release/netsupp-ui.exe` 6,516,224 bytes and `netsupp.exe` 3,650,560 bytes |
+| Release binary size of the window | ✅ | M5: `target/release/netsupp-ui.exe` 6,700,032 bytes and `netsupp.exe` 3,784,192 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
 
@@ -59,7 +59,7 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 152 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 155 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
@@ -108,26 +108,40 @@ printed `console-shot: ok`).
 
 ## M5 — the installer
 
-Measured with `bash tools/msi-e2e.sh .tmp/msi` (the run printed
-`msi-e2e: ok`), WiX 5.0.2 (`wix --version`) and the release binaries.
+Measured with `bash tools/msi-e2e.sh .tmp/msi` and `bash tools/msi-machine.sh`
+(the runs printed `msi-e2e: ok` and `msi-machine: ok`), WiX 5.0.2 and the
+release binaries of build `20261206.3`.
 
 | Item | State | Evidence |
 |---|---|---|
-| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.4.0.2/NetSuppClassroom-2.4.0.2-perUser.msi` (4,382,720 bytes) and `…-perMachine.msi` (4,382,720 bytes) |
-| Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator (the shell is not elevated: `net session` refused); the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
-| Two Start Menu entries | ✅ | msi-e2e found «کنسول معلم» and «عامل شاگرد» in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\NetSupp` |
-| Each shortcut starts the program it names | ✅ | msi-e2e read every link with `System.Link.TargetParsingPath` (the shell resolves what Windows Installer stores relative): the two Start Menu links start `netsupp-ui.exe` and `netsupp.exe` under `%LOCALAPPDATA%/Programs/NetSupp`, and the desktop link starts `netsupp-ui.exe` |
-| Both programs carry their own icon, name and company | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes with the icon of `resources/netsupp.ico` (the same PNG hash), `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, the company is the university, and the version is `2.4.0`; `apps/netsupp/build.rs` writes the agent resources with `tauri-winres`, `apps/netsupp-ui/tauri.conf.json` the window ones |
-| Every shortcut carries the icon | ✅ | msi-e2e: the three links name the installer `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` (`Get-FileHash`) |
-| A shortcut on the desktop | ✅ | msi-e2e found the console on the desktop, its link starts `netsupp-ui.exe`, and the uninstall removed it |
-| Apps & features lists it | ✅ | the uninstall entry said `NetSupp Classroom` and `2.4.0.2`, and the run noted that this per-user product registered itself in `HKLM` |
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perUser.msi` and `…-perMachine.msi` (4,390,912 bytes each) plus `dist/2.4.0.3/SHA256SUMS` |
+| The database passes the ICE checks | ✅ | `tools/msi.sh` runs `wix msi validate` on both scopes and fails on an error; ICE91 (the per-user build lives in the user profile on purpose), ICE43/ICE57 (the per-machine build keys its shortcuts in HKLM and writes them to the shared Start Menu and desktop) and ICE61 (two builds of one version must upgrade each other) are suppressed, each with its reason in the script |
+| Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator; the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
+| Install per machine | ✅ | msi-machine, elevated: the programs are in `C:\Program Files\NetSupp`, Apps & features lists `2.4.0.3` under HKLM, the shared Start Menu and the shared desktop carry the shortcuts, and the uninstall removed the files, the three shortcuts and the entry; the run notes that `C:\Program Files\NetSupp` still holds the 1.x tree this product does not own |
+| Two Start Menu entries, one on the desktop, each with the icon | ✅ | msi-e2e: the links resolve to `netsupp-ui.exe` and `netsupp.exe` (`System.Link.TargetParsingPath`), all three name the installer’s `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` |
+| Both programs carry their own icon, name, company and build | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes, `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, and `FileVersionRaw` is `2.4.0.3` for both — `apps/netsupp/build.rs` writes the agent block (`2.4.0.3`) and `apps/netsupp-ui/tauri.conf.json` the window block (`2.4.0+3`, the build as Tauri’s semver metadata) |
+| Apps & features lists it | ✅ | the entry said `NetSupp Classroom` and `2.4.0.3`; the per-user product registered itself in HKLM on this machine |
 | Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
-| Upgrade | ✅ | installing `2.4.0.3` replaced the old product code, the entry says `2.4.0.3`, and the old files are gone |
-| Uninstall | ✅ | `msiexec /x` returned 0 and removed the files, the three shortcuts (two in the Start Menu, one on the desktop) and the uninstall entry |
-| Install per machine | ⬜ | the per-machine MSI is built, but installing it needs an administrator; the non-elevated attempt was refused with 1603, and this session does not elevate |
+| Upgrade from the build before | ✅ | installing `2.4.0.4` replaced the old product code, and the entry says `2.4.0.4` |
+| Upgrade from a released build | ✅ | msi-e2e installed `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi`, then `2.4.0.3`: Apps & features says `2.4.0.3` and the installed agent’s `FileVersionRaw` is `2.4.0.3`, so the files were replaced and not only the entry |
+| The two scopes cannot sit on one machine | ✅ | msi-machine: with the machine product installed, the per-user install is refused with the sentence the source carries (`already installed for the other scope`) and writes nothing into the user profile; without elevation the per-machine attempt is refused with 1603 |
+| The data folder survives an uninstall unless asked | ✅ | msi-e2e: an uninstall kept `settings.json`; the uninstall with `REMOVEDATA=1` removed it and left a note the program did not write; the same rule has tests in `apps/netsupp/src/cleanup.rs` |
+| The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSIs; `dist/2.4.0.3/SHA256SUMS` names both scopes |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size of the window | ✅ | `target/release/netsupp-ui.exe` 6,700,032 bytes; `netsupp.exe` 3,761,152 bytes (release build) |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 6,700,032 bytes; `netsupp.exe` 3,784,192 bytes |
 
+## M11 — what the technician sees (2.4.0)
+
+Measured with `bash tools/tech-shot.sh` (the run wrote
+`docs/screenshots/technician.png` and reported `page errors: 0`).
+
+| Item | State | Evidence |
+|---|---|---|
+| The inventory a computer may report, in user mode | ✅ | `crates/netsupp-inventory` collects the name Windows shows, the Windows build, IPv4, the logged-in user, the room label, battery, Wi-Fi SSID and signal and the USB count; nothing is a keystroke, a page or a kernel driver |
+| The inventory is a message on the wire | ✅ | `Message::Inventory` in `netsupp-protocol` with round-trip and size tests (`crates/netsupp-protocol/tests/inventory.rs`) |
+| The agent sends it and the window draws it | 🟡 | wired end to end: `apps/netsupp/src/agent.rs` sends it, the console keeps it, `console_bridge.rs` hands it to the card as `InventoryView` and `app.js` draws the IP, room, user, battery, Wi-Fi and USB tags plus the drawer fields; no run in this session showed those fields for a live device, so the row is not marked measured |
+| The technician window | ✅ | the role screen accepts `technician`; `apps/netsupp-ui/src/technician.rs` reports the version, the build, the data folder, the host facts, the audit chain state and the device count; `technician.png` shows that page with this computer’s real numbers |
+| A school-wide technician console | ⬜ | this one is local by design; seeing every lab from one place needs the network milestone and its own plan |
 ## M7 — the attendance report (2.1.0)
 
 | Item | State | Evidence |
@@ -176,7 +190,7 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 | Item | State | Evidence |
 |---|---|---|
-| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 152 tests) |
+| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 155 tests) |
 | The teacher's screen leaves four times a second, and a still picture is not sent | ✅ | the console log: `screen: frames=1 devices=2` then `screen: frames=15`; `netsupp-classroom::screen` captures 160×90 every 250 ms with change detection and writes through the console's queue table (`send_all`) |
 | A device that joins after the share started | ✅ | `console-shot`: the second student was started while the share was running and drew the same screen in the same run (`devices=2`, 15 frames), with no extra click; the queue table is the whole reason there is no join step |
 | The student's viewer window | ✅ | `netsupp-win::watch` draws the frame in a borderless topmost window; the audit trail has 15 `"screen"` lines, so `show` returned a window for each; the aspect fit has tests (`fit`); the window is topmost over the desktop, so the screenshots show the console and not the window itself |
@@ -193,30 +207,33 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 | A full keyboard and mouse lock, hidden from Task Manager | Needs a signed kernel driver; this machine has no WDK, and an unsigned driver cannot be installed on a current Windows build |
 | A real 30-device LAN test | One machine is available; the run is tested with two processes on one machine and reported as that |
 
-## Release 2.2.0
+## The build measured now, and the last tag
 
-Build `20261204.13`, released as
+The newest build measured here is `20261206.3`, whose MSIs are `2.4.0.3`;
+it has no tag yet. The last tag is
 [`v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0)
-with both `2.4.0.2` MSIs. Measured at this build:
+(build `20261204.13`, `2.2.0.13` MSIs). Measured at `20261206.3`:
 
 ```bash
-cargo test --workspace        # 152 tests, 0 failed
-bash tools/e2e.sh .tmp/m2      # e2e: ok, both audit trails intact,
-                              # attendance kept 3 session(s), the report
-                              # has 1 device row with the name
-bash tools/console-shot.sh     # real window + real agent, 0 page errors
-bash tools/msi-e2e.sh .tmp/msi # msi-e2e: ok
+cargo test --workspace           # 155 tests, 0 failed
+bash tools/e2e.sh .tmp/m2        # e2e: ok
+bash tools/msi.sh                # both scopes, ICE-validated, SHA256SUMS
+bash tools/msi-e2e.sh .tmp/msi   # msi-e2e: ok (build stamp, 2.2.0.13 upgrade,
+                                 #   data policy, scope guard)
+bash tools/msi-machine.sh        # msi-machine: ok (elevated: Program Files,
+                                 #   shared shortcuts, scope guard)
+bash tools/tech-shot.sh          # 0 page errors, technician.png rewritten
+bash tools/status-check.sh       # the documents and the tree agree
 ```
 
-What 2.2.0 is: the window, discovery and enrollment, the console with
+What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
-checked SHA-256, lessons saved under `lessons/`, assignments with a deadline
-saved under `assignments/` and marked late or on time, the attendance sheet,
-the attendance report as a CSV for the institute, the audit trail on disk, and
-the MSI installer. What it is not is in the table
-above, with the reason, and no row is ✅ without a test, a run or a
-screenshot behind it.
-
+checked SHA-256, lessons, assignments with a deadline, the attendance sheet
+and the CSV report, the PDF the class reads together, the teacher’s screen on
+every student’s computer, the audit trail on disk, the inventory and the
+technician view, and the MSI installer for both scopes. What it is not is in
+the tables above, with the reason, and no row is ✅ without a test, a run or
+a screenshot behind it.
 ## What 1.19 claimed and 2.0 must earn back
 
 The 1.19 `README.md` listed discovery, enrollment, the live thumbnail, file

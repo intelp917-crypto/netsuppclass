@@ -96,8 +96,17 @@ foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
     if (-not $info.FileDescription) { Fail "$exe has no file description" }
     if (-not $info.CompanyName) { Fail "$exe has no company name" }
     if ($null -eq [System.Drawing.Icon]::ExtractAssociatedIcon($path)) { Fail "$exe has no icon" }
+    # The fourth number is the build, so two builds of 2.4.0 are told apart
+    # in the Properties tab and not only in Apps & features.
+    if ([string]$info.FileVersionRaw -ne $Version) { Fail "$exe says file version '$($info.FileVersionRaw)', expected $Version" }
 }
-Write-Host 'msi-e2e: both programs carry their icon, their name and their company'
+$agentInfo = (Get-Item (Join-Path $installDir 'netsupp.exe')).VersionInfo
+if ([string]$agentInfo.FileVersion -ne $Version) { Fail "the agent's file version string is '$($agentInfo.FileVersion)'" }
+$windowInfo = (Get-Item (Join-Path $installDir 'netsupp-ui.exe')).VersionInfo
+if (-not ([string]$windowInfo.FileVersion).StartsWith('2.4.0+')) {
+    Fail "the window's file version string is '$($windowInfo.FileVersion)'; Tauri writes the build as semver metadata"
+}
+Write-Host "msi-e2e: both programs carry their icon, their name, their company and their build ($Version)"
 
 # A shortcut the installer wrote keeps its target relative to the link and its
 # icon as an %APPDATA% path; WScript.Shell expands neither, and reports both as
@@ -173,6 +182,50 @@ if (ArpEntry) { Fail 'Apps & features still lists NetSupp Classroom' }
 if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'the uninstall left the window behind' }
 if (Test-Path $desktopLink.FullName) { Fail 'the uninstall left the desktop shortcut behind' }
 Write-Host 'msi-e2e: the uninstall removed the files, the shortcuts and the entry'
+
+Write-Host 'msi-e2e: upgrading from the released 2.2.0.13 build'
+$previous = Join-Path $root 'dist\2.2.0.13\NetSuppClassroom-2.2.0.13-perUser.msi'
+if (Test-Path $previous) {
+    $code = Run-Msi "/i `"$previous`" /qn /l*v `"$Work\previous.log`""
+    if ($code -ne 0) { Fail "the 2.2.0.13 install returned $code, see $Work\previous.log" }
+    $old = ArpEntry
+    if (-not $old) { Fail 'the released build registered no entry' }
+    if ($old.Version -ne '2.2.0.13') { Fail "the released build says '$($old.Version)' in Apps & features" }
+    $code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\from-previous.log`""
+    if ($code -ne 0) { Fail "the upgrade from 2.2.0.13 returned $code, see $Work\from-previous.log" }
+    $now = ArpEntry
+    if (-not $now) { Fail 'the upgrade from the released build left no entry' }
+    if ($now.Version -ne $Version) { Fail "the upgrade from 2.2.0.13 says $($now.Version), expected $Version" }
+    $upgraded = (Get-Item (Join-Path $installDir 'netsupp.exe')).VersionInfo
+    if ([string]$upgraded.FileVersionRaw -ne $Version) { Fail "the upgraded agent says $($upgraded.FileVersionRaw)" }
+    $code = Run-Msi "/x `"$msi`" /qn"
+    if ($code -ne 0) { Fail "the uninstall after the upgrade returned $code" }
+    Write-Host "msi-e2e: the 2.2.0.13 install was replaced by $Version and its files were replaced too"
+} else {
+    Write-Host 'msi-e2e: note: dist\2.2.0.13 is missing, the upgrade from the release is not measured'
+}
+
+Write-Host 'msi-e2e: the data folder stays unless REMOVEDATA=1'
+$dataDir = Join-Path $Work 'data'
+$code = Run-Msi "/i `"$msi`" /qn /l*v `"$Work\data-install.log`""
+if ($code -ne 0) { Fail "the install for the data test returned $code" }
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $dataDir 'settings.json'), '{}', $utf8)
+[IO.File]::WriteAllText((Join-Path $dataDir 'note-for-the-teacher.txt'), 'keep me', $utf8)
+$code = Run-Msi "/x `"$msi`" /qn NETSUPP_DATA=`"$dataDir`" /l*v `"$Work\data-keep.log`""
+if ($code -ne 0) { Fail "the uninstall of the data test returned $code" }
+if (-not (Test-Path (Join-Path $dataDir 'settings.json'))) { Fail 'the uninstall removed the data without being asked' }
+Write-Host 'msi-e2e: an uninstall without REMOVEDATA kept the data'
+
+$code = Run-Msi "/i `"$msi`" /qn"
+if ($code -ne 0) { Fail "the second install for the data test returned $code" }
+$code = Run-Msi "/x `"$msi`" /qn REMOVEDATA=1 NETSUPP_DATA=`"$dataDir`" /l*v `"$Work\data-remove.log`""
+if ($code -ne 0) { Fail "the uninstall with REMOVEDATA=1 returned $code, see $Work\data-remove.log" }
+if (Test-Path (Join-Path $dataDir 'settings.json')) { Fail 'REMOVEDATA=1 left settings.json behind' }
+if (-not (Test-Path (Join-Path $dataDir 'note-for-the-teacher.txt'))) { Fail 'REMOVEDATA=1 removed a file the program did not write' }
+Remove-Item $dataDir -Recurse -Force
+Write-Host 'msi-e2e: REMOVEDATA=1 emptied the program files and left the note the program did not write'
 
 Write-Host 'msi-e2e: trying the per-machine MSI without elevation'
 $code = Run-Msi "/i `"$machineMsi`" /qn /l*v `"$Work\machine.log`""

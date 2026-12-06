@@ -6,13 +6,19 @@
      The two scopes get their own upgrade code on purpose: an MSI that
      installs for everyone and one that installs for one user must not see
      each other as an upgrade, or a per-user install would remove a
-     per-machine one without the rights to write where it lives. -->
+     per-machine one without the rights to write where it lives. Because the
+     codes differ, the other scope's code is watched separately and the
+     second install is refused with a sentence instead of doubling the
+     shortcuts. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?if $(var.Scope) = "perMachine" ?>
     <?define UpgradeCode = "b7be7654-80fc-4f58-87c2-f7d568df3628" ?>
-    <?define ProgramFilesFolder = "ProgramFiles6432Folder" ?>
+    <?define OtherUpgradeCode = "2a88cf18-2079-41ea-b7cb-42684c24e597" ?>
+    <?define KeyRoot = "HKLM" ?>
   <?else ?>
     <?define UpgradeCode = "2a88cf18-2079-41ea-b7cb-42684c24e597" ?>
+    <?define OtherUpgradeCode = "b7be7654-80fc-4f58-87c2-f7d568df3628" ?>
+    <?define KeyRoot = "HKCU" ?>
   <?endif ?>
 
   <Package
@@ -35,6 +41,55 @@
     <Property Id="ARPCONTACT" Value="Siamak Royatvand Ghiasvand" />
     <Property Id="ARPCOMMENTS" Value="The console and the student agent of one classroom" />
 
+    <!-- The data folder is not the install folder: the program keeps settings,
+         the audit trail and the database under %LOCALAPPDATA%\NetSupp, where an
+         uninstall does not reach. It stays by default; `REMOVEDATA=1` asks the
+         program to empty it, before the program itself is removed. -->
+    <Property Id="REMOVEDATA" Value="0" />
+
+    <Upgrade Id="$(var.OtherUpgradeCode)">
+      <UpgradeVersion OnlyDetect="yes" Property="NETSUPP_OTHER_SCOPE" Minimum="0.0.0" IncludeMinimum="yes" />
+    </Upgrade>
+    <!-- Windows Installer's own related-product search deliberately skips a
+         product of the other scope («current install is per-user, related
+         install is per-machine, skipping»), so the marker below is searched
+         directly: the other scope leaves its version under the hive that
+         belongs to it, and this build looks there. -->
+    <Property Id="NETSUPP_OTHER_SCOPE">
+      <?if $(var.Scope) = "perMachine" ?>
+        <RegistrySearch Id="OtherScopeSearch" Root="HKCU" Key="Software\NetSupp\Installed" Name="Version" Type="raw" />
+      <?else ?>
+        <RegistrySearch Id="OtherScopeSearch" Root="HKLM" Key="Software\NetSupp\Installed" Name="Version" Type="raw" />
+      <?endif ?>
+    </Property>
+    <Launch
+      Condition="NOT NETSUPP_OTHER_SCOPE"
+      Message="NetSupp Classroom is already installed for the other scope (this machine, or this user). Uninstall that one from Apps &amp; features first, then install this one." />
+
+    <!-- Both custom actions live in the Package: an unreferenced fragment is
+         dropped from the built database, and a dropped action is an uninstall
+         that silently keeps the data. -->
+    <CustomAction
+      Id="SetDataFolder"
+      Property="NETSUPP_DATA"
+      Value="[LocalAppDataFolder]NetSupp"
+      Execute="immediate" />
+    <!-- Type 18: run the installed agent, as the person uninstalling, to empty
+         the data folder. `Return="ignore"` keeps a locked file from failing the
+         uninstall; the files are not the product. -->
+    <CustomAction
+      Id="RemoveDataFolder"
+      FileRef="AgentProgramExe"
+      ExeCommand="cleanup --data-dir &quot;[NETSUPP_DATA]&quot;"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetDataFolder" After="CostFinalize" Condition="NOT NETSUPP_DATA" />
+      <Custom Action="RemoveDataFolder" Before="RemoveFiles"
+              Condition="REMOVEDATA=&quot;1&quot; AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="NetSupp Classroom" Level="1">
       <ComponentGroupRef Id="Program" />
     </Feature>
@@ -52,6 +107,9 @@
         </Directory>
       </StandardDirectory>
     <?endif ?>
+    <!-- Windows Installer resolves DesktopFolder and ProgramMenuFolder per
+         scope: this user's Desktop and Start Menu for a per-user install, the
+         shared ones for a per-machine install. One source, one pair of names. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppMenuFolder" Name="NetSupp" />
     </StandardDirectory>
@@ -60,7 +118,13 @@
 
   <Fragment>
     <ComponentGroup Id="Program">
-      <Component Id="TeacherWindow" Guid="*" Directory="INSTALLFOLDER">
+      <!-- Every component is keyed by a registry value, not by a file:
+           Windows Installer needs a key outside the install folder so an
+           uninstall does not decide a component is still in use because its
+           own file is the key. The hive follows the scope — HKCU for the
+           per-user build, HKLM for the per-machine one — because ICE57 wants
+           the keypath in the same profile as the shortcuts. -->
+      <Component Id="TeacherWindow" Guid="A3C4E1D2-5B6F-4C71-9E20-7D8F1A2B3C40" Directory="INSTALLFOLDER">
         <File Id="TeacherWindowExe" Source="$(var.BinDir)\netsupp-ui.exe">
           <Shortcut
             Id="TeacherWindowShortcut"
@@ -77,8 +141,15 @@
             WorkingDirectory="INSTALLFOLDER"
             Icon="AppIcon" />
         </File>
+        <RegistryValue
+          Root="$(var.KeyRoot)"
+          Key="Software\NetSupp\Components"
+          Name="TeacherWindow"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
       </Component>
-      <Component Id="AgentProgram" Guid="*" Directory="INSTALLFOLDER">
+      <Component Id="AgentProgram" Guid="B7D5E2F3-6C80-4D92-8F31-8E9A2B3C4D51" Directory="INSTALLFOLDER">
         <File Id="AgentProgramExe" Source="$(var.BinDir)\netsupp.exe">
           <Shortcut
             Id="AgentProgramShortcut"
@@ -88,10 +159,51 @@
             WorkingDirectory="INSTALLFOLDER"
             Icon="AppIcon" />
         </File>
+        <RegistryValue
+          Root="$(var.KeyRoot)"
+          Key="Software\NetSupp\Components"
+          Name="AgentProgram"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
       </Component>
-      <Component Id="ProgramIcon" Guid="*" Directory="INSTALLFOLDER">
+      <Component Id="ProgramIcon" Guid="C8E6F3A4-7D91-4EA3-9A42-9FAB3C4D5E62" Directory="INSTALLFOLDER">
         <File Id="ProgramIconFile" Source="resources/netsupp.ico" />
+        <RegistryValue
+          Root="$(var.KeyRoot)"
+          Key="Software\NetSupp\Components"
+          Name="ProgramIcon"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+      <!-- The folders an uninstall must remove: the program folder, the Start
+           Menu folder and, for a per-user install, the `Programs` folder it
+           made under LocalAppData. ICE64 asks for this list, and without it an
+           uninstall leaves three empty folders behind. -->
+      <Component Id="InstallFolders" Guid="*" Directory="INSTALLFOLDER">
+        <RegistryValue
+          Root="$(var.KeyRoot)"
+          Key="Software\NetSupp\Components"
+          Name="InstallFolders"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+        <!-- The marker the other scope's build searches for. It lives in the
+             hive of the scope, so it disappears with the product. -->
+        <RegistryValue
+          Root="$(var.KeyRoot)"
+          Key="Software\NetSupp\Installed"
+          Name="Version"
+          Type="string"
+          Value="$(var.ProductVersion)" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
+        <?if $(var.Scope) = "perUser" ?>
+          <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+        <?endif ?>
       </Component>
     </ComponentGroup>
   </Fragment>
+
 </Wix>

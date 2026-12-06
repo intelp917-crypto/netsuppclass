@@ -50,4 +50,25 @@ for scope in $SCOPES; do
         packaging/netsupp.wxs \
         -o "$OUT/$name"
     echo "msi: $OUT/$name"
+    # The Windows Installer ICE checks read the database we just built: a
+    # component keyed by the wrong hive, a folder an uninstall would leave
+    # behind, an upgrade that would remove the wrong product. Three rules are
+    # suppressed, each for a written reason:
+    #   ICE61 — two builds of one version must upgrade each other, so the
+    #           Maximum reachable version is the current one on purpose;
+    #   ICE91 — the per-user build installs under the user's profile on
+    #           purpose, and ICE91 is that statement;
+    #   ICE43/ICE57 — the per-machine build keys its shortcuts in HKLM (they
+    #           land in the shared Desktop and Start Menu, measured by
+    #           tools/msi-machine.ps1), which those two rules expect to be
+    #           HKCU-only.
+    if [ "$scope" = "perUser" ]; then
+        wix msi validate "$OUT/$name" -sice ICE91 -sice ICE61
+    else
+        wix msi validate "$OUT/$name" -sice ICE43 -sice ICE57 -sice ICE61
+    fi
 done
+
+# The installer a school downloads is checked against this list.
+( cd "$OUT" && sha256sum *.msi > SHA256SUMS )
+echo "msi: $OUT/SHA256SUMS"

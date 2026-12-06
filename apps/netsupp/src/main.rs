@@ -27,6 +27,7 @@ use tracing::{info, warn};
 
 mod agent;
 mod incoming;
+mod cleanup;
 mod logging;
 mod pid;
 mod reader;
@@ -65,6 +66,9 @@ enum Command {
     Code,
     /// Print the devices the console remembers
     Devices,
+    /// Empty the data folder of this computer (what `REMOVEDATA=1` asks an
+    /// uninstall to do)
+    Cleanup,
     /// Print the class sessions, and optionally write them as a CSV
     Attendance {
         /// How many days back to count
@@ -81,8 +85,12 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("could not create the data folder {}", data_dir.display()))?;
+    // `cleanup` is about a folder that may not exist yet: an uninstall asks for
+    // it, and creating the folder to empty it would leave one behind.
+    if !matches!(cli.command, Some(Command::Cleanup)) {
+        std::fs::create_dir_all(&data_dir)
+            .with_context(|| format!("could not create the data folder {}", data_dir.display()))?;
+    }
 
     let path = Settings::path_in(&data_dir);
     let mut settings = Settings::load_or_default(&path)?;
@@ -104,8 +112,30 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
+        Command::Cleanup => cleanup(&settings),
         Command::Attendance { days, csv } => attendance(&settings, days, csv),
     }
+}
+
+fn cleanup(settings: &Settings) -> anyhow::Result<()> {
+    let removed = cleanup::remove(&settings.data_dir).with_context(|| {
+        format!(
+            "the data folder {} could not be cleaned",
+            settings.data_dir.display()
+        )
+    })?;
+    println!(
+        "removed {} file(s) and {} folder(s) from {}",
+        removed.files,
+        removed.folders,
+        settings.data_dir.display()
+    );
+    if removed.folder_gone {
+        println!("the data folder is gone");
+    } else {
+        println!("the data folder holds something this program did not write; it stayed");
+    }
+    Ok(())
 }
 
 fn teacher(settings: &mut Settings) -> anyhow::Result<()> {
