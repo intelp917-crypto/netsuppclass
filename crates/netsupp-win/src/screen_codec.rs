@@ -6,19 +6,21 @@
 //! back to RGB for the window that already exists.
 //!
 //! The codec is `rusty_h264`, a pure-Rust encoder and decoder: no C library,
-//! no assembler, no DLL beside the program. A 1280 × 720 frame encodes in
-//! roughly ten milliseconds on one core, which leaves the rest of a lab
-//! machine free.
+//! no assembler, no DLL beside the program. A 1600 × 900 frame encodes in a
+//! few tens of milliseconds on one core, which leaves the rest of the frame
+//! budget and the lab machine free.
 
 use rusty_h264::{Decoder, Encoder, EncoderConfig, YuvFrame};
 
 /// How many pictures a second the console aims for.
-pub const FPS: f32 = 10.0;
-/// The average number of bits a second one student receives.
-pub const BITRATE: u32 = 1_500_000;
+pub const FPS: f32 = 12.0;
+/// The average number of bits a second one student receives. 2.5 Mbit/s at
+/// 1600 × 900 keeps text and diagrams readable without making a lab switch
+/// carry a video stream it cannot hold.
+pub const BITRATE: u32 = 2_500_000;
 /// A fresh independently decodable picture every this many frames; a student
 /// that joins late waits at most one second for its first full picture.
-pub const GOP: u32 = 10;
+pub const GOP: u32 = 12;
 
 /// One encoder, kept for the whole share so the codec can reference the
 /// pictures before the current one.

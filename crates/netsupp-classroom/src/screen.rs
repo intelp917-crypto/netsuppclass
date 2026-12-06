@@ -1,10 +1,12 @@
 //! The teacher's screen, shared with the class.
 //!
-//! Ten H.264 pictures a second go out through the console's own queue table.
-//! A picture that did not change is not sent, so a still desktop costs
+//! Twelve H.264 pictures a second go out through the console's own queue
+//! table. A picture that did not change is not sent, so a still desktop costs
 //! nothing; only changed pictures are encoded. A student that joins late
 //! waits at most one second (one GOP) for a keyframe, then sees the screen at
-//! 1280 × 720 instead of the old 160 × 90 raw picture.
+//! 1600 × 900 instead of the old 160 × 90 raw picture. The loop sleeps only
+//! the time the frame budget has left, so capture and encoding do not add
+//! latency on top of the frame interval.
 //!
 //! A capture that fails (the lock screen, a driver reset) is retried instead
 //! of ending the share. An empty frame (zero width) is the end of the share.
@@ -17,12 +19,15 @@ use netsupp_protocol::Message;
 
 use crate::console::{ConsoleHandle, log_line};
 
-/// Ten pictures a second: enough for typing and scrolling, and a still
-/// desktop is not sent at all.
-pub const FRAME_EVERY: Duration = Duration::from_millis(100);
-/// The live picture fits this box; the screen's own shape is kept.
-pub const WIDTH: u32 = 1280;
-pub const HEIGHT: u32 = 720;
+/// Twelve pictures a second: enough for typing and scrolling, and a still
+/// desktop is not sent at all. The loop keeps this cadence even when capture
+/// and encoding take part of the interval.
+pub const FRAME_EVERY: Duration = Duration::from_millis(83);
+/// The live picture fits this box; the screen's own shape is kept. 1600 × 900
+/// is the best balance for a 1080p lab screen: text is sharper than 720p,
+/// while the encoder still leaves the CPU free for the class.
+pub const WIDTH: u32 = 1600;
+pub const HEIGHT: u32 = 900;
 /// A capture that keeps failing for this many frames is a broken share, not a
 /// locked screen; the window says so and stops instead of spinning.
 const GIVE_UP_AFTER: u32 = 120;
@@ -90,6 +95,16 @@ pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Sleep only the unused part of this frame's budget. Encoding, capture and
+/// sending already took their time; adding a full interval after them would
+/// silently turn twelve pictures a second into eight or nine.
+fn pace(frame_started: Instant) {
+    let spent = frame_started.elapsed();
+    if spent < FRAME_EVERY {
+        std::thread::sleep(FRAME_EVERY - spent);
+    }
+}
+
 fn run(
     senders: std::sync::Arc<
         Mutex<std::collections::HashMap<String, std::sync::mpsc::Sender<Message>>>,
@@ -108,6 +123,7 @@ fn run(
         if EPOCH.load(Ordering::Acquire) != epoch || !RUNNING.load(Ordering::Acquire) {
             break;
         }
+        let frame_started = Instant::now();
         let frame = match netsupp_win::screen::grab_fit(WIDTH, HEIGHT) {
             Ok(frame) => {
                 failures = 0;
@@ -130,7 +146,7 @@ fn run(
                     }
                     break;
                 }
-                std::thread::sleep(FRAME_EVERY);
+                pace(frame_started);
                 continue;
             }
         };
@@ -144,7 +160,7 @@ fn run(
         };
         if !changed {
             skipped += 1;
-            std::thread::sleep(FRAME_EVERY);
+            pace(frame_started);
             continue;
         }
         if encoder.is_none() {
@@ -171,7 +187,7 @@ fn run(
                             &data_dir,
                             &format!("the screen picture could not be encoded: {err}"),
                         );
-                        std::thread::sleep(FRAME_EVERY);
+                        pace(frame_started);
                         continue;
                     }
                 }
@@ -219,7 +235,7 @@ fn run(
                 ),
             );
         }
-        std::thread::sleep(FRAME_EVERY);
+        pace(frame_started);
     }
     if EPOCH.load(Ordering::Acquire) == epoch {
         RUNNING.store(false, Ordering::Release);
@@ -272,13 +288,13 @@ mod tests {
     }
 
     #[test]
-    fn the_live_picture_is_hd_and_even() {
-        assert_eq!(WIDTH, 1280);
-        assert_eq!(HEIGHT, 720);
+    fn the_live_picture_is_sharp_and_even() {
+        assert_eq!(WIDTH, 1600);
+        assert_eq!(HEIGHT, 900);
         assert_eq!(WIDTH % 2, 0);
         assert_eq!(HEIGHT % 2, 0);
-        assert!(FRAME_EVERY >= std::time::Duration::from_millis(100));
-        // The old raw picture was 160 × 90: this is 64 times the pixels.
-        assert_eq!((WIDTH * HEIGHT) / (160 * 90), 64);
+        assert!(FRAME_EVERY <= std::time::Duration::from_millis(100));
+        // The old raw picture was 160 × 90: this is 100 times the pixels.
+        assert_eq!((WIDTH * HEIGHT) / (160 * 90), 100);
     }
 }

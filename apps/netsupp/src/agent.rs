@@ -26,13 +26,14 @@ use crate::incoming::Incoming;
 /// How often the agent says it is alive while the session lasts.
 pub const HEALTH_EVERY: Duration = Duration::from_secs(2);
 
-/// The teacher's live view is one frame per second and 160 pixels wide; a raw
-/// picture is a 640 × 360 JPEG, small enough for one frame body and large
-/// enough to read on the teacher's wall.
+/// The teacher's live wall is one picture per second; 800 × 450 at quality 72
+/// is sharp enough that a window title is readable in the card, while one
+/// JPEG still fits comfortably in a single frame body. The full-resolution
+/// H.264 stream is separate and only goes to the student's viewer.
 pub const SHOT_EVERY: Duration = Duration::from_secs(1);
-pub const SHOT_WIDTH: u32 = 640;
-pub const SHOT_HEIGHT: u32 = 360;
-pub const SHOT_QUALITY: u8 = 60;
+pub const SHOT_WIDTH: u32 = 800;
+pub const SHOT_HEIGHT: u32 = 450;
+pub const SHOT_QUALITY: u8 = 72;
 
 pub fn run(settings: &mut Settings) -> anyhow::Result<()> {
     crate::logging::init(&settings.data_dir, "agent.log")?;

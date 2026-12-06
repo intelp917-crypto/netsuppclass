@@ -46,6 +46,20 @@ wait_for() {
     exit 1
 }
 
+# The student waits at the door until the teacher approves it, exactly as the
+# window would; this run has no one to click, so the same CLI command does it.
+approve_waiting() {
+    local id=""
+    local log="${1:-$DIR/agent}/agent.log"
+    for _ in $(seq 1 100); do
+        id=$(awk -F'device=' '/the agent started device=/{id=$2} END{print id}' "$log" 2>/dev/null)
+        [ -n "$id" ] && "$CLI" --data-dir "$DIR/teacher" approve "$id" >/dev/null 2>&1 && return 0
+        sleep 0.1
+    done
+    echo "console-shot: FAILED: no student was approved" >&2
+    exit 1
+}
+
 [ -x "$UI" ] || { echo "console-shot: build first (cargo build -p netsupp-ui)" >&2; exit 2; }
 [ -x "$CLI" ] || { echo "console-shot: build first (cargo build -p netsupp)" >&2; exit 2; }
 
@@ -85,6 +99,7 @@ for _ in $(seq 1 100); do
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+approve_waiting
 
 wait_for "$DIR/teacher/console.log" "thumbnail"
 echo "console-shot: the console drew a live picture"
@@ -171,6 +186,7 @@ for _ in $(seq 1 100); do
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+approve_waiting
 wait_for "$DIR/teacher/console.log" "help request device=$device"
 echo "console-shot: the window got a help request"
 
@@ -226,6 +242,7 @@ for _ in $(seq 1 100); do
     sleep 0.05
 done
 agent2_pid=$(cat "$DIR/agent2/netsupp.pid" 2>/dev/null || true)
+approve_waiting "$DIR/agent2"
 reader2=""
 for _ in $(seq 1 300); do
     reader2=$(cat "$DIR/agent2/reader.port" 2>/dev/null || true)

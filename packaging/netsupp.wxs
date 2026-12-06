@@ -144,101 +144,126 @@
               Condition="REMOVE=&quot;ALL&quot; AND ALLUSERS=1" />
     </InstallExecuteSequence>
 
-    <!-- One page, one question: the role. The dialogs are authored here
-         instead of pulled from an extension, so the package needs nothing
-         beyond WiX. Windows Installer fills ActionText and ProgressBar by
-         their well-known ids while ExecuteAction runs. A silent install shows
-         none of them. -->
+    <!-- The wizard is authored here instead of pulled from an extension, so
+         the package needs nothing beyond WiX. The two bitmaps are the same
+         paper, teal and icon as the console: a branded strip above a quiet
+         surface, rather than the stock grey Installer dialogs. MSI text is
+         codepage-bound, so the raster carries the product identity. -->
+    <Binary Id="SetupBanner" SourceFile="packaging/setup-banner.bmp" />
     <UI>
-      <Dialog Id="RoleDlg" Width="370" Height="270" Title="NetSupp Classroom - role" NoMinimize="yes">
-        <Control Id="Title" Type="Text" X="15" Y="10" Width="340" Height="18"
-                 Transparent="yes" NoPrefix="yes" Text="What is this computer for?" />
-        <Control Id="Hint" Type="Text" X="15" Y="30" Width="340" Height="40"
-                 Transparent="yes" NoPrefix="yes" Text="Pick one role. Student installs only the agent: it starts now, sits in the tray, and starts with Windows." />
+      <Dialog Id="RoleDlg" Width="493" Height="312" Title="NetSupp Classroom - Setup" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="76" Width="437" Height="24"
+                 Transparent="yes" NoPrefix="yes" Text="Set up this computer" />
+        <Control Id="Hint" Type="Text" X="28" Y="103" Width="437" Height="30"
+                 Transparent="yes" NoPrefix="yes" Text="Choose the role once. The console and the agent use the same data folder, and the choice is saved on this computer." />
         <Control Id="RoleGroup" Type="RadioButtonGroup" Property="ROLE"
-                 X="25" Y="78" Width="320" Height="44" Text="Role">
+                 X="34" Y="140" Width="425" Height="50" Text="Role">
           <RadioButtonGroup Property="ROLE">
-            <RadioButton Value="teacher" X="0" Y="0" Width="310" Height="18"
-                         Text="Teacher - classroom console" />
-            <RadioButton Value="student" X="0" Y="22" Width="310" Height="18"
-                         Text="Student - tray only, starts with Windows" />
+            <RadioButton Value="teacher" X="0" Y="0" Width="420" Height="18"
+                         Text="Teacher - classroom console, screen wall and reports" />
+            <RadioButton Value="student" X="0" Y="24" Width="420" Height="18"
+                         Text="Student - tray agent only, starts with Windows" />
             <!-- The property starts as "unset" so Install cannot be pressed
                  before a person picks a role; ICE34 wants that value listed,
                  and a 1x1 box keeps it out of sight. -->
-            <RadioButton Value="unset" X="0" Y="44" Width="1" Height="1" Text=" " />
+            <RadioButton Value="unset" X="0" Y="48" Width="1" Height="1" Text=" " />
           </RadioButtonGroup>
         </Control>
-        <Control Id="RoomLabel" Type="Text" X="15" Y="156" Width="340" Height="14"
+        <Control Id="RoomLabel" Type="Text" X="28" Y="205" Width="280" Height="14"
                  Transparent="yes" NoPrefix="yes" Text="Room or lab (optional)" />
-        <Control Id="RoomEdit" Type="Edit" Property="ROOM" X="15" Y="172" Width="200" Height="18" />
-        <Control Id="Install" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+        <Control Id="RoomEdit" Type="Edit" Property="ROOM" X="28" Y="222" Width="300" Height="21" />
+        <Control Id="Install" Type="PushButton" X="310" Y="279" Width="76" Height="22"
                  Default="yes" Text="Install">
           <Publish Event="EndDialog" Value="Return" Condition="ROLE&lt;&gt;&quot;unset&quot;" />
         </Control>
-        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+        <Control Id="Cancel" Type="PushButton" X="395" Y="279" Width="76" Height="22"
                  Cancel="yes" Text="Cancel">
           <Publish Event="EndDialog" Value="Exit" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="ProgressDlg" Width="370" Height="270" Title="NetSupp Classroom - setup" NoMinimize="yes" Modeless="yes">
-        <Control Id="Description" Type="Text" X="20" Y="24" Width="330" Height="30"
-                 Transparent="yes" NoPrefix="yes" Text="Installing; please wait." />
-        <Control Id="ActionText" Type="Text" X="20" Y="80" Width="330" Height="16"
+      <Dialog Id="ProgressDlg" Width="493" Height="312" Title="NetSupp Classroom - Setup" NoMinimize="yes" Modeless="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="22"
+                 Transparent="yes" NoPrefix="yes" Text="Installing NetSupp Classroom" />
+        <Control Id="Description" Type="Text" X="28" Y="108" Width="437" Height="28"
+                 Transparent="yes" NoPrefix="yes" Text="A moment while the programs, shortcuts and settings are put in place." />
+        <Control Id="ActionText" Type="Text" X="28" Y="148" Width="437" Height="16"
                  Transparent="yes" NoPrefix="yes" Text=" " />
-        <Control Id="ProgressBar" Type="ProgressBar" X="20" Y="100" Width="330" Height="14"
+        <Control Id="ProgressBar" Type="ProgressBar" X="28" Y="172" Width="437" Height="14"
                  ProgressBlocks="yes" Text=" " />
-        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+        <Control Id="Cancel" Type="PushButton" X="395" Y="279" Width="76" Height="22"
                  Cancel="yes" Text="Cancel">
           <Publish Event="SpawnDialog" Value="CancelDlg" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="CancelDlg" Width="370" Height="270" Title="Cancel setup" NoMinimize="yes">
-        <Control Id="Body" Type="Text" X="20" Y="24" Width="330" Height="60"
-                 Transparent="yes" NoPrefix="yes" Text="Setup has not finished. Cancel it?" />
-        <Control Id="No" Type="PushButton" X="180" Y="243" Width="56" Height="17"
+      <Dialog Id="CancelDlg" Width="493" Height="312" Title="Cancel Setup" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="22"
+                 Transparent="yes" NoPrefix="yes" Text="Stop Setup?" />
+        <Control Id="Body" Type="Text" X="28" Y="108" Width="437" Height="60"
+                 Transparent="yes" NoPrefix="yes" Text="Setup has not finished. Stop now and leave this computer as it was?" />
+        <Control Id="No" Type="PushButton" X="310" Y="279" Width="76" Height="22"
                  Default="yes" Cancel="yes" Text="Keep going">
           <Publish Event="EndDialog" Value="Return" Condition="1" />
         </Control>
-        <Control Id="Yes" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="Yes">
+        <Control Id="Yes" Type="PushButton" X="395" Y="279" Width="76" Height="22" Text="Stop">
           <Publish Event="EndDialog" Value="Exit" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="FinishDlg" Width="370" Height="270" Title="NetSupp Classroom - installed" NoMinimize="yes">
-        <Control Id="Title" Type="Text" X="15" Y="10" Width="340" Height="18"
-                 Transparent="yes" NoPrefix="yes" Text="NetSupp Classroom is installed." />
-        <Control Id="Body" Type="Text" X="15" Y="34" Width="340" Height="70"
-                 Transparent="yes" NoPrefix="yes" Text="This computer is ready with the role you picked. With Student, the agent is in the tray now, starts with Windows, and opens no window." />
-        <Control Id="Close" Type="PushButton" X="236" Y="243" Width="56" Height="17"
-                 Default="yes" Text="Close">
+      <Dialog Id="FinishDlg" Width="493" Height="312" Title="NetSupp Classroom - Ready" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="24"
+                 Transparent="yes" NoPrefix="yes" Text="NetSupp Classroom is ready" />
+        <Control Id="Body" Type="Text" X="28" Y="112" Width="437" Height="100"
+                 Transparent="yes" NoPrefix="yes" Text="This computer has the role you chose. A student's agent is in the notification area now and starts with Windows; a teacher's console is on the Start Menu and the desktop." />
+        <Control Id="Close" Type="PushButton" X="395" Y="279" Width="76" Height="22"
+                 Default="yes" Text="Finish">
           <Publish Event="EndDialog" Value="Return" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="ErrorDlg" Width="370" Height="270" Title="Setup error" NoMinimize="yes">
-        <Control Id="ErrorText" Type="Text" X="20" Y="24" Width="330" Height="90"
+      <Dialog Id="ErrorDlg" Width="493" Height="312" Title="NetSupp Classroom - Setup" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="22"
+                 Transparent="yes" NoPrefix="yes" Text="Setup needs your attention" />
+        <Control Id="ErrorText" Type="Text" X="28" Y="110" Width="437" Height="130"
                  Transparent="yes" NoPrefix="yes" Text="[ErrorText]" />
-        <Control Id="Close" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+        <Control Id="Close" Type="PushButton" X="395" Y="279" Width="76" Height="22"
                  Default="yes" Text="Close">
           <Publish Event="EndDialog" Value="Return" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="FatalErrorDlg" Width="370" Height="270" Title="Setup failed" NoMinimize="yes">
-        <Control Id="ErrorText" Type="Text" X="20" Y="24" Width="330" Height="80"
-                 Transparent="yes" NoPrefix="yes" Text="Setup did not finish. Windows said: [ErrorText]" />
-        <Control Id="Close" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+      <Dialog Id="FatalErrorDlg" Width="493" Height="312" Title="NetSupp Classroom - Setup failed" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="22"
+                 Transparent="yes" NoPrefix="yes" Text="Setup did not finish" />
+        <Control Id="ErrorText" Type="Text" X="28" Y="110" Width="437" Height="120"
+                 Transparent="yes" NoPrefix="yes" Text="Windows Installer reported: [ErrorText]" />
+        <Control Id="Close" Type="PushButton" X="395" Y="279" Width="76" Height="22"
                  Default="yes" Text="Close">
           <Publish Event="EndDialog" Value="Exit" Condition="1" />
         </Control>
       </Dialog>
 
-      <Dialog Id="UserExitDlg" Width="370" Height="270" Title="Setup stopped" NoMinimize="yes">
-        <Control Id="Body" Type="Text" X="20" Y="24" Width="330" Height="60"
-                 Transparent="yes" NoPrefix="yes" Text="Setup stopped before it finished; nothing was left half-done on purpose." />
-        <Control Id="Close" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+      <Dialog Id="UserExitDlg" Width="493" Height="312" Title="NetSupp Classroom - Setup stopped" NoMinimize="yes">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="493" Height="58"
+                 Text="SetupBanner" Sunken="no" />
+        <Control Id="Title" Type="Text" X="28" Y="78" Width="437" Height="22"
+                 Transparent="yes" NoPrefix="yes" Text="Setup stopped" />
+        <Control Id="Body" Type="Text" X="28" Y="110" Width="437" Height="70"
+                 Transparent="yes" NoPrefix="yes" Text="Nothing was left half-done on purpose. You can run the installer again when you are ready." />
+        <Control Id="Close" Type="PushButton" X="395" Y="279" Width="76" Height="22"
                  Default="yes" Text="Close">
           <Publish Event="EndDialog" Value="Exit" Condition="1" />
         </Control>

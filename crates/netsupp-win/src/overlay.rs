@@ -12,6 +12,9 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+mod shot;
+
 /// A script stops the agent with a kill, so this keeps a lesson's window off
 /// the tester's screen the same way `NETSUPP_NO_TRAY` keeps the icon away.
 pub const NO_OVERLAY_ENV: &str = "NETSUPP_NO_OVERLAY";
@@ -99,29 +102,31 @@ mod imp {
         ScriptStringAnalyse, ScriptStringFree, ScriptStringOut,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CLEARTYPE_QUALITY,
-        CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FillRect, GetDC, GetDIBits, HDC, HFONT,
-        InvalidateRect, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET,
+        DeleteObject, EndPaint, FillRect, HDC, HFONT, InvalidateRect, PAINTSTRUCT, PS_SOLID,
+        RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     };
-    use windows_sys::Win32::Storage::Xps::PrintWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetMessageW, GetSystemMetrics, GetWindowRect, HWND_TOPMOST, MSG, PW_RENDERFULLCONTENT,
-        PostMessageW, PostQuitMessage, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, SetWindowPos, ShowWindow, TranslateMessage,
-        WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_POPUP,
+        GetMessageW, GetSystemMetrics, GetWindowRect, HWND_TOPMOST, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SW_SHOW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
+        WM_DESTROY, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     use super::Mode;
 
-    /// The dark tokens: `bg`، `ink`، `accent`، `muted` from
-    /// `resources/design-tokens.json`, as COLORREF (BGR).
-    const BG: u32 = 0x0014_0F0B;
-    const INK: u32 = 0x00EB_E7E5;
-    const ACCENT: u32 = 0x00FC_B4A5;
-    const MUTED: u32 = 0x00C9_B3A3;
+    /// The dark tokens from `resources/design-tokens.json`, as COLORREF
+    /// (0x00BBGGRR). The overlay is the student's whole screen, so it uses the
+    /// same canvas, surface, ink, muted and teal as the console instead of a
+    /// separate black palette.
+    const BG: u32 = 0x000B_0D07;
+    const CARD: u32 = 0x0014_170F;
+    const CARD_EDGE: u32 = 0x0026_2A1E;
+    const INK: u32 = 0x00EC_F1E9;
+    const ACCENT: u32 = 0x00C4_E06F;
+    const MUTED: u32 = 0x00AA_B39F;
+    const GLOW: u32 = 0x0010_1814;
 
     const WM_SHOW: u32 = WM_APP + 2;
 
@@ -197,95 +202,7 @@ mod imp {
         if hwnd == 0 {
             anyhow::bail!("the overlay is not on screen");
         }
-        unsafe {
-            let mut rect: RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut rect) == 0 {
-                anyhow::bail!("the overlay window has no rectangle");
-            }
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            if width <= 0 || height <= 0 {
-                anyhow::bail!("the overlay window has an empty rectangle");
-            }
-            let screen = GetDC(0);
-            if screen == 0 {
-                anyhow::bail!("the screen could not be read");
-            }
-            let memory = CreateCompatibleDC(screen);
-            let bitmap = CreateCompatibleBitmap(screen, width, height);
-            if memory == 0 || bitmap == 0 {
-                if bitmap != 0 {
-                    DeleteObject(bitmap as _);
-                }
-                if memory != 0 {
-                    DeleteDC(memory);
-                }
-                ReleaseDC(0, screen);
-                anyhow::bail!("the capture surface could not be made");
-            }
-            let old = SelectObject(memory, bitmap as _);
-            let drawn = PrintWindow(hwnd, memory, PW_RENDERFULLCONTENT);
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader = BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
-            let lines = if drawn == 0 {
-                0
-            } else {
-                GetDIBits(
-                    memory,
-                    bitmap,
-                    0,
-                    height as u32,
-                    pixels.as_mut_ptr() as *mut c_void,
-                    &mut info,
-                    DIB_RGB_COLORS,
-                )
-            };
-            SelectObject(memory, old);
-            DeleteObject(bitmap as _);
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
-            if drawn == 0 || lines == 0 {
-                anyhow::bail!("the window could not be rendered");
-            }
-            let file = std::fs::File::create(path)
-                .map_err(|err| anyhow::anyhow!("{}: {err}", path.display()))?;
-            let mut writer = std::io::BufWriter::new(file);
-            write_bmp(&mut writer, width, height, &pixels)?;
-            Ok((width, height))
-        }
-    }
-
-    fn write_bmp(
-        writer: &mut impl std::io::Write,
-        width: i32,
-        height: i32,
-        pixels: &[u8],
-    ) -> anyhow::Result<()> {
-        let size = 54u32 + (pixels.len() as u32);
-        writer.write_all(b"BM")?;
-        writer.write_all(&size.to_le_bytes())?;
-        writer.write_all(&[0, 0, 0, 0])?;
-        writer.write_all(&54u32.to_le_bytes())?;
-        writer.write_all(&40u32.to_le_bytes())?;
-        writer.write_all(&width.to_le_bytes())?;
-        writer.write_all(&height.to_le_bytes())?;
-        writer.write_all(&1u16.to_le_bytes())?;
-        writer.write_all(&32u16.to_le_bytes())?;
-        writer.write_all(&0u32.to_le_bytes())?;
-        writer.write_all(&(pixels.len() as u32).to_le_bytes())?;
-        writer.write_all(&[0u8; 16])?;
-        writer.write_all(pixels)?;
-        writer.flush()?;
-        Ok(())
+        super::shot::capture(hwnd, path)
     }
 
     fn run(ready: mpsc::Sender<Result<HWND, String>>) {
@@ -418,15 +335,109 @@ mod imp {
             };
             let width = client.right - client.left;
             let height = client.bottom - client.top;
+            let card_width = ((width as f32 * 0.66) as i32)
+                .clamp(560, 920)
+                .min(width - 40);
+            let card_height = ((height as f32 * 0.54) as i32)
+                .clamp(360, 460)
+                .min(height - 40);
+            let card_left = (width - card_width) / 2;
+            let card_top = (height - card_height) / 2;
+            let card = RECT {
+                left: card_left,
+                top: card_top,
+                right: card_left + card_width,
+                bottom: card_top + card_height,
+            };
+
+            // The card is one quiet surface, with a single teal edge and one
+            // copper-free accent: the same hierarchy as the console. A shadow
+            // is deliberately a second rounded rectangle, because GDI has no
+            // alpha; it reads as depth without a blurred halo.
+            let shadow = CreateSolidBrush(0x0007_0A08);
+            let shadow_pen = CreatePen(PS_SOLID, 1, 0x0007_0A08);
+            let old_brush = SelectObject(dc, shadow as _);
+            let old_pen = SelectObject(dc, shadow_pen as _);
+            RoundRect(
+                dc,
+                card.left - 2,
+                card.top + 5,
+                card.right + 2,
+                card.bottom + 5,
+                28,
+                28,
+            );
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(shadow_pen as _);
+            DeleteObject(shadow as _);
+
+            let card_brush = CreateSolidBrush(CARD);
+            let card_pen = CreatePen(PS_SOLID, 1, CARD_EDGE);
+            let old_brush = SelectObject(dc, card_brush as _);
+            let old_pen = SelectObject(dc, card_pen as _);
+            RoundRect(dc, card.left, card.top, card.right, card.bottom, 28, 28);
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(card_pen as _);
+            DeleteObject(card_brush as _);
+
+            // A slim accent at the reading edge, kept inside the rounded card.
+            let accent = RECT {
+                left: card.right - 5,
+                top: card.top + 30,
+                right: card.right - 2,
+                bottom: card.bottom - 30,
+            };
+            let accent_brush = CreateSolidBrush(ACCENT);
+            FillRect(dc, &accent, accent_brush);
+            DeleteObject(accent_brush as _);
+
             let fonts = fonts();
+            let badge = 52;
+            let badge_left = card.left + (card_width - badge) / 2;
+            let badge_top = card.top + 32;
+            let badge_brush = CreateSolidBrush(GLOW);
+            let badge_pen = CreatePen(PS_SOLID, 1, ACCENT);
+            let old_brush = SelectObject(dc, badge_brush as _);
+            let old_pen = SelectObject(dc, badge_pen as _);
+            RoundRect(
+                dc,
+                badge_left,
+                badge_top,
+                badge_left + badge,
+                badge_top + badge,
+                16,
+                16,
+            );
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(badge_pen as _);
+            DeleteObject(badge_brush as _);
+
+            let badge_text = RECT {
+                left: badge_left,
+                top: badge_top + 10,
+                right: badge_left + badge,
+                bottom: badge_top + badge,
+            };
+            draw(
+                dc,
+                "N",
+                fonts.body,
+                ACCENT,
+                badge_text,
+                badge_top + 10,
+                badge,
+            );
             draw(
                 dc,
                 "نتساپ کلاس",
                 fonts.brand,
                 MUTED,
-                client,
-                (height as f32 * 0.28) as i32,
-                width,
+                card,
+                card.top + 98,
+                card_width,
             );
             draw(
                 dc,
@@ -436,19 +447,57 @@ mod imp {
                 },
                 fonts.title,
                 INK,
-                client,
-                (height as f32 * 0.35) as i32,
-                width,
+                card,
+                card.top + 128,
+                card_width,
             );
+
+            let rule = RECT {
+                left: card.left + (card_width - 76) / 2,
+                top: card.top + 194,
+                right: card.left + (card_width + 76) / 2,
+                bottom: card.top + 197,
+            };
+            let rule_brush = CreateSolidBrush(0x0030_3A2F);
+            FillRect(dc, &rule, rule_brush);
+            DeleteObject(rule_brush as _);
+
             draw_body(
                 dc,
                 &body,
                 fonts.body,
                 INK,
-                client,
-                (height as f32 * 0.46) as i32,
-                (width as f32 * 0.7) as i32,
+                card,
+                card.top + 218,
+                (card_width - 120).max(320),
             );
+
+            let pill_width = 300.min(card_width - 48);
+            let pill_left = card.left + (card_width - pill_width) / 2;
+            let pill_top = card.bottom - 58;
+            let pill_brush = CreateSolidBrush(GLOW);
+            let pill_pen = CreatePen(PS_SOLID, 1, CARD_EDGE);
+            let old_brush = SelectObject(dc, pill_brush as _);
+            let old_pen = SelectObject(dc, pill_pen as _);
+            RoundRect(
+                dc,
+                pill_left,
+                pill_top,
+                pill_left + pill_width,
+                pill_top + 34,
+                17,
+                17,
+            );
+            SelectObject(dc, old_pen);
+            SelectObject(dc, old_brush);
+            DeleteObject(pill_pen as _);
+            DeleteObject(pill_brush as _);
+            let pill = RECT {
+                left: pill_left,
+                top: pill_top,
+                right: pill_left + pill_width,
+                bottom: pill_top + 34,
+            };
             draw(
                 dc,
                 match mode {
@@ -457,9 +506,9 @@ mod imp {
                 },
                 fonts.footer,
                 ACCENT,
-                client,
-                (height as f32 * 0.86) as i32,
-                width,
+                pill,
+                pill_top + 7,
+                pill_width,
             );
             release(&fonts);
             EndPaint(hwnd, &paint);
@@ -543,7 +592,7 @@ mod imp {
                     ScriptStringOut(analysis, left, line_top, 0, std::ptr::null(), 0, 0, 0);
                     ScriptStringFree(&mut analysis);
                 }
-                line_top += 38;
+                line_top += 36;
             }
         }
     }

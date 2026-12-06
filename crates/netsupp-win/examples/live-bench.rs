@@ -7,7 +7,7 @@ fn main() {
     let mut decode_time = std::time::Duration::ZERO;
     let mut total = 0usize;
     for i in 0..30 {
-        let frame = netsupp_win::screen::grab_fit(1280, 720).expect("screen");
+        let frame = netsupp_win::screen::grab_fit(1600, 900).expect("screen");
         if encoder.is_none() {
             encoder = Some(
                 netsupp_win::screen_codec::VideoEncoder::new(

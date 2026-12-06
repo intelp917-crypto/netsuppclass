@@ -7,17 +7,17 @@
 <p align="center">کنسول معلم و عامل دانش‌آموز برای کلاس آزمایشگاه ویندوز — فارسی، راست‌به‌چپ، یک MSI.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/نسخه-۲.۵.۰.۱۱-0B5D4E?style=flat-square" alt="نسخه">
+  <img src="https://img.shields.io/badge/نسخه-۲.۵.۰.۱۲-0B5D4E?style=flat-square" alt="نسخه">
   <img src="https://img.shields.io/badge/ویندوز-۱۰%20%7C%201۱-0D1B16?style=flat-square" alt="ویندوز">
 </p>
 
 ## نصب
 
-[**دانلود ۲.۵.۰.۱۱**](release/2.5.0.11/) — یک MSI و `SHA256SUMS` کنارش در همین مخزن.
+[**دانلود ۲.۵.۰.۱۲**](release/2.5.0.12/) — یک MSI و `SHA256SUMS` کنارش در همین مخزن.
 
 ```bat
-msiexec /i NetSuppClassroom-2.5.0.11.msi /qn ROLE=student ROOM=LAB3
-msiexec /i NetSuppClassroom-2.5.0.11.msi /qn ALLUSERS=1 ROLE=student
+msiexec /i NetSuppClassroom-2.5.0.12.msi /qn ROLE=student ROOM=LAB3
+msiexec /i NetSuppClassroom-2.5.0.12.msi /qn ALLUSERS=1 ROLE=student
 ```
 
 نصب تعاملی نخست نقش را می‌پرسد (معلم یا دانش‌آموز)؛ با نقش دانش‌آموز فقط عامل نصب می‌شود، همان لحظه در سینی می‌نشیند و از ویندوز بالا می‌آید.
