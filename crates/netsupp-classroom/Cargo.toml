@@ -7,6 +7,7 @@ license.workspace = true
 description = "The classroom runtime: the teacher's console and the state a window draws"
 
 [dependencies]
+netsupp-audit.workspace = true
 netsupp-core.workspace = true
 netsupp-protocol.workspace = true
 netsupp-crypto.workspace = true
@@ -15,3 +16,4 @@ netsupp-store.workspace = true
 netsupp-win.workspace = true
 anyhow.workspace = true
 getrandom.workspace = true
+sha2.workspace = true

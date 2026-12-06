@@ -37,6 +37,15 @@ Version 2 so far:
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 | 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
+| 20 | `Command { id, kind, text }` | `u8 kind`, `u64 id`, `u8 kind length` + kind (<=32), `u8 text length` + text (<=255) |
+| 21 | `CommandResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 22 | `FileOffer { id, name, size, sha256 }` | `u8 kind`, `u64 id`, `u8 name length` + name (<=128), `u64 size`, `u8 hash length` + hex hash (64) |
+| 23 | `FileChunk { id, offset, data }` | `u8 kind`, `u64 id`, `u64 offset`, `u16 length`, data (<=48 KiB) |
+| 24 | `FileDone { id }` | `u8 kind`, `u64 id` |
+| 25 | `FileResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 26 | `AskHelp { text }` | `u8 kind`, `u8 text length` + text (<=255) |
+| 27 | `Lesson { id, title, text }` | `u8 kind`, `u64 id`, `u8 title length` + title (<=64), `u16 text length` + text (<=1024) |
+| 28 | `LessonResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 
 The hello carries the class code only on the first join. A student whose
 computer is already in the console's database sends an empty code, and the
@@ -49,7 +58,39 @@ so a thumbnail whose byte count disagrees with its own header is refused. A
 JPEG encoder is a bandwidth decision for the local-network milestone, where
 more than one student is on the wire.
 
-Every later message (command, file chunk, policy, lesson) is added
+A file is one offer, many chunks and one `FileDone`, and the student answers
+exactly once with `FileResult`. The offer's `size` and `sha256` are the
+promise: the student writes into `.part` under its own `received/` folder,
+checks the size and the SHA-256 after the last chunk, and only then renames
+the file. A chunk over 48 KiB, a chunk out of order or a hash that does not
+match refuses the file and leaves no part behind. The limit is 64 MB per file;
+a larger offer is refused before anything is written.
+
+The `Command` id lets the answer be matched to the order, and `ok=false`
+carries the reason as text the teacher reads on the device card. This
+milestone defines four kinds: `info` (name, uptime and user), `lock` and
+`message` (the teacher's text, up to 255 characters, shown on the student's
+screen until a click) and `unlock` (the window goes away). A kind outside
+these four, or a text over the limit, is refused with `ok=false`; a policy
+is a later command with its own window work.
+
+A lesson is one `Lesson` and one `LessonResult`, with the same id rule as a
+command. The title is short (64 bytes) and the body gets two length bytes
+instead of one, so a lesson can hold a few paragraphs (1024 bytes) rather
+than a single line. The student writes `lessons/<id>-<safe title>.txt`,
+where a title cannot carry a separator and the id in front keeps the name
+unique; it answers with the path it wrote or the reason it refused. The
+console keeps the title it sent and fills in each student's answer on its
+card, because the answer itself only carries the id.
+
+`AskHelp` is the student asking the teacher for help. A request made while
+the teacher is away waits on the student's own disk (`asks.queue`), so a
+classroom that is away for a while loses nothing; the student sends them in
+order on the next join, and the teacher shows the last one on the device
+card. The student asks; the teacher sees the request and acts.
+
+
+Every later message (policy, …) is added
 with its own test and its own row in this table, in the milestone that builds
 it. `docs/STATUS.md` lists what exists today.
 

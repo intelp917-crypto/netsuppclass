@@ -98,7 +98,9 @@ fi
 echo "e2e: class code $code"
 wait_for "$DIR/console/console.log" "the console listens for students"
 
-"$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
+# The tray icon belongs to the student's desktop; a script stops the agent
+# with a kill and would leave a dead icon, so the tests keep it away.
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/agent" student --code "$code" >"$DIR/agent.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/agent/netsupp.pid" ] && break
     sleep 0.05
@@ -124,7 +126,7 @@ echo "e2e: the console remembers the student"
 wrong_code=ZZZZZZ
 [ "$code" = "$wrong_code" ] && wrong_code=YYYYYY
 mkdir -p "$DIR/wrong"
-"$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/wrong" student --code "$wrong_code" >"$DIR/wrong.out" 2>&1 &
 for _ in $(seq 1 100); do
     [ -f "$DIR/wrong/netsupp.pid" ] && break
     sleep 0.05
@@ -139,28 +141,119 @@ fi
 stop "$wrong_pid"
 echo "e2e: a wrong class code was refused"
 
-stop "$agent_pid"
+old_pid=$agent_pid
+stop "$old_pid"
 agent_pid=""
 wait_for "$DIR/console/console.log" "device offline"
 echo "e2e: the console saw the student leave"
 
-"$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-2.out" 2>&1 &
 for _ in $(seq 1 100); do
-    if [ -f "$DIR/agent/netsupp.pid" ] && [ "$(cat "$DIR/agent/netsupp.pid")" != "$agent_pid" ]; then
+    pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
         break
     fi
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
-wait_for "$DIR/agent/agent.log" "the enrollment was saved"
 wait_for "$DIR/console/console.log" "device reconnected"
 wait_count "$DIR/agent/agent.log" "joined the class" 2 400
 echo "e2e: the student reconnected without the code"
+
+# A help request made while the teacher is away waits on the student's own
+# disk and leaves on the next join; the tray will be the real caller.
+ASK=./target/debug/examples/ask.exe
+[ -f "$ASK" ] || {
+    echo "e2e: FAILED: $ASK is not built; run cargo build -p netsupp-classroom --example ask" >&2
+    exit 1
+}
+old_pid=$agent_pid
+stop "$old_pid"
+agent_pid=""
+wait_for "$DIR/console/console.log" "device offline"
+"$ASK" "$DIR/agent" "کمک در تمرین" >/dev/null
+"$ASK" "$DIR/agent" "پرینتر کار نمی‌کند" >/dev/null
+[ -f "$DIR/agent/asks.queue" ] || {
+    echo "e2e: FAILED: the help requests did not wait" >&2
+    exit 1
+}
+NETSUPP_NO_TRAY=1 NETSUPP_NO_OVERLAY=1 "$BIN" --data-dir "$DIR/agent" student >"$DIR/agent-3.out" 2>&1 &
+for _ in $(seq 1 100); do
+    pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
+        break
+    fi
+    sleep 0.05
+done
+agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+wait_for "$DIR/agent/agent.log" "the waiting help requests were sent"
+wait_for "$DIR/console/console.log" "help request"
+wait_for "$DIR/console/console.log" "پرینتر کار نمی‌کند"
+if [ -s "$DIR/agent/asks.queue" ]; then
+    echo "e2e: FAILED: the queue was not emptied" >&2
+    exit 1
+fi
+echo "e2e: the help requests waited and reached the console"
 
 stop "$agent_pid"
 agent_pid=""
 stop "$teacher_pid"
 teacher_pid=""
+
+# The audit trail is the file the program wrote, not a count in memory:
+# `doctor` reads it back and verifies the chain entry by entry.
+for side in console agent; do
+    audit="$DIR/$side/audit.jsonl"
+    [ -f "$audit" ] || {
+        echo "e2e: FAILED: the $side wrote no audit trail" >&2
+        exit 1
+    }
+    report=$("$BIN" --data-dir "$DIR/$side" doctor 2>/dev/null | tr -d '\r' || true)
+    echo "$report" | grep -q "Audit trail: intact" || {
+        echo "e2e: FAILED: the $side audit trail is not intact" >&2
+        echo "$report" >&2
+        exit 1
+    }
+    echo "e2e: the $side audit trail is intact"
+done
+
+grep -q "session opened device=" "$DIR/console/console.log" || {
+    echo "e2e: FAILED: the console logged no session" >&2
+    exit 1
+}
+grep -q "session closed device=" "$DIR/console/console.log" || {
+    echo "e2e: FAILED: no session was closed when the student left" >&2
+    exit 1
+}
+attendance=$("$BIN" --data-dir "$DIR/console" attendance 2>/dev/null | tr -d '\r' || true)
+echo "$attendance" | grep -q "minutes=" || {
+    echo "e2e: FAILED: attendance printed no session" >&2
+    echo "$attendance" >&2
+    exit 1
+}
+echo "e2e: attendance kept $(echo "$attendance" | grep -c 'minutes=') session(s)"
+
+# The institute gets a CSV from the same table, through the same command.
+csv="$(pwd -W)/$DIR/attendance.csv"
+"$BIN" --data-dir "$DIR/console" attendance --days 7 --csv "$csv" >"$DIR/attendance.out" 2>&1 || {
+    echo "e2e: FAILED: the CSV report was not written" >&2
+    cat "$DIR/attendance.out" >&2
+    exit 1
+}
+head -1 "$csv" | grep -qx 'device_id,name,sessions,minutes' || {
+    echo "e2e: FAILED: the CSV header is wrong" >&2
+    head -1 "$csv" >&2
+    exit 1
+}
+[ "$(wc -l < "$csv")" -ge 2 ] || {
+    echo "e2e: FAILED: the CSV has no device row" >&2
+    exit 1
+}
+grep -q 'DESKTOP-3U3020C' "$csv" || {
+    echo "e2e: FAILED: the CSV lost the device name" >&2
+    exit 1
+}
+echo "e2e: the report has $(($(wc -l < "$csv") - 1)) device row(s)"
 
 echo "--- console log ---"
 cat "$DIR/console/console.log"

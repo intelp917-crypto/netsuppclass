@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 87 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 155 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -20,6 +20,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | The announcement packet and peer table | ✅ | pure tests in `netsupp-discovery` |
 | The session state machine | ✅ | tests in `netsupp-net` |
 | The audit chain catches a changed or removed entry | ✅ | tests in `netsupp-audit` |
+| The audit trail is written on disk and verified | ✅ | `netsupp-audit::file` tests: a round trip, and a changed or a removed line is refused at its index; e2e: `doctor` said `Audit trail: intact (10 entries)` for the console and `intact (7 entries)` for the agent, and a copy with one changed line made it print `BROKEN: … broken at entry 0` |
 | The one program is a windows-subsystem binary | ✅ | release `netsupp.exe`: `0x20B`, Subsystem 2 (WINDOWS_GUI); debug 3 on purpose |
 
 ## M1 — one design system and the first screen
@@ -37,8 +38,8 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student must bring six letters or digits; a teacher clears the code | ✅ | tests in `apps/netsupp-ui/src/setup.rs` |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ⬜ | measured in M5 with the installer |
-| Tray icon, overlay, other screens | ⬜ | M3 |
+| Release binary size of the window | ✅ | M5: `target/release/netsupp-ui.exe` 6,700,032 bytes and `netsupp.exe` 3,784,192 bytes |
+| Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration with the class code and discovery | ✅ | M2: `tools/e2e.sh` joined, was refused with a wrong code, and reconnected (see the M2 table) |
 
 ## M2 — the classroom on one machine
@@ -58,11 +59,11 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 | A remembered student reconnects without the code | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 87 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 155 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ⬜ | The sockets support it, but the run used loopback so Windows Firewall never opened; the firewall rule and a real LAN run are their own milestone |
 | A signed handshake instead of the code in the clear | ⬜ | The code crosses loopback unprotected in M2; pinning the teacher's key and signing the hello come with the security milestone |
 
-## M3 — the teacher's window (first part)
+## M3 — the teacher's window, commands and files
 
 Measured with the real window and a real student process started by
 `bash tools/console-shot.sh .tmp/m3ui` (class code `ZUP3QU`; the run printed
@@ -78,9 +79,125 @@ Measured with the real window and a real student process started by
 | No page error in either theme | ✅ | screenshot tool: `page errors: 0` for light and dark |
 | The CLI console and the window share one runtime | ✅ | both call `netsupp-classroom`; `tools/e2e.sh` still passes |
 | Thumbnail in JPEG | ⬜ | a raw 160×90 picture (43,200 bytes) fits the 64 KiB frame without bundling an encoder; JPEG is a bandwidth decision for the local-network milestone |
-| Control (lock, message), files, lessons, policy | ⬜ | the rest of M3; a lock overlay is the student's M4 work, and the protocol and window get it then |
+| One command reaches the student and is answered | ✅ | console log `command result … id=1 ok=true name=… uptime_secs=15`; the answer is on the card in the screenshot |
+| One file reaches the student, byte for byte | ✅ | console: `file delivered … saved to received/lesson.txt`; `console-shot` compared it with the source (`cmp`, 51 bytes) |
+| The file's SHA-256 is checked before it is kept | ✅ | tests in `apps/netsupp/src/incoming.rs` (a wrong hash is refused and no `.part` is left) |
+| A name from the network cannot escape `received/` | ✅ | `netsupp-classroom::files` tests; `Incoming` test: `../evil.exe` lands as `received/evil.exe` |
+| Attendance survives the session | ✅ | SQLite `sessions` table: opened when the console accepts a join, closed when the connection ends; `netsupp attendance` prints `joined_ms`, `left_ms` and `minutes` for the last 24 hours; the card says `حضور ۲۴ ساعت: ۲ نشست، ۱ دقیقه`; e2e: `session opened`/`session closed` in the console log and `attendance kept 3 session(s)` |
+| One lesson reaches the student and is saved | ✅ | console: `lesson sent … title=تمرین ۳` and `lesson result … ok=true lessons/1-تمرین ۳.txt`; `console-shot` found the file under `lessons/` and its text; the card shows the title and **رسید** |
+| A lesson title cannot leave `lessons/` | ✅ | `a_lesson_title_cannot_leave_its_folder` (`../خارج/..` becomes a plain name); the id in front keeps it unique |
+| Class policy | ⬜ | enforcement needs a privileged helper and a signed driver; a window that only pretends to block would be worse than none, so it is a later milestone and `docs/STATUS.md` says so |
 
-## Not in 2.0.0, and why
+## M4 — the student's offline help and the watchdog
+
+Measured with `bash tools/e2e.sh .tmp/m2` (class code `GF9PNW`; the run
+printed `e2e: ok`) and `bash tools/console-shot.sh .tmp/m3ui` (the run
+printed `console-shot: ok`).
+
+| Item | State | Evidence |
+|---|---|---|
+| A help request waits while the teacher is away | ✅ | `netsupp-classroom::asks` tests (bounded at 32, a newline cannot split one); e2e: both requests waited in `agent/asks.queue` |
+| The requests leave on the next join | ✅ | e2e: `a waiting help request was sent` twice and `help request … text=…` in the console log; the queue file is empty afterwards |
+| The window shows the request | ✅ | `console-shot`: `docs/screenshots/console-live.png` and `console-live-dark.png` show «درخواست کمک: پرینتر کار نمی‌کند» under the card, 0 page errors |
+| A student whose teacher is away keeps trying | ✅ | agent log: `the teacher is still away; the help waits` once every ten attempts (the watchdog), while the queue waits on disk |
+| Tray icon | ✅ | `netsupp-win::tray` test: the shell accepted the icon and `Shell_NotifyIconGetRect` answered a non-empty rectangle in 0.22 s, then `stop` removed it; the menu items are `درخواست کمک`، `وضعیت`، `خروج` |
+| The tray's request goes to the same queue | ✅ | `requests` test: two waiting requests left once in order when the session connected, and one made while connected left at once; e2e: `the waiting help requests were sent sent=2` |
+| A real click on the menu | ⬜ | the menu is Win32 and a click is real input; this machine's tools do not send one, so the items are built and the queue behind them is measured, not the click |
+| A lock or a message on the student's screen | ✅ | `netsupp-win::overlay` draws the real Win32 window (topmost, full screen) with UniScribe, so the Persian is joined and right-to-left (the `A الف B` run puts `B` left and `A` right); `bash tools/overlay-shot.sh .tmp/overlay` captured `docs/screenshots/lock.png` and `message.png` at 2560×1440, and a long message stays inside the 70 % column; `apps/netsupp` tests name `lock`، `message` and `unlock` |
+| The console's lock/message buttons on a real pair | ⬜ | the buttons and `device_command` are built and the window and the agent compile, but a click on the real window with a real agent connected was not run; that click is real input |
+
+## M5 — the installer
+
+Measured with `bash tools/msi-e2e.sh .tmp/msi` and `bash tools/msi-machine.sh`
+(the runs printed `msi-e2e: ok` and `msi-machine: ok`), WiX 5.0.2 and the
+release binaries of build `20261206.3`.
+
+| Item | State | Evidence |
+|---|---|---|
+| One MSI source builds both scopes | ✅ | `packaging/netsupp.wxs`; `bash tools/msi.sh`: `dist/2.4.0.3/NetSuppClassroom-2.4.0.3-perUser.msi` and `…-perMachine.msi` (4,390,912 bytes each) plus `dist/2.4.0.3/SHA256SUMS` |
+| The database passes the ICE checks | ✅ | `tools/msi.sh` runs `wix msi validate` on both scopes and fails on an error; ICE91 (the per-user build lives in the user profile on purpose), ICE43/ICE57 (the per-machine build keys its shortcuts in HKLM and writes them to the shared Start Menu and desktop) and ICE61 (two builds of one version must upgrade each other) are suppressed, each with its reason in the script |
+| Install per user without elevation | ✅ | msi-e2e: `msiexec /i … /qn` returned 0 as a non-administrator; the files are under `%LOCALAPPDATA%\Programs\NetSupp` |
+| Install per machine | ✅ | msi-machine, elevated: the programs are in `C:\Program Files\NetSupp`, Apps & features lists `2.4.0.3` under HKLM, the shared Start Menu and the shared desktop carry the shortcuts, and the uninstall removed the files, the three shortcuts and the entry; the run notes that `C:\Program Files\NetSupp` still holds the 1.x tree this product does not own |
+| Two Start Menu entries, one on the desktop, each with the icon | ✅ | msi-e2e: the links resolve to `netsupp-ui.exe` and `netsupp.exe` (`System.Link.TargetParsingPath`), all three name the installer’s `AppIcon` cache, and that cached file is byte for byte `resources/netsupp.ico` |
+| Both programs carry their own icon, name, company and build | ✅ | msi-e2e: `ExtractAssociatedIcon` answers for both exes, `ProductName` is `NetSupp Classroom`, the agent says `NetSupp Classroom agent (student)`, and `FileVersionRaw` is `2.4.0.3` for both — `apps/netsupp/build.rs` writes the agent block (`2.4.0.3`) and `apps/netsupp-ui/tauri.conf.json` the window block (`2.4.0+3`, the build as Tauri’s semver metadata) |
+| Apps & features lists it | ✅ | the entry said `NetSupp Classroom` and `2.4.0.3`; the per-user product registered itself in HKLM on this machine |
+| Repair | ✅ | the test deleted `netsupp-ui.exe`, ran `msiexec /fa` and the window was back (exit 0) |
+| Upgrade from the build before | ✅ | installing `2.4.0.4` replaced the old product code, and the entry says `2.4.0.4` |
+| Upgrade from a released build | ✅ | msi-e2e installed `dist/2.2.0.13/NetSuppClassroom-2.2.0.13-perUser.msi`, then `2.4.0.3`: Apps & features says `2.4.0.3` and the installed agent’s `FileVersionRaw` is `2.4.0.3`, so the files were replaced and not only the entry |
+| The two scopes cannot sit on one machine | ✅ | msi-machine: with the machine product installed, the per-user install is refused with the sentence the source carries (`already installed for the other scope`) and writes nothing into the user profile; without elevation the per-machine attempt is refused with 1603 |
+| The data folder survives an uninstall unless asked | ✅ | msi-e2e: an uninstall kept `settings.json`; the uninstall with `REMOVEDATA=1` removed it and left a note the program did not write; the same rule has tests in `apps/netsupp/src/cleanup.rs` |
+| The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSIs; `dist/2.4.0.3/SHA256SUMS` names both scopes |
+| A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 6,700,032 bytes; `netsupp.exe` 3,784,192 bytes |
+
+## M11 — what the technician sees (2.4.0)
+
+Measured with `bash tools/tech-shot.sh` (the run wrote
+`docs/screenshots/technician.png` and reported `page errors: 0`).
+
+| Item | State | Evidence |
+|---|---|---|
+| The inventory a computer may report, in user mode | ✅ | `crates/netsupp-inventory` collects the name Windows shows, the Windows build, IPv4, the logged-in user, the room label, battery, Wi-Fi SSID and signal and the USB count; nothing is a keystroke, a page or a kernel driver |
+| The inventory is a message on the wire | ✅ | `Message::Inventory` in `netsupp-protocol` with round-trip and size tests (`crates/netsupp-protocol/tests/inventory.rs`) |
+| The agent sends it and the window draws it | 🟡 | wired end to end: `apps/netsupp/src/agent.rs` sends it, the console keeps it, `console_bridge.rs` hands it to the card as `InventoryView` and `app.js` draws the IP, room, user, battery, Wi-Fi and USB tags plus the drawer fields; no run in this session showed those fields for a live device, so the row is not marked measured |
+| The technician window | ✅ | the role screen accepts `technician`; `apps/netsupp-ui/src/technician.rs` reports the version, the build, the data folder, the host facts, the audit chain state and the device count; `technician.png` shows that page with this computer’s real numbers |
+| A school-wide technician console | ⬜ | this one is local by design; seeing every lab from one place needs the network milestone and its own plan |
+## M7 — the attendance report (2.1.0)
+
+| Item | State | Evidence |
+|---|---|---|
+| The report comes from the same table as the card | ✅ | `report::summarize` over `store.sessions_all`; e2e compared the CSV with the `attendance` list |
+| `--days N` widens the window | ✅ | e2e wrote `--days 7`; the default is one day |
+| A CSV with a header and one row per device | ✅ | e2e: header `device_id,name,sessions,minutes`, `the report has 1 device row(s)`, the device name `DESKTOP-3U3020C` is in it |
+| A comma or a quote cannot break the columns | ✅ | `report` tests: `کلاس, ۱۰۲` and `نام "دوم"` are quoted and doubled |
+| An open session is counted, not dropped | ✅ | `report` test: `left_ms` empty counts up to now; a clock that went backwards counts as 0 minutes |
+| The totals line names the window | ✅ | `netsupp attendance --days 7` prints `N device(s), N session(s), N minute(s) in the last N day(s)` |
+
+## M8 — the assignment (2.2.0)
+
+| Item | State | Evidence |
+|---|---|---|
+| An assignment goes to every online student with a deadline | ✅ | `console-shot` invoked `assignment_to_online` with `dueMs: Date.now() + 3600000`, the console logged `assignment result … ok=true` |
+| The student saves it with its deadline | ✅ | the file `assignments/3-تکلیف ۴.txt` held the title, `due_ms=1796432626262` and the text |
+| A late one is saved and said to be late | ✅ | the student compares `now` with `due_ms` and answers `ok=false` with `(late)`; the card says **دیر رسید** |
+| The card shows the title, the deadline and the answer | ✅ | screenshot: `تکلیف «تکلیف ۴» — مهلت ۱۴۰۵/۰۹/۱۴ ۰۳:۳۳ — رسید`, 0 page errors |
+| A title cannot leave `assignments/` | ✅ | the same `lesson_file_name` rule as a lesson; the id in front keeps the name unique |
+
+## M9 — sharing a file and a PDF the class reads together (2.4.0)
+
+Measured with `bash tools/console-shot.sh .tmp/m8ui` (the run printed
+`console-shot: ok`, every screenshot reported `page errors: 0`).
+
+| Item | State | Evidence |
+|---|---|---|
+| A file is chosen with the Windows dialog | ✅ | `pick_file` calls `GetOpenFileNameW` (the same dialog Explorer shows); `console-shot` sent the chosen path through `send_file_to_online` and compared the bytes with `cmp` |
+| The content page shows two drop zones instead of a typed path | ✅ | `docs/screenshots/console-content.png`; the old `مسیر فایل روی این رایانه` input is gone |
+| A file dropped onto the window | ⬜ | Tauri's `onDragDropEvent` and the HTML5 `drop` path are wired and highlight the zone, but this machine's tools cannot drop a file into the window; only the code and the zone are built, and the dialog is the measured path |
+| A dedicated PDF reader in the console | ✅ | `docs/screenshots/console-pdf.png`: the real window shows `sample.pdf`, page 1 of 3, drawn by WebView2, with page buttons and the `اسکرول با معلم` switch |
+| The student's own reader page | ✅ | `docs/screenshots/reader.png` (`خوانندهٔ PDF`), served by the agent on loopback from `received/`; 0 page errors |
+| Follow the teacher by page, or scroll freely | ✅ | `console-shot`: `the student reader follows page 2, locked`, then after `lock=0` `the student reader can scroll freely`; both read from the agent's `/state.json` |
+| A device that joins after the share started | ✅ | `console-shot`: `a device that joined late got the running share (page 2, locked)` — the second agent (set up after the share began) received the file and the page with no click, and the reader served the same bytes (`cmp`) |
+| The share survives a quiet session | ✅ | `wire::read_idle` keeps a silent connection instead of ending it; before this fix the session churned every 30 s and lost the `pdf` command (the console now shows one session, and the late device got its share in the same run) |
+| Ending the share | ✅ | `console-shot`: `pdf_stop` reached the reader, whose `/state.json` said `"stopped":1` |
+| A PDF reader inside the student's Win32 overlay | ⬜ | The overlay draws text with UniScribe, not PDF pages; a reader inside it needs its own window and rendering, so the dedicated reader is a loopback page this build serves and the overlay stays a lock/message window |
+
+## M10 — the teacher's screen on every student's computer (2.4.0)
+
+Measured with `bash tools/console-shot.sh .tmp/m3ui` (the run printed
+`console-shot: ok` and every screenshot reported `page errors: 0`), with the
+real window, one student process, and a second student that joined while the
+share was running — both on this machine, so both say `DESKTOP-3U3020C`.
+
+| Item | State | Evidence |
+|---|---|---|
+| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 155 tests) |
+| The teacher's screen leaves four times a second, and a still picture is not sent | ✅ | the console log: `screen: frames=1 devices=2` then `screen: frames=15`; `netsupp-classroom::screen` captures 160×90 every 250 ms with change detection and writes through the console's queue table (`send_all`) |
+| A device that joins after the share started | ✅ | `console-shot`: the second student was started while the share was running and drew the same screen in the same run (`devices=2`, 15 frames), with no extra click; the queue table is the whole reason there is no join step |
+| The student's viewer window | ✅ | `netsupp-win::watch` draws the frame in a borderless topmost window; the audit trail has 15 `"screen"` lines, so `show` returned a window for each; the aspect fit has tests (`fit`); the window is topmost over the desktop, so the screenshots show the console and not the window itself |
+| Ending the share | ✅ | `screen_share(on: false)` sends a zero-size frame (`screen.rs`); the console log: `screen share: stopped after 15 frame(s), 2 device(s) told`; the student's audit trail: `"screen_stopped"` |
+| The console's button and its counters | ✅ | `docs/screenshots/console-live.png`: «اشتراک صفحهٔ معلم» beside the wall size in the head; the running share shows «اشتراک صفحه روشن است» and `۱ تصویر برای ۲ دستگاه رفته؛ دستگاه تازه از تصویر بعدی همین صفحه را میبیند.`; the button's state comes from the console's own state each second |
+
+## Not in 2.2.0, and why
 
 | Item | Why not |
 |---|---|
@@ -90,6 +207,33 @@ Measured with the real window and a real student process started by
 | A full keyboard and mouse lock, hidden from Task Manager | Needs a signed kernel driver; this machine has no WDK, and an unsigned driver cannot be installed on a current Windows build |
 | A real 30-device LAN test | One machine is available; the run is tested with two processes on one machine and reported as that |
 
+## The build measured now, and the last tag
+
+The newest build measured here is `20261206.3`, whose MSIs are `2.4.0.3`;
+it has no tag yet. The last tag is
+[`v2.2.0`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.2.0)
+(build `20261204.13`, `2.2.0.13` MSIs). Measured at `20261206.3`:
+
+```bash
+cargo test --workspace           # 155 tests, 0 failed
+bash tools/e2e.sh .tmp/m2        # e2e: ok
+bash tools/msi.sh                # both scopes, ICE-validated, SHA256SUMS
+bash tools/msi-e2e.sh .tmp/msi   # msi-e2e: ok (build stamp, 2.2.0.13 upgrade,
+                                 #   data policy, scope guard)
+bash tools/msi-machine.sh        # msi-machine: ok (elevated: Program Files,
+                                 #   shared shortcuts, scope guard)
+bash tools/tech-shot.sh          # 0 page errors, technician.png rewritten
+bash tools/status-check.sh       # the documents and the tree agree
+```
+
+What the product is: the window, discovery and enrollment, the console with
+devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
+checked SHA-256, lessons, assignments with a deadline, the attendance sheet
+and the CSV report, the PDF the class reads together, the teacher’s screen on
+every student’s computer, the audit trail on disk, the inventory and the
+technician view, and the MSI installer for both scopes. What it is not is in
+the tables above, with the reason, and no row is ✅ without a test, a run or
+a screenshot behind it.
 ## What 1.19 claimed and 2.0 must earn back
 
 The 1.19 `README.md` listed discovery, enrollment, the live thumbnail, file

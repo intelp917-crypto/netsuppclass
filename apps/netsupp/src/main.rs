@@ -21,13 +21,18 @@ use clap::{Parser, Subcommand};
 use netsupp_audit::AuditTrail;
 use netsupp_core::config::{Role, Settings, default_data_dir};
 use netsupp_core::version::AboutInfo;
-use netsupp_store::{Devices, SqliteStore};
+use netsupp_store::{Attendance, Devices, SqliteStore};
 use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
 
 mod agent;
+mod incoming;
+mod cleanup;
 mod logging;
 mod pid;
+mod reader;
+mod report;
+mod requests;
 
 #[derive(Parser)]
 #[command(
@@ -61,6 +66,18 @@ enum Command {
     Code,
     /// Print the devices the console remembers
     Devices,
+    /// Empty the data folder of this computer (what `REMOVEDATA=1` asks an
+    /// uninstall to do)
+    Cleanup,
+    /// Print the class sessions, and optionally write them as a CSV
+    Attendance {
+        /// How many days back to count
+        #[arg(long, default_value_t = 1)]
+        days: u32,
+        /// Write the same rows to this CSV file
+        #[arg(long)]
+        csv: Option<PathBuf>,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -68,8 +85,12 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("could not create the data folder {}", data_dir.display()))?;
+    // `cleanup` is about a folder that may not exist yet: an uninstall asks for
+    // it, and creating the folder to empty it would leave one behind.
+    if !matches!(cli.command, Some(Command::Cleanup)) {
+        std::fs::create_dir_all(&data_dir)
+            .with_context(|| format!("could not create the data folder {}", data_dir.display()))?;
+    }
 
     let path = Settings::path_in(&data_dir);
     let mut settings = Settings::load_or_default(&path)?;
@@ -91,7 +112,30 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Devices => devices(&settings),
+        Command::Cleanup => cleanup(&settings),
+        Command::Attendance { days, csv } => attendance(&settings, days, csv),
     }
+}
+
+fn cleanup(settings: &Settings) -> anyhow::Result<()> {
+    let removed = cleanup::remove(&settings.data_dir).with_context(|| {
+        format!(
+            "the data folder {} could not be cleaned",
+            settings.data_dir.display()
+        )
+    })?;
+    println!(
+        "removed {} file(s) and {} folder(s) from {}",
+        removed.files,
+        removed.folders,
+        settings.data_dir.display()
+    );
+    if removed.folder_gone {
+        println!("the data folder is gone");
+    } else {
+        println!("the data folder holds something this program did not write; it stayed");
+    }
+    Ok(())
 }
 
 fn teacher(settings: &mut Settings) -> anyhow::Result<()> {
@@ -126,6 +170,51 @@ fn devices(settings: &Settings) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn attendance(settings: &Settings, days: u32, csv_path: Option<PathBuf>) -> anyhow::Result<()> {
+    let store = SqliteStore::open(&settings.data_dir.join("console.db"))
+        .context("the console database could not be opened")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    let since = now - i64::from(days.max(1)) * 24 * 60 * 60 * 1000;
+    let sessions = store.sessions_all(since)?;
+    if sessions.is_empty() {
+        println!("no sessions in the last {} day(s)", days.max(1));
+    }
+    for session in &sessions {
+        let left = session
+            .left_ms
+            .map(|left| left.to_string())
+            .unwrap_or_else(|| "open".to_string());
+        println!(
+            "{} {} joined_ms={} left_ms={} minutes={}",
+            session.device_id,
+            session.name,
+            session.joined_ms,
+            left,
+            session.minutes(now)
+        );
+    }
+    let reports = report::summarize(&sessions, now);
+    let total_sessions: usize = reports.iter().map(|report| report.sessions).sum();
+    let total_minutes: i64 = reports.iter().map(|report| report.minutes).sum();
+    println!(
+        "{} device(s), {} session(s), {} minute(s) in the last {} day(s)",
+        reports.len(),
+        total_sessions,
+        total_minutes,
+        days.max(1)
+    );
+    if let Some(path) = csv_path {
+        let text = report::csv(&reports);
+        std::fs::write(&path, text)
+            .with_context(|| format!("the report could not be written to {}", path.display()))?;
+        println!("wrote {} ({} device(s))", path.display(), reports.len());
+    }
+    Ok(())
+}
+
 fn doctor(settings: &Settings) {
     let about = AboutInfo::official();
     println!("NetSupp {}", about.version);
@@ -146,6 +235,18 @@ fn doctor(settings: &Settings) {
     println!("Enrolled: {}", if settings.enrolled { "yes" } else { "no" });
     println!("Interface: Persian right-to-left (M1)");
     println!("Installer: MSI (M5)");
+    let audit_path = settings.data_dir.join("audit.jsonl");
+    if audit_path.exists() {
+        match netsupp_audit::AuditFile::open(&audit_path) {
+            Ok(audit) => match audit.verify() {
+                Ok(entries) => println!("Audit trail: intact ({entries} entries)"),
+                Err(err) => println!("Audit trail: BROKEN: {err}"),
+            },
+            Err(err) => println!("Audit trail: BROKEN: {err}"),
+        }
+    } else {
+        println!("Audit trail: none yet");
+    }
     println!("Institute: {}", about.institute_fa);
 }
 

@@ -1,0 +1,10 @@
+[package]
+name = "netsupp-inventory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The machine facts the classroom console can show without a driver"
+
+[dependencies]
+netsupp-win.workspace = true

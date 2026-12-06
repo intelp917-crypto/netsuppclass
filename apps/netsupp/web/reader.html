@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>خوانندهٔ PDF — نتساپ کلاس</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f8f7;
+    --panel: #ffffff;
+    --text: #14201b;
+    --soft: #5b6b64;
+    --line: #dbe3df;
+    --brand: #0f7a5a;
+    --brand-soft: #e4f3ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c1512;
+      --panel: #121d19;
+      --text: #e7efeb;
+      --soft: #9db0a8;
+      --line: #22322c;
+      --brand: #35c79a;
+      --brand-soft: #12332a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.7 system-ui, "Segoe UI", Tahoma, sans-serif;
+  }
+  header, footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  footer { border-bottom: 0; border-top: 1px solid var(--line); }
+  header strong { font-size: 14px; }
+  header .name { color: var(--soft); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header .spacer, footer .spacer { flex: 1; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .badge[data-locked="0"] { background: transparent; color: var(--soft); border: 1px solid var(--line); }
+  main { position: relative; flex: 1; min-height: 0; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+  /* Locked: the teacher's page is the only one; the shield keeps the mouse
+     wheel from scrolling the class away from it. */
+  #shield { position: absolute; inset: 0; background: transparent; }
+  #shield[hidden] { display: none; }
+  .hint { color: var(--soft); font-size: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <strong>خوانندهٔ PDF</strong>
+    <span class="name" id="name">—</span>
+    <span class="spacer"></span>
+    <span class="badge" id="badge" data-locked="1">قفل اسکرول — همراه با معلم</span>
+  </header>
+  <main>
+    <iframe id="frame" title="فایل PDF کلاس"></iframe>
+    <div id="shield" title="اسکرول با معلم همگام است"></div>
+  </main>
+  <footer>
+    <span class="hint" id="page">صفحهٔ ۱</span>
+    <span class="spacer"></span>
+    <span class="hint" id="note">این صفحه روی همین رایانه سرو می‌شود؛ فایل از پوشهٔ received خوانده می‌شود.</span>
+  </footer>
+<script>
+  const frame = document.getElementById('frame');
+  const badge = document.getElementById('badge');
+  const page = document.getElementById('page');
+  const shield = document.getElementById('shield');
+  const name = document.getElementById('name');
+  let shownPage = 0;
+  let shownName = '';
+
+  function follow(pageNumber) {
+    shownPage = pageNumber;
+    // A fresh query makes the browser load that page instead of ignoring a
+    // fragment that changed on an already loaded document.
+    frame.src = `/pdf?p=${pageNumber}#page=${pageNumber}`;
+  }
+
+  async function tick() {
+    try {
+      const answer = await fetch('/state.json', { cache: 'no-store' });
+      const state = await answer.json();
+      if (state.stopped) {
+        badge.dataset.locked = '0';
+        badge.textContent = 'اشتراک تمام شد';
+        shield.hidden = true;
+        page.textContent = '—';
+        name.textContent = '—';
+        if (frame.src !== 'about:blank') {
+          frame.src = 'about:blank';
+          shownPage = 0;
+          shownName = '';
+        }
+        return;
+      }
+      name.textContent = state.name || '—';
+      if (!state.ready) {
+        badge.dataset.locked = '0';
+        badge.textContent = 'در انتظار فایل…';
+        shield.hidden = true;
+        page.textContent = '—';
+        if (frame.src !== 'about:blank') {
+          frame.src = 'about:blank';
+          shownPage = 0;
+        }
+        return;
+      }
+      badge.dataset.locked = state.locked ? '1' : '0';
+      badge.textContent = state.locked ? 'قفل اسکرول — همراه با معلم' : 'اسکرول آزاد';
+      shield.hidden = !state.locked;
+      page.textContent = 'صفحهٔ ' + Number(state.page).toLocaleString('fa-IR');
+      if (state.name !== shownName) {
+        shownName = state.name;
+        shownPage = 0;
+      }
+      if (state.locked && state.page !== shownPage) {
+        follow(state.page);
+      } else if (!state.locked && shownPage === 0) {
+        shownPage = state.page;
+        frame.src = `/pdf#page=${state.page}`;
+      }
+    } catch {
+      // The agent may be restarting; the last page stays and the next tick
+      // tries again.
+    }
+  }
+
+  tick();
+  setInterval(tick, 900);
+</script>
+</body>
+</html>

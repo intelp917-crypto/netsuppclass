@@ -8,7 +8,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The date of the build, `YYYYMMDD.N`, so two builds of the same version are
 /// still told apart in a bug report.
-pub const BUILD_NUMBER: &str = "20261204.3";
+pub const BUILD_NUMBER: &str = "20261206.3";
 
 /// What About shows: the version, the build and the institute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn the_version_is_a_semantic_version() {
-        assert_eq!(VERSION, "2.0.0");
+        assert_eq!(VERSION, "2.4.0");
         let parts: Vec<&str> = VERSION.split('.').collect();
         assert_eq!(parts.len(), 3);
         assert!(parts.iter().all(|part| part.parse::<u32>().is_ok()));

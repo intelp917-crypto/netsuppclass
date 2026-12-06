@@ -11,12 +11,13 @@ members = [
     "crates/netsupp-win",
     "crates/netsupp-design-tokens",
     "crates/netsupp-classroom",
+    "crates/netsupp-inventory",
     "apps/netsupp",
     "apps/netsupp-ui",
 ]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.4.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Siamak Royatvand Ghiasvand"]
@@ -32,6 +33,7 @@ netsupp-store = { path = "crates/netsupp-store" }
 netsupp-audit = { path = "crates/netsupp-audit" }
 netsupp-win = { path = "crates/netsupp-win" }
 netsupp-classroom = { path = "crates/netsupp-classroom" }
+netsupp-inventory = { path = "crates/netsupp-inventory" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -45,9 +47,18 @@ ed25519-dalek = "3"
 getrandom = "0.2"
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security_Cryptography",
     "Win32_System_Console",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

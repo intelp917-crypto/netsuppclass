@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "NetSupp",
-  "version": "2.0.0",
+  "productName": "NetSupp Classroom",
+  "mainBinaryName": "netsupp-ui",
+  "version": "2.4.0+3",
   "identifier": "ir.ac.nms.karaj.netsupp",
   "build": {
     "frontendDist": "web"
@@ -21,11 +22,20 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
     }
   },
   "bundle": {
     "active": false,
+    "publisher": "National University of Skills, Karaj (Shahid Beheshti)",
+    "copyright": "Copyright (c) 2026 Siamak Royatvand Ghiasvand",
+    "shortDescription": "NetSupp Classroom console (teacher)",
+    "longDescription": "The teacher's console: devices, the live wall, the teacher's screen, files, lessons, assignments and the attendance report.",
+    "category": "Education",
     "icon": [
       "../../resources/netsupp.ico"
     ]

@@ -43,6 +43,42 @@ pub fn read_with(stream: &mut TcpStream, wait: Duration) -> anyhow::Result<Frame
     }
 }
 
+/// Read one frame, or `None` when the peer simply had nothing to say inside
+/// `wait`. A quiet connection is not a broken one: a student that keeps its
+/// session open through a long lesson must not drop it every thirty seconds.
+pub fn read_idle(stream: &mut TcpStream, wait: Duration) -> anyhow::Result<Option<Frame>> {
+    stream
+        .set_read_timeout(Some(wait))
+        .context("the read timeout could not be set")?;
+    let mut header = [0u8; 8];
+    match stream.read_exact(&mut header) {
+        Ok(()) => {}
+        Err(err)
+            if err.kind() == std::io::ErrorKind::WouldBlock
+                || err.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            return Ok(None);
+        }
+        Err(err) => return Err(err).context("the header did not arrive"),
+    }
+    let length = u16::from_be_bytes([header[6], header[7]]) as usize;
+    let mut bytes = Vec::with_capacity(8 + length);
+    bytes.extend_from_slice(&header);
+    bytes.resize(8 + length, 0);
+    stream
+        .read_exact(&mut bytes[8..])
+        .context("the body did not arrive")?;
+    match Frame::decode(&bytes) {
+        Ok((frame, _used)) => Ok(Some(frame)),
+        Err(err) => {
+            if let ProtocolError::Version(version) = err {
+                bail!("the peer speaks version {version}, this build speaks {VERSION}");
+            }
+            Err(err.into())
+        }
+    }
+}
+
 pub fn write(stream: &mut TcpStream, frame: &Frame) -> anyhow::Result<()> {
     stream
         .write_all(&frame.encode())

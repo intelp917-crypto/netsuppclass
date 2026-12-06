@@ -1455,6 +1455,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2149c4b4b83390c71fab669730347d578ec6bdf759f2160c581ad8b8819733b4"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2030,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2040,38 +2046,44 @@ dependencies = [
  "netsupp-core",
  "netsupp-crypto",
  "netsupp-discovery",
+ "netsupp-inventory",
  "netsupp-protocol",
  "netsupp-store",
  "netsupp-win",
+ "tauri-winres",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "netsupp-audit"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "netsupp-classroom"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "getrandom 0.2.17",
+ "netsupp-audit",
  "netsupp-core",
  "netsupp-crypto",
  "netsupp-discovery",
  "netsupp-protocol",
  "netsupp-store",
  "netsupp-win",
+ "sha2 0.10.9",
 ]
 
 [[package]]
 name = "netsupp-core"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2080,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-crypto"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -2091,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-design-tokens"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2101,15 +2113,22 @@ dependencies = [
 
 [[package]]
 name = "netsupp-discovery"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "netsupp-core",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "netsupp-inventory"
+version = "2.4.0"
+dependencies = [
+ "netsupp-win",
+]
+
+[[package]]
 name = "netsupp-net"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "netsupp-core",
  "netsupp-protocol",
@@ -2118,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-protocol"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "netsupp-core",
  "thiserror 2.0.21",
@@ -2126,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "netsupp-store"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
@@ -2134,10 +2153,14 @@ dependencies = [
 
 [[package]]
 name = "netsupp-ui"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
+ "netsupp-audit",
  "netsupp-classroom",
  "netsupp-core",
+ "netsupp-inventory",
+ "netsupp-store",
+ "netsupp-win",
  "serde",
  "serde_json",
  "tauri",
@@ -2147,8 +2170,9 @@ dependencies = [
 
 [[package]]
 name = "netsupp-win"
-version = "2.0.0"
+version = "2.4.0"
 dependencies = [
+ "anyhow",
  "windows-sys 0.52.0",
 ]
 
@@ -3420,6 +3444,7 @@ dependencies = [
  "gtk",
  "heck 0.5.0",
  "http",
+ "http-range",
  "jni",
  "libc",
  "log",

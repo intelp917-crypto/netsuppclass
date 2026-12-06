@@ -10,6 +10,9 @@ description = "NetSupp Classroom 2.0 — one program for the teacher's console a
 name = "netsupp"
 path = "src/main.rs"
 
+[build-dependencies]
+tauri-winres = "0.3"
+
 [dependencies]
 netsupp-core.workspace = true
 netsupp-protocol.workspace = true
@@ -17,6 +20,7 @@ netsupp-crypto.workspace = true
 netsupp-discovery.workspace = true
 netsupp-store.workspace = true
 netsupp-classroom.workspace = true
+netsupp-inventory.workspace = true
 netsupp-audit.workspace = true
 netsupp-win.workspace = true
 anyhow.workspace = true

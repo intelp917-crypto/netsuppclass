@@ -37,6 +37,8 @@ pub struct Colors {
     pub success: [String; 2],
     pub danger: [String; 2],
     pub field: [String; 2],
+    /// The one warm accent: the premium mark, never a second brand colour.
+    pub highlight: [String; 2],
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,6 +164,7 @@ impl Tokens {
         line("success", color.success[theme].clone());
         line("danger", color.danger[theme].clone());
         line("field", color.field[theme].clone());
+        line("highlight", color.highlight[theme].clone());
         line(
             "font-family",
             format!("\"{}\", \"Segoe UI\", Tahoma, sans-serif", font.family),
@@ -208,7 +211,7 @@ impl Colors {
             ($($field:ident),*) => { $( out.push(self.$field[0].as_str()); out.push(self.$field[1].as_str()); )* };
         }
         push!(
-            bg, surface, ink, muted, line, accent, on_accent, success, danger, field
+            bg, surface, ink, muted, line, accent, on_accent, success, danger, field, highlight
         );
         out
     }
@@ -298,8 +301,8 @@ mod tests {
         )
         .expect("the token file");
         text = text.replace(
-            "\"#FFFFFF\", \"#0B0F14\"],\n    \"surface\"",
-            "\"#FFF\", \"#0B0F14\"],\n    \"surface\"",
+            "\"surface\": [\"#FFFFFF\", \"#111A17\"]",
+            "\"surface\": [\"#FFFFFF\", \"#111A1\"]",
         );
         assert!(matches!(
             Tokens::from_json(&text),
