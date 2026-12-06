@@ -1,6 +1,6 @@
 //! The messages a frame can carry.
 //!
-//! Version 3 starts with the ping, the hello, the welcome and the health
+//! Version 4 starts with the ping, the hello, the welcome and the health
 //! report: enough for one student to join a class, be accepted and keep
 //! telling the teacher it is alive. Every later message is added one at a
 //! time, with its own test and its own row in `docs/PROTOCOL.md`.
@@ -33,9 +33,9 @@ const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
 const MAX_REASON: usize = 255;
 
-/// The largest raw picture one frame may carry: 200 × 105 × 3 = 63,000 bytes,
-/// under the frame's 64 KiB body limit.
-pub const MAX_THUMBNAIL: usize = 63_000;
+/// The largest thumbnail one frame may carry: a 640 × 360 JPEG is about
+/// 30 KB, and the cap leaves room for a noisy screen.
+pub const MAX_THUMBNAIL: usize = 300_000;
 
 /// A file name in one offer, and the SHA-256 text next to it.
 pub const MAX_FILE_NAME: usize = 128;
@@ -89,20 +89,22 @@ pub enum Message {
         uptime_secs: u64,
         user: String,
     },
-    /// One small live picture of the student's screen: raw RGB, no JPEG yet.
-    /// The size is fixed by width × height × 3, so the message needs no extra
-    /// length field and a frame that disagrees with itself is refused.
+    /// One small live picture of the student's screen: a JPEG, so the wall
+    /// carries sixteen times the pixels of the old raw 160 × 90 picture.
     Thumbnail {
         width: u16,
         height: u16,
-        rgb: Vec<u8>,
+        data: Vec<u8>,
     },
-    /// The teacher's screen, in the other direction from [`Self::Thumbnail`].
-    /// A zero width is the end of the share, not a black picture.
+    /// One compressed picture of the teacher's screen, in the other
+    /// direction from [`Self::Thumbnail`]. A zero width is the end of the
+    /// share, not a black picture; `data` is one H.264 Annex-B access unit.
     Screen {
         width: u16,
         height: u16,
-        rgb: Vec<u8>,
+        seq: u32,
+        keyframe: bool,
+        data: Vec<u8>,
     },
     /// One order from the teacher to one student, with an id so the answer
     /// can be matched to it.
@@ -219,17 +221,29 @@ impl Message {
                 out.extend_from_slice(&uptime_secs.to_be_bytes());
                 put_str(&mut out, user);
             }
-            Message::Thumbnail { width, height, rgb } => {
+            Message::Thumbnail {
+                width,
+                height,
+                data,
+            } => {
                 out.push(KIND_THUMBNAIL);
                 out.extend_from_slice(&width.to_be_bytes());
                 out.extend_from_slice(&height.to_be_bytes());
-                out.extend_from_slice(rgb);
+                out.extend_from_slice(data);
             }
-            Message::Screen { width, height, rgb } => {
+            Message::Screen {
+                width,
+                height,
+                seq,
+                keyframe,
+                data,
+            } => {
                 out.push(KIND_SCREEN);
                 out.extend_from_slice(&width.to_be_bytes());
                 out.extend_from_slice(&height.to_be_bytes());
-                out.extend_from_slice(rgb);
+                out.extend_from_slice(&seq.to_be_bytes());
+                out.push(u8::from(*keyframe));
+                out.extend_from_slice(data);
             }
             Message::Command { id, kind, text } => {
                 out.push(KIND_COMMAND);
@@ -372,34 +386,59 @@ impl Message {
             KIND_THUMBNAIL => {
                 let width = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
                 let height = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
-                let expected = usize::from(width) * usize::from(height) * 3;
-                if expected == 0 || expected > MAX_THUMBNAIL {
+                if width == 0 || height == 0 || width > 4096 || height > 4096 {
                     return Err(ProtocolError::Message("the thumbnail size is out of range"));
                 }
-                let end = at + expected;
-                let rgb = rest
-                    .get(at..end)
-                    .ok_or(ProtocolError::Message(
-                        "the thumbnail is shorter than it says",
-                    ))?
-                    .to_vec();
-                at = end;
-                Message::Thumbnail { width, height, rgb }
+                let data = rest[at..].to_vec();
+                if data.is_empty() || data.len() > MAX_THUMBNAIL {
+                    return Err(ProtocolError::Message("the thumbnail is over its limit"));
+                }
+                at = rest.len();
+                Message::Thumbnail {
+                    width,
+                    height,
+                    data,
+                }
             }
             KIND_SCREEN => {
                 let width = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
                 let height = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
-                let expected = usize::from(width) * usize::from(height) * 3;
-                if expected > MAX_THUMBNAIL {
+                let seq = u32::from_be_bytes([
+                    byte(rest, &mut at)?,
+                    byte(rest, &mut at)?,
+                    byte(rest, &mut at)?,
+                    byte(rest, &mut at)?,
+                ]);
+                let keyframe = byte(rest, &mut at)? != 0;
+                if width == 0 || height == 0 {
+                    if rest.len() != at {
+                        return Err(ProtocolError::Message(
+                            "the end of a share carries no picture",
+                        ));
+                    }
+                    return Ok(Message::Screen {
+                        width: 0,
+                        height: 0,
+                        seq,
+                        keyframe: false,
+                        data: Vec::new(),
+                    });
+                }
+                if width > 4096 || height > 4096 {
                     return Err(ProtocolError::Message("the screen frame is out of range"));
                 }
-                let end = at + expected;
-                let rgb = rest
-                    .get(at..end)
-                    .ok_or(ProtocolError::Message("the screen frame is shorter than it says"))?
-                    .to_vec();
-                at = end;
-                Message::Screen { width, height, rgb }
+                if rest.len() == at {
+                    return Err(ProtocolError::Message("the screen frame carries no data"));
+                }
+                let data = rest[at..].to_vec();
+                at = rest.len();
+                Message::Screen {
+                    width,
+                    height,
+                    seq,
+                    keyframe,
+                    data,
+                }
             }
             KIND_COMMAND => Message::Command {
                 id: number(rest, &mut at)?,
@@ -598,9 +637,9 @@ mod tests {
             user: "دانش‌آموز".to_string(),
         });
         round_trip(Message::Thumbnail {
-            width: 2,
-            height: 1,
-            rgb: vec![1, 2, 3, 4, 5, 6],
+            width: 640,
+            height: 360,
+            data: vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9],
         });
         round_trip(Message::Command {
             id: 7,
@@ -695,36 +734,19 @@ mod tests {
     }
 
     #[test]
-    fn a_thumbnail_must_match_its_own_size() {
-        let mut bytes = Message::Thumbnail {
-            width: 2,
-            height: 2,
-            rgb: vec![0; 12],
-        }
-        .encode();
-        bytes.pop();
-        assert_eq!(
-            Message::decode(&bytes),
-            Err(ProtocolError::Message(
-                "the thumbnail is shorter than it says"
-            ))
-        );
-    }
-
-    #[test]
     fn an_empty_thumbnail_is_refused() {
-        let bytes = Message::Thumbnail {
-            width: 0,
-            height: 0,
-            rgb: Vec::new(),
-        }
-        .encode();
+        let empty = Message::Thumbnail { width: 0, height: 0, data: Vec::new() };
         assert_eq!(
-            Message::decode(&bytes),
+            Message::decode(&empty.encode()),
             Err(ProtocolError::Message("the thumbnail size is out of range"))
         );
-    }
 
+        let no_picture = Message::Thumbnail { width: 640, height: 360, data: Vec::new() };
+        assert_eq!(
+            Message::decode(&no_picture.encode()),
+            Err(ProtocolError::Message("the thumbnail is over its limit"))
+        );
+    }
     #[test]
     fn an_empty_body_is_refused() {
         assert_eq!(

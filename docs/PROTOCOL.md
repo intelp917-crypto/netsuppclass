@@ -21,13 +21,15 @@ both the frame and the number of bytes it used.
   `ProtocolError::Version`, never guessed at, so an old program cannot misread
   a newer message.
 - Version 2 is the first version of the 2.0 tree; the 1.19 wire format is not
-  read by 2.0.
+  read by 2.0. Version 3 dropped the class code from the hello. Version 4
+  widened the body length to 32 bits and moved the live screen from raw RGB
+  to H.264.
 - A new message, or a change to an existing one, is a protocol change: the
   version moves and `docs/STATUS.md` records which version carries it.
 
 ## Messages
 
-Version 2 so far:
+Version 4 so far:
 
 | kind | message | body |
 |---|---|---|
@@ -36,7 +38,8 @@ Version 2 so far:
 | 10 | `Hello { version, device, name }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64) |
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
-| 13 | `Thumbnail { width, height, rgb }` | `u8 kind`, `u16 width`, `u16 height`, then `width × height × 3` bytes of RGB |
+| 13 | `Thumbnail { width, height, data }` | `u8 kind`, `u16 width`, `u16 height`, then one JPEG of the screen (at most 300,000 bytes) |
+| 32 | `Screen { width, height, seq, keyframe, data }` | `u8 kind`, `u16 width`, `u16 height`, `u32 seq`, `u8 keyframe`, then one H.264 Annex-B access unit to the end of the body; zero width is the end of a share and carries no data |
 | 20 | `Command { id, kind, text }` | `u8 kind`, `u64 id`, `u8 kind length` + kind (<=32), `u8 text length` + text (<=255) |
 | 21 | `CommandResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 | 22 | `FileOffer { id, name, size, sha256 }` | `u8 kind`, `u64 id`, `u8 name length` + name (<=128), `u64 size`, `u8 hash length` + hex hash (64) |
@@ -53,12 +56,18 @@ console records the device on its first hello and greets it as a returning
 machine on every later one. A signature that lets a console turn a stranger
 away is the security milestone.
 
-The thumbnail is deliberately plain RGB, not JPEG: one frame has to fit the
-64 KiB body limit, so the student samples the screen to 160 × 90 (43,200
-bytes) and sends it once a second. The size is implied by the two dimensions,
-so a thumbnail whose byte count disagrees with its own header is refused. A
-JPEG encoder is a bandwidth decision for the local-network milestone, where
-more than one student is on the wire.
+The thumbnail is a JPEG, not raw RGB: the student samples the screen to
+640 × 360, encodes it at quality 60 (about 20–30 KB) and sends one a second.
+The old raw 160 × 90 picture was 43,200 bytes; this is sixteen times the
+pixels for less traffic. A thumbnail over 300,000 bytes, or one with a zero
+size, is refused.
+
+The teacher's live screen is the other direction and is compressed: `Screen`
+carries one H.264 access unit, ten a second, at up to 1280 × 720. The first
+picture of a share and every tenth picture are keyframes (the `keyframe` flag
+is a hint; a student can also find the IDR by its NAL type), so a student that
+joins late waits at most one second for a picture it can decode. A picture
+that does not change is not sent at all, and an empty frame ends the share.
 
 A file is one offer, many chunks and one `FileDone`, and the student answers
 exactly once with `FileResult`. The offer's `size` and `sha256` are the

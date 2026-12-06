@@ -8,6 +8,8 @@ description = "The few Windows details NetSupp needs: a console and one message 
 
 [dependencies]
 anyhow.workspace = true
+rusty_h264 = "0.17"
+jpeg-encoder = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

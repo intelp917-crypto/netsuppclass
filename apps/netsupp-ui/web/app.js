@@ -387,15 +387,9 @@ function draw(canvas, device) {
     canvas.height = device.height;
   }
   const context = canvas.getContext('2d');
-  const image = context.createImageData(device.width, device.height);
-  const rgb = device.rgb;
-  for (let source = 0, target = 0; source < rgb.length; source += 3, target += 4) {
-    image.data[target] = rgb[source];
-    image.data[target + 1] = rgb[source + 1];
-    image.data[target + 2] = rgb[source + 2];
-    image.data[target + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
+  const picture = new Image();
+  picture.onload = () => context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  picture.src = device.jpeg;
 }
 
 function render(view) {
@@ -439,7 +433,7 @@ function render(view) {
     card.stateText.textContent = device.online ? 'آنلاین' : 'آفلاین';
     card.online.hidden = !device.online;
     card.onlineText.textContent = 'آنلاین';
-    if (device.rgb && device.width > 0 && device.height > 0) {
+    if (device.jpeg && device.width > 0 && device.height > 0) {
       draw(card.canvas, device);
       card.empty.hidden = true;
     }
@@ -779,7 +773,7 @@ function updateDrawer(view) {
   elements.drawerAttendance.textContent = device.attendance
     ? `${device.attendance.sessions.toLocaleString('fa-IR')} نشست، ${device.attendance.minutes.toLocaleString('fa-IR')} دقیقه`
     : '—';
-  if (device.rgb && device.width > 0 && device.height > 0) {
+  if (device.jpeg && device.width > 0 && device.height > 0) {
     draw(elements.drawerCanvas, device);
     elements.drawerCanvas.hidden = false;
     elements.drawerShotEmpty.hidden = true;

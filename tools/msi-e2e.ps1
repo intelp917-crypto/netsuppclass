@@ -127,7 +127,8 @@ foreach ($exe in @('netsupp.exe', 'netsupp-ui.exe')) {
 $agentInfo = (Get-Item (Join-Path $installDir 'netsupp.exe')).VersionInfo
 if ([string]$agentInfo.FileVersion -ne $Version) { Fail "the agent's file version string is '$($agentInfo.FileVersion)'" }
 $windowInfo = (Get-Item (Join-Path $installDir 'netsupp-ui.exe')).VersionInfo
-if (-not ([string]$windowInfo.FileVersion).StartsWith('2.4.0+')) {
+$semver = (($Version -split '\.')[0..2] -join '.')
+if (-not ([string]$windowInfo.FileVersion).StartsWith("$semver+")) {
     Fail "the window's file version string is '$($windowInfo.FileVersion)'; Tauri writes the build as semver metadata"
 }
 Write-Host "msi-e2e: both programs carry their icon, their name, their company and their build ($Version)"

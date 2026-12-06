@@ -487,8 +487,12 @@ fn read_session(
                     last_log = Instant::now();
                 }
             }
-            Message::Thumbnail { width, height, rgb } => {
-                if rgb.len() != usize::from(width) * usize::from(height) * 3 {
+            Message::Thumbnail {
+                width,
+                height,
+                data,
+            } => {
+                if data.is_empty() || data.len() > netsupp_protocol::message::MAX_THUMBNAIL {
                     log_line(
                         data_dir,
                         &format!("a thumbnail with the wrong size was ignored device={device}"),
@@ -497,7 +501,7 @@ fn read_session(
                 }
                 {
                     let mut state = lock(state);
-                    state.set_thumbnail(key, Thumbnail { width, height, rgb });
+                    state.set_thumbnail(key, Thumbnail { width, height, data });
                 }
                 if first_frame {
                     log_line(

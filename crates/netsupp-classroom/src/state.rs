@@ -11,8 +11,8 @@ use std::collections::HashMap;
 pub struct Thumbnail {
     pub width: u16,
     pub height: u16,
-    /// Red, green, blue, row by row.
-    pub rgb: Vec<u8>,
+    /// One JPEG picture of the student's screen.
+    pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,7 +302,7 @@ mod tests {
         Thumbnail {
             width: 2,
             height: 1,
-            rgb: vec![1, 2, 3, 4, 5, 6],
+            data: vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9],
         }
     }
 

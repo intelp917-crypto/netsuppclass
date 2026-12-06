@@ -26,9 +26,12 @@ use crate::incoming::Incoming;
 pub const HEALTH_EVERY: Duration = Duration::from_secs(2);
 
 /// The teacher's live view is one frame per second and 160 pixels wide; a raw
-/// picture that wide is 160 × 90 × 3 = 43,200 bytes and fits one frame body.
+/// picture is a 640 × 360 JPEG, small enough for one frame body and large
+/// enough to read on the teacher's wall.
 pub const SHOT_EVERY: Duration = Duration::from_secs(1);
-pub const SHOT_WIDTH: u32 = 160;
+pub const SHOT_WIDTH: u32 = 640;
+pub const SHOT_HEIGHT: u32 = 360;
+pub const SHOT_QUALITY: u8 = 60;
 
 pub fn run(settings: &mut Settings) -> anyhow::Result<()> {
     crate::logging::init(&settings.data_dir, "agent.log")?;
@@ -226,12 +229,28 @@ fn session(
                 next_health = now + HEALTH_EVERY;
             }
             if now >= next_shot {
-                match netsupp_win::screen::grab(SHOT_WIDTH) {
+                match netsupp_win::screen::grab_fit(SHOT_WIDTH, SHOT_HEIGHT) {
                     Ok(frame) => {
+                        let jpeg = match netsupp_win::jpeg::encode(
+                            frame.width as usize,
+                            frame.height as usize,
+                            &frame.rgb,
+                            SHOT_QUALITY,
+                        ) {
+                            Ok(jpeg) => jpeg,
+                            Err(err) => {
+                                if !warned {
+                                    warn!(%err, "the thumbnail cannot be encoded");
+                                    warned = true;
+                                }
+                                next_shot = now + SHOT_EVERY;
+                                continue;
+                            }
+                        };
                         let thumbnail = Message::Thumbnail {
                             width: frame.width as u16,
                             height: frame.height as u16,
-                            rgb: frame.rgb,
+                            data: jpeg,
                         };
                         if reporter.send(thumbnail).is_err() {
                             break;
@@ -446,29 +465,75 @@ fn session(
                 Message::Screen {
                     width,
                     height,
-                    rgb,
+                    seq: _,
+                    keyframe: _,
+                    data,
                 } => {
-                    // The teacher's screen: a window of its own, and an empty
-                    // frame is the end of the share.
+                    // The teacher's screen: one H.264 picture, decoded into
+                    // the window of its own. An empty frame ends the share.
                     if width == 0 || height == 0 {
                         netsupp_win::watch::hide();
-                        audit_event(audit, "student", "screen_stopped", "");
+                        if SCREEN_LIVE.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                            audit_event(audit, "student", "screen_stopped", "");
+                        }
+                        if let Ok(mut held) = SCREEN_DECODER.lock() {
+                            *held = None;
+                        }
                     } else {
-                        match netsupp_win::watch::show(width, height, &rgb) {
-                            Ok(()) => audit_event(
-                                audit,
-                                "student",
-                                "screen",
-                                &format!("width={width} height={height}"),
-                            ),
-                            Err(err) => {
-                                warn!(%err, "the teacher's screen could not be shown");
-                                audit_event(
-                                    audit,
-                                    "student",
-                                    "screen_refused",
-                                    &format!("{err}"),
-                                );
+                        let decoded = {
+                            let mut held = SCREEN_DECODER
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            if held.as_ref().map(|(w, h, _)| (*w, *h))
+                                != Some((width, height))
+                            {
+                                *held = Some((
+                                    width,
+                                    height,
+                                    netsupp_win::screen_codec::VideoDecoder::new(),
+                                ));
+                            }
+                            held.as_mut()
+                                .and_then(|(_, _, decoder)| decoder.decode(&data))
+                        };
+                        match decoded {
+                            Some((decoded_width, decoded_height, rgb)) => {
+                                match netsupp_win::watch::show(
+                                    decoded_width as u16,
+                                    decoded_height as u16,
+                                    &rgb,
+                                ) {
+                                    Ok(()) => {
+                                        if !SCREEN_LIVE.swap(true, std::sync::atomic::Ordering::AcqRel)
+                                        {
+                                            audit_event(
+                                                audit,
+                                                "student",
+                                                "screen",
+                                                &format!(
+                                                    "width={decoded_width} height={decoded_height} h264=1"
+                                                ),
+                                            );
+                                        }
+                                    }
+                                    Err(err) => {
+                                        warn!(%err, "the teacher's screen could not be shown");
+                                        audit_event(
+                                            audit,
+                                            "student",
+                                            "screen_refused",
+                                            &format!("{err}"),
+                                        );
+                                    }
+                                }
+                            }
+                            None => {
+                                // A picture before the first keyframe cannot be
+                                // decoded; the next IDR (inside one second)
+                                // recovers and is not worth a line each time.
+                                if !SCREEN_WARNED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                                    warn!("the first screen picture waited for a keyframe");
+                                }
                             }
                         }
                     }
@@ -493,6 +558,13 @@ enum Overlay {
 /// A lesson's title becomes a file name: separators and characters Windows
 /// refuses are dropped, and the id in front keeps the name unique and never
 /// one of Windows' reserved device names.
+/// The student's decoder and window state, kept across pictures.
+static SCREEN_DECODER: std::sync::Mutex<
+    Option<(u16, u16, netsupp_win::screen_codec::VideoDecoder)>,
+> = std::sync::Mutex::new(None);
+static SCREEN_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SCREEN_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn lesson_file_name(id: u64, title: &str) -> String {
     let cleaned: String = title
         .chars()

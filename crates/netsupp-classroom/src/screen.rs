@@ -1,12 +1,13 @@
 //! The teacher's screen, shared with the class.
 //!
-//! Four small pictures a second go out through the console's own queue table.
+//! Ten H.264 pictures a second go out through the console's own queue table.
 //! A picture that did not change is not sent, so a still desktop costs
-//! nothing; when the class grows or shrinks the same picture is sent once
-//! more, so a laptop that connects after the share started draws the screen
-//! within a frame with no join step and no extra click. A capture that fails
-//! (the lock screen, a driver reset) is retried instead of ending the share.
-//! An empty frame (zero width) is the end of the share.
+//! nothing; only changed pictures are encoded. A student that joins late
+//! waits at most one second (one GOP) for a keyframe, then sees the screen at
+//! 1280 × 720 instead of the old 160 × 90 raw picture.
+//!
+//! A capture that fails (the lock screen, a driver reset) is retried instead
+//! of ending the share. An empty frame (zero width) is the end of the share.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -16,16 +17,16 @@ use netsupp_protocol::Message;
 
 use crate::console::{ConsoleHandle, log_line};
 
-/// Four pictures a second: a mouse that moves is shown as it moves, and a
-/// still desktop is not sent at all.
-pub const FRAME_EVERY: Duration = Duration::from_millis(250);
-/// The same width as the live wall: 160 × 90 × 3 is 43,200 bytes, which is
-/// one 63,000-byte frame without bundling an encoder.
-pub const WIDTH: u32 = 160;
+/// Ten pictures a second: enough for typing and scrolling, and a still
+/// desktop is not sent at all.
+pub const FRAME_EVERY: Duration = Duration::from_millis(100);
+/// The live picture fits this box; the screen's own shape is kept.
+pub const WIDTH: u32 = 1280;
+pub const HEIGHT: u32 = 720;
 /// A capture that keeps failing for this many frames is a broken share, not a
 /// locked screen; the window says so and stops instead of spinning.
 const GIVE_UP_AFTER: u32 = 120;
-/// A summary line every this many seconds; four lines a second would bury
+/// A summary line every this many seconds; ten lines a second would bury
 /// the log a teacher reads.
 const LOG_EVERY: Duration = Duration::from_secs(5);
 
@@ -41,7 +42,9 @@ pub struct Stats {
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICES: AtomicU64 = AtomicU64::new(0);
-/// The picture last sent, for "nothing changed" and "the class changed".
+/// Bytes of the last encoded picture, for the log.
+static LAST_BYTES: AtomicU64 = AtomicU64::new(0);
+/// The picture last sent, for "nothing changed".
 static LAST: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
 pub fn sharing() -> bool {
@@ -64,6 +67,7 @@ pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
     }
     FRAMES.store(0, Ordering::Relaxed);
     DEVICES.store(0, Ordering::Relaxed);
+    LAST_BYTES.store(0, Ordering::Relaxed);
     if let Ok(mut last) = LAST.lock() {
         *last = None;
     }
@@ -85,9 +89,10 @@ fn run(
     >,
     data_dir: std::path::PathBuf,
 ) {
-    let mut last_devices = 0u64;
     let mut failures = 0u32;
     let mut skipped = 0u64;
+    let mut seq = 0u32;
+    let mut encoder: Option<netsupp_win::screen_codec::VideoEncoder> = None;
     // The first frame is worth a line too: a teacher looks for a sign that
     // the share is on, not for the size of the log.
     let mut last_log: Option<Instant> = None;
@@ -95,7 +100,7 @@ fn run(
         if !RUNNING.load(Ordering::Acquire) {
             break;
         }
-        let frame = match netsupp_win::screen::grab(WIDTH) {
+        let frame = match netsupp_win::screen::grab_fit(WIDTH, HEIGHT) {
             Ok(frame) => {
                 failures = 0;
                 frame
@@ -116,9 +121,6 @@ fn run(
                 continue;
             }
         };
-        // The table's size is the class; a change means a laptop joined or
-        // left, and even a still picture is worth one frame to a new one.
-        let devices = senders.lock().map(|table| table.len() as u64).unwrap_or(0);
         let changed = match LAST.lock() {
             Ok(mut last) => {
                 let changed = last.as_deref() != Some(frame.rgb.as_slice());
@@ -127,16 +129,49 @@ fn run(
             }
             Err(_) => true,
         };
-        if !changed && devices == last_devices {
+        if !changed {
             skipped += 1;
             std::thread::sleep(FRAME_EVERY);
             continue;
         }
+        if encoder.is_none() {
+            match netsupp_win::screen_codec::VideoEncoder::new(
+                frame.width as usize,
+                frame.height as usize,
+            ) {
+                Ok(made) => encoder = Some(made),
+                Err(err) => {
+                    log_line(&data_dir, &format!("the screen share cannot start: {err}"));
+                    RUNNING.store(false, Ordering::Release);
+                    break;
+                }
+            }
+        }
+        let data = match encoder.as_mut() {
+            Some(encoder) => match encoder.encode(
+                frame.width as usize,
+                frame.height as usize,
+                &frame.rgb,
+            ) {
+                Ok(data) => data,
+                Err(err) => {
+                    log_line(&data_dir, &format!("the screen picture could not be encoded: {err}"));
+                    std::thread::sleep(FRAME_EVERY);
+                    continue;
+                }
+            },
+            None => continue,
+        };
+        let encoded_size = data.len();
+        let keyframe = netsupp_win::screen_codec::is_keyframe(&data);
         let message = Message::Screen {
             width: frame.width as u16,
             height: frame.height as u16,
-            rgb: frame.rgb,
+            seq,
+            keyframe,
+            data,
         };
+        seq = seq.wrapping_add(1);
         let sent_devices = match senders.lock() {
             Ok(table) => {
                 let mut sent = 0u64;
@@ -149,7 +184,6 @@ fn run(
             }
             Err(_) => 0,
         };
-        last_devices = devices;
         DEVICES.store(sent_devices, Ordering::Relaxed);
         FRAMES.fetch_add(1, Ordering::Relaxed);
         if last_log.map_or(true, |at| at.elapsed() >= LOG_EVERY) {
@@ -157,7 +191,7 @@ fn run(
             log_line(
                 &data_dir,
                 &format!(
-                    "screen: frames={} devices={sent_devices} skipped={skipped}",
+                    "screen: frames={} devices={sent_devices} skipped={skipped} bytes={encoded_size} keyframe={keyframe}",
                     FRAMES.load(Ordering::Relaxed)
                 ),
             );
@@ -179,7 +213,9 @@ pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
     let told = handle.send_all(Message::Screen {
         width: 0,
         height: 0,
-        rgb: Vec::new(),
+        seq: u32::MAX,
+        keyframe: false,
+        data: Vec::new(),
     });
     log_line(
         handle.data_dir(),
@@ -193,7 +229,7 @@ pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sharing, stats, FRAME_EVERY, WIDTH};
+    use super::{sharing, stats, FRAME_EVERY, HEIGHT, WIDTH};
 
     #[test]
     fn a_share_that_never_started_has_no_frames() {
@@ -204,9 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_fits_one_frame() {
-        let height = (WIDTH as f32 * 9.0 / 16.0) as usize;
-        assert!(WIDTH as usize * height * 3 <= 63_000);
-        assert!(FRAME_EVERY >= std::time::Duration::from_millis(200));
+    fn the_live_picture_is_hd_and_even() {
+        assert_eq!(WIDTH, 1280);
+        assert_eq!(HEIGHT, 720);
+        assert_eq!(WIDTH % 2, 0);
+        assert_eq!(HEIGHT % 2, 0);
+        assert!(FRAME_EVERY >= std::time::Duration::from_millis(100));
+        // The old raw picture was 160 × 90: this is 64 times the pixels.
+        assert_eq!((WIDTH * HEIGHT) / (160 * 90), 64);
     }
 }

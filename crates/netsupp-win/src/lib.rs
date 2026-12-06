@@ -12,9 +12,11 @@
 pub mod dpapi;
 pub mod autostart;
 pub mod inventory;
+pub mod jpeg;
 pub mod overlay;
 pub mod picker;
 pub mod screen;
+pub mod screen_codec;
 pub mod shell;
 pub mod tray;
 pub mod watch;

@@ -95,8 +95,8 @@ pub struct DeviceView {
     last_seen_ms: i64,
     width: u16,
     height: u16,
-    /// Raw RGB, absent until the first picture arrives.
-    rgb: Option<Vec<u8>>,
+    /// A JPEG data URI, absent until the first picture arrives.
+    jpeg: Option<String>,
     transfer: Option<TransferView>,
     command: Option<CommandViewJson>,
     help: Option<HelpViewJson>,
@@ -152,8 +152,17 @@ pub fn console_state() -> Result<ConsoleView, String> {
         .snapshot()
         .into_iter()
         .map(|device| {
-            let (width, height, rgb) = match device.thumbnail {
-                Some(picture) => (picture.width, picture.height, Some(picture.rgb)),
+            let (width, height, jpeg) = match device.thumbnail {
+                Some(picture) => {
+                    use base64::Engine;
+                    let encoded =
+                        base64::engine::general_purpose::STANDARD.encode(picture.data);
+                    (
+                        picture.width,
+                        picture.height,
+                        Some(format!("data:image/jpeg;base64,{encoded}")),
+                    )
+                }
                 None => (0, 0, None),
             };
             let attendance = attendance(&handle.store, &device.id);
@@ -164,7 +173,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
                 last_seen_ms: device.last_seen_ms,
                 width,
                 height,
-                rgb,
+                jpeg,
                 transfer: device.transfer.map(|transfer| TransferView {
                     name: transfer.name,
                     sent: transfer.sent,

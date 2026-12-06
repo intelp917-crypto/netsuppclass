@@ -1,18 +1,18 @@
 //! One frame on the wire: magic, version, body length and body.
 //!
-//! The length is 16 bits, so the largest body is 65535 bytes; the 64 KiB limit
-//! below leaves room for the header and keeps one reader from buffering more than
-//! it agreed to.
+//! The length is 32 bits, so a body is no longer tied to 64 KiB: one H.264
+//! keyframe of a 1280 × 720 screen is larger than that, and the reader still
+//! refuses anything over the 4 MiB limit below before it buffers it.
 
 use thiserror::Error;
 
 pub const MAGIC: [u8; 4] = *b"NS2\0";
 
 /// The version this build writes and the newest version it reads.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 
-const HEADER_LEN: usize = 8;
-pub const MAX_BODY: usize = 64 * 1024;
+pub const HEADER_LEN: usize = 10;
+pub const MAX_BODY: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -22,11 +22,11 @@ pub struct Frame {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ProtocolError {
-    #[error("the frame is shorter than its 8-byte header")]
+    #[error("the frame is shorter than its 10-byte header")]
     Truncated,
     #[error("the frame does not start with the NetSupp magic")]
     Magic,
-    #[error("frame version {0} is not supported; this build speaks version 2")]
+    #[error("frame version {0} is not supported; this build speaks version 4")]
     Version(u16),
     #[error("the frame body of {0} bytes is over the {MAX_BODY}-byte limit")]
     TooLarge(usize),
@@ -49,7 +49,7 @@ impl Frame {
         let mut out = Vec::with_capacity(HEADER_LEN + self.body.len());
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&self.version.to_be_bytes());
-        out.extend_from_slice(&(self.body.len() as u16).to_be_bytes());
+        out.extend_from_slice(&(self.body.len() as u32).to_be_bytes());
         out.extend_from_slice(&self.body);
         out
     }
@@ -67,7 +67,7 @@ impl Frame {
         if version == 0 || version > VERSION {
             return Err(ProtocolError::Version(version));
         }
-        let length = u16::from_be_bytes([input[6], input[7]]) as usize;
+        let length = u32::from_be_bytes([input[6], input[7], input[8], input[9]]) as usize;
         if length > MAX_BODY {
             return Err(ProtocolError::TooLarge(length));
         }
@@ -145,5 +145,15 @@ mod tests {
             Frame::new(vec![0u8; MAX_BODY + 1]),
             Err(ProtocolError::TooLarge(MAX_BODY + 1))
         );
+    }
+
+    #[test]
+    fn a_keyframe_sized_body_round_trips() {
+        let body = vec![7u8; 300_000];
+        let frame = Frame::new(body.clone()).expect("a keyframe fits");
+        let bytes = frame.encode();
+        let (decoded, used) = Frame::decode(&bytes).expect("decoded");
+        assert_eq!(decoded.body.len(), body.len());
+        assert_eq!(used, bytes.len());
     }
 }
