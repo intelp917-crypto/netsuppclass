@@ -365,8 +365,42 @@
                 <input class="field" id="assignment-title" type="text" maxlength="64" placeholder="تکلیف ۴">
                 <label class="field-label" for="assignment-text">متن تکلیف</label>
                 <textarea class="field area" id="assignment-text" rows="3" maxlength="1024" placeholder="شرح تکلیف…"></textarea>
-                <label class="field-label" for="assignment-due">مهلت تکلیف</label>
-                <input class="field ltr" id="assignment-due" type="datetime-local">
+                <label class="field-label" for="assignment-due">مهلت تکلیف (شمسی)</label>
+                <div class="jalali-picker" id="assignment-due-picker">
+                  <div class="jalali-input-row">
+                    <input class="field ltr" id="assignment-due" type="text" inputmode="numeric" autocomplete="off" placeholder="۱۴۰۵/۰۹/۱۵ ۱۴:۳۰" aria-describedby="assignment-due-hint">
+                    <button class="icon-btn jalali-toggle" id="assignment-calendar" type="button" aria-label="باز کردن تقویم شمسی" aria-expanded="false" aria-controls="assignment-calendar-popover">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4z"/><path d="M4 10h16"/><path d="M8 4v4"/><path d="M16 4v4"/></svg>
+                    </button>
+                  </div>
+                  <p class="help" id="assignment-due-hint">تاریخ شمسی را بنویسید یا از تقویم انتخاب کنید؛ ساعت پیش‌فرض ۲۳:۵۹ است.</p>
+                  <div class="jalali-popover" id="assignment-calendar-popover" role="dialog" aria-label="تقویم شمسی" hidden>
+                    <div class="jalali-head">
+                      <button class="icon-btn" id="jalali-prev" type="button" aria-label="ماه قبل">‹</button>
+                      <div class="jalali-title">
+                        <select class="field jalali-select" id="jalali-month" aria-label="ماه"></select>
+                        <input class="field ltr jalali-year" id="jalali-year" type="text" inputmode="numeric" maxlength="4" aria-label="سال">
+                      </div>
+                      <button class="icon-btn" id="jalali-next" type="button" aria-label="ماه بعد">›</button>
+                    </div>
+                    <div class="jalali-weekdays" aria-hidden="true">
+                      <span>ش</span><span>ی</span><span>د</span><span>س</span><span>چ</span><span>پ</span><span>ج</span>
+                    </div>
+                    <div class="jalali-days" id="jalali-days" role="grid" aria-label="روزهای ماه"></div>
+                    <div class="jalali-time">
+                      <label for="jalali-hour">ساعت</label>
+                      <input class="field ltr" id="jalali-hour" type="text" inputmode="numeric" maxlength="2" value="23">
+                      <span aria-hidden="true">:</span>
+                      <label for="jalali-minute">دقیقه</label>
+                      <input class="field ltr" id="jalali-minute" type="text" inputmode="numeric" maxlength="2" value="59">
+                    </div>
+                    <div class="jalali-actions">
+                      <button class="button quiet" id="jalali-today" type="button">امروز</button>
+                      <button class="button quiet" id="jalali-clear" type="button">پاک کردن</button>
+                      <button class="button" id="jalali-confirm" type="button">تأیید</button>
+                    </div>
+                  </div>
+                </div>
                 <button class="button w-full" id="send-assignment" type="button">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
                   ارسال تکلیف

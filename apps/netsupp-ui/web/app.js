@@ -83,6 +83,19 @@ const elements = {
   assignmentTitle: $('#assignment-title'),
   assignmentText: $('#assignment-text'),
   assignmentDue: $('#assignment-due'),
+  assignmentDuePicker: $('#assignment-due-picker'),
+  assignmentCalendar: $('#assignment-calendar'),
+  assignmentCalendarPopover: $('#assignment-calendar-popover'),
+  jalaliPrev: $('#jalali-prev'),
+  jalaliNext: $('#jalali-next'),
+  jalaliMonth: $('#jalali-month'),
+  jalaliYear: $('#jalali-year'),
+  jalaliDays: $('#jalali-days'),
+  jalaliHour: $('#jalali-hour'),
+  jalaliMinute: $('#jalali-minute'),
+  jalaliToday: $('#jalali-today'),
+  jalaliClear: $('#jalali-clear'),
+  jalaliConfirm: $('#jalali-confirm'),
   sendAssignment: $('#send-assignment'),
   assignmentStatus: $('#assignment-status'),
   compose: $('#compose'),
@@ -125,6 +138,462 @@ const state = {
   files: { file: null, pdf: null },
   pdf: { page: 1, shared: false },
 };
+
+/* --- Jalali dates ---------------------------------------------------
+   The teacher's deadline is chosen and written in the Persian calendar,
+   while the wire keeps epoch milliseconds. The conversion is the standard
+   arithmetic Jalali algorithm; no extra library is shipped with the
+   window. */
+
+const JALALI_MONTHS = [
+  'فروردین',
+  'اردیبهشت',
+  'خرداد',
+  'تیر',
+  'مرداد',
+  'شهریور',
+  'مهر',
+  'آبان',
+  'آذر',
+  'دی',
+  'بهمن',
+  'اسفند',
+];
+const JALALI_BREAKS = [
+  -61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192,
+  2262, 2324, 2394, 2456, 3178,
+];
+const jalaliPicker = {
+  viewYear: 0,
+  viewMonth: 0,
+  year: 0,
+  month: 0,
+  day: 0,
+  hour: 23,
+  minute: 59,
+  selected: false,
+};
+
+function jalaliDiv(a, b) {
+  return Math.trunc(a / b);
+}
+
+function jalaliMod(a, b) {
+  return a - Math.trunc(a / b) * b;
+}
+
+function jalaliCalendar(year, withoutLeap) {
+  let leapJ = -14;
+  let previous = JALALI_BREAKS[0];
+  let jump = 0;
+  if (year < previous || year >= JALALI_BREAKS[JALALI_BREAKS.length - 1]) {
+    throw new RangeError('سال شمسی خارج از محدوده است');
+  }
+  for (let index = 1; index < JALALI_BREAKS.length; index += 1) {
+    const current = JALALI_BREAKS[index];
+    jump = current - previous;
+    if (year < current) break;
+    leapJ += jalaliDiv(jump, 33) * 8 + jalaliDiv(jalaliMod(jump, 33), 4);
+    previous = current;
+  }
+  let n = year - previous;
+  leapJ += jalaliDiv(n, 33) * 8 + jalaliDiv(jalaliMod(n, 33) + 3, 4);
+  if (jalaliMod(jump, 33) === 4 && jump - n === 4) leapJ += 1;
+  const gregorianYear = year + 621;
+  const leapG =
+    jalaliDiv(gregorianYear, 4) -
+    jalaliDiv((jalaliDiv(gregorianYear, 100) + 1) * 3, 4) -
+    150;
+  const march = 20 + leapJ - leapG;
+  let leap = 0;
+  if (!withoutLeap) {
+    if (jump - n < 6) n = n - jump + jalaliDiv(jump + 4, 33) * 33;
+    leap = jalaliMod(jalaliMod(n + 1, 33) - 1, 4);
+    if (leap === -1) leap = 4;
+  }
+  return { leap, gregorianYear, march };
+}
+
+function gregorianToJdn(year, month, day) {
+  let value =
+    jalaliDiv((year + jalaliDiv(month - 8, 6) + 100100) * 1461, 4) +
+    jalaliDiv(153 * jalaliMod(month + 9, 12) + 2, 5) +
+    day -
+    34840408;
+  value -=
+    jalaliDiv(jalaliDiv(year + 100100 + jalaliDiv(month - 8, 6), 100) * 3, 4) - 752;
+  return value;
+}
+
+function jdnToGregorian(jdn) {
+  let value = 4 * jdn + 139361631;
+  value += jalaliDiv(jalaliDiv(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const index = jalaliDiv(jalaliMod(value, 1461), 4) * 5 + 308;
+  const day = jalaliDiv(jalaliMod(index, 153), 5) + 1;
+  const month = jalaliMod(jalaliDiv(index, 153), 12) + 1;
+  const year = jalaliDiv(value, 1461) - 100100 + jalaliDiv(8 - month, 6);
+  return { year, month, day };
+}
+
+function jalaliToJdn(year, month, day) {
+  const calendar = jalaliCalendar(year, true);
+  return (
+    gregorianToJdn(calendar.gregorianYear, 3, calendar.march) +
+    (month - 1) * 31 -
+    jalaliDiv(month, 7) * (month - 7) +
+    day -
+    1
+  );
+}
+
+function jdnToJalali(jdn) {
+  const gregorianYear = jdnToGregorian(jdn).year;
+  let year = gregorianYear - 621;
+  const calendar = jalaliCalendar(year, false);
+  const firstFarvardin = gregorianToJdn(
+    gregorianYear,
+    3,
+    calendar.march,
+  );
+  let k = jdn - firstFarvardin;
+  if (k >= 0) {
+    if (k <= 185) {
+      return { year, month: 1 + jalaliDiv(k, 31), day: jalaliMod(k, 31) + 1 };
+    }
+    k -= 186;
+  } else {
+    year -= 1;
+    k += 179;
+    if (calendar.leap === 1) k += 1;
+  }
+  return { year, month: 7 + jalaliDiv(k, 30), day: jalaliMod(k, 30) + 1 };
+}
+
+function jalaliMonthDays(year, month) {
+  if (month <= 6) return 31;
+  if (month <= 11) return 30;
+  return jalaliCalendar(year, false).leap === 0 ? 30 : 29;
+}
+
+function dateToJalali(date) {
+  return jdnToJalali(
+    gregorianToJdn(date.getFullYear(), date.getMonth() + 1, date.getDate()),
+  );
+}
+
+function jalaliToDate(year, month, day, hour, minute) {
+  const gregorian = jdnToGregorian(jalaliToJdn(year, month, day));
+  return new Date(
+    gregorian.year,
+    gregorian.month - 1,
+    gregorian.day,
+    hour,
+    minute,
+    0,
+    0,
+  );
+}
+
+function persianDigits(value) {
+  return String(value).replace(/[0-9]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
+}
+
+function latinDigits(value) {
+  return String(value)
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
+}
+
+function padTwo(value) {
+  return String(value).padStart(2, '0');
+}
+
+function jalaliStamp(year, month, day, hour, minute) {
+  return `${persianDigits(year)}/${persianDigits(padTwo(month))}/${persianDigits(
+    padTwo(day),
+  )} ${persianDigits(padTwo(hour))}:${persianDigits(padTwo(minute))}`;
+}
+
+function formatJalaliDateTime(ms) {
+  const date = new Date(Number(ms));
+  if (!Number.isFinite(Number(ms)) || Number.isNaN(date.getTime())) return '—';
+  const jalali = dateToJalali(date);
+  return jalaliStamp(
+    jalali.year,
+    jalali.month,
+    jalali.day,
+    date.getHours(),
+    date.getMinutes(),
+  );
+}
+
+function parseJalaliInput(text) {
+  const normalized = latinDigits(String(text || ''))
+    .trim()
+    .replace(/[.\-]/g, '/')
+    .replace(/[：]/g, ':');
+  const match = normalized.match(
+    /^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?$/,
+  );
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = match[4] === undefined ? 23 : Number(match[4]);
+  const minute = match[5] === undefined ? 59 : Number(match[5]);
+  if (year < 1200 || year > 1700 || month < 1 || month > 12) return null;
+  if (day < 1 || day > jalaliMonthDays(year, month)) return null;
+  if (hour > 23 || minute > 59) return null;
+  const date = jalaliToDate(year, month, day, hour, minute);
+  if (Number.isNaN(date.getTime())) return null;
+  return { year, month, day, hour, minute, date, ms: date.getTime() };
+}
+
+function calendarSelect(year, month, day, hour, minute) {
+  jalaliPicker.year = year;
+  jalaliPicker.month = month;
+  jalaliPicker.day = day;
+  jalaliPicker.hour = hour;
+  jalaliPicker.minute = minute;
+  jalaliPicker.selected = true;
+}
+
+function calendarShowAt(year, month) {
+  jalaliPicker.viewYear = year;
+  jalaliPicker.viewMonth = month;
+}
+
+function calendarOpen() {
+  elements.jalaliHour.removeAttribute('aria-invalid');
+  elements.jalaliMinute.removeAttribute('aria-invalid');
+  const typed = parseJalaliInput(elements.assignmentDue.value);
+  const now = new Date();
+  if (typed) {
+    calendarSelect(typed.year, typed.month, typed.day, typed.hour, typed.minute);
+    calendarShowAt(typed.year, typed.month);
+  } else {
+    const today = dateToJalali(now);
+    calendarSelect(today.year, today.month, today.day, 23, 59);
+    calendarShowAt(today.year, today.month);
+  }
+  elements.assignmentCalendarPopover.hidden = false;
+  elements.assignmentCalendar.setAttribute('aria-expanded', 'true');
+  renderCalendar();
+  elements.jalaliConfirm.focus();
+}
+
+function calendarClose() {
+  elements.assignmentCalendarPopover.hidden = true;
+  elements.assignmentCalendar.setAttribute('aria-expanded', 'false');
+}
+
+function calendarToggle() {
+  if (elements.assignmentCalendarPopover.hidden) {
+    calendarOpen();
+  } else {
+    calendarClose();
+  }
+}
+
+function calendarSyncTime() {
+  const hour = Number(latinDigits(elements.jalaliHour.value));
+  const minute = Number(latinDigits(elements.jalaliMinute.value));
+  if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
+    jalaliPicker.hour = hour;
+  }
+  if (Number.isInteger(minute) && minute >= 0 && minute <= 59) {
+    jalaliPicker.minute = minute;
+  }
+}
+
+function renderCalendar() {
+  if (!jalaliPicker.viewYear || !jalaliPicker.viewMonth) return;
+  elements.jalaliMonth.value = String(jalaliPicker.viewMonth);
+  elements.jalaliYear.value = persianDigits(jalaliPicker.viewYear);
+  elements.jalaliDays.replaceChildren();
+
+  const length = jalaliMonthDays(jalaliPicker.viewYear, jalaliPicker.viewMonth);
+  const first = jalaliToDate(jalaliPicker.viewYear, jalaliPicker.viewMonth, 1, 0, 0);
+  const offset = (first.getDay() + 1) % 7;
+  for (let blank = 0; blank < offset; blank += 1) {
+    const cell = document.createElement('span');
+    cell.className = 'jalali-blank';
+    cell.setAttribute('aria-hidden', 'true');
+    elements.jalaliDays.append(cell);
+  }
+
+  const today = dateToJalali(new Date());
+  for (let day = 1; day <= length; day += 1) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jalali-day';
+    button.textContent = persianDigits(day);
+    button.dataset.day = String(day);
+    const isSelected =
+      jalaliPicker.selected &&
+      jalaliPicker.year === jalaliPicker.viewYear &&
+      jalaliPicker.month === jalaliPicker.viewMonth &&
+      jalaliPicker.day === day;
+    const isToday =
+      today.year === jalaliPicker.viewYear &&
+      today.month === jalaliPicker.viewMonth &&
+      today.day === day;
+    if (isSelected) button.classList.add('selected');
+    if (isToday) button.classList.add('today');
+    button.setAttribute('aria-pressed', String(isSelected));
+    button.addEventListener('click', () => {
+      calendarSyncTime();
+      calendarSelect(
+        jalaliPicker.viewYear,
+        jalaliPicker.viewMonth,
+        day,
+        jalaliPicker.hour,
+        jalaliPicker.minute,
+      );
+      renderCalendar();
+    });
+    elements.jalaliDays.append(button);
+  }
+
+  elements.jalaliHour.value = persianDigits(padTwo(jalaliPicker.hour));
+  elements.jalaliMinute.value = persianDigits(padTwo(jalaliPicker.minute));
+  elements.jalaliConfirm.disabled = !jalaliPicker.selected;
+}
+
+function calendarStep(step) {
+  let year = jalaliPicker.viewYear;
+  let month = jalaliPicker.viewMonth + step;
+  if (month < 1) {
+    month = 12;
+    year -= 1;
+  } else if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  if (year < 1200 || year > 1700) return;
+  jalaliPicker.selected = false;
+  calendarShowAt(year, month);
+  renderCalendar();
+}
+
+function calendarConfirm() {
+  calendarSyncTime();
+  if (!jalaliPicker.selected) return;
+  const hour = Number(latinDigits(elements.jalaliHour.value));
+  const minute = Number(latinDigits(elements.jalaliMinute.value));
+  if (
+    !Number.isInteger(hour) ||
+    hour < 0 ||
+    hour > 23 ||
+    !Number.isInteger(minute) ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    elements.jalaliHour.setAttribute('aria-invalid', 'true');
+    elements.jalaliMinute.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  elements.jalaliHour.removeAttribute('aria-invalid');
+  elements.jalaliMinute.removeAttribute('aria-invalid');
+  elements.assignmentDue.value = jalaliStamp(
+    jalaliPicker.year,
+    jalaliPicker.month,
+    jalaliPicker.day,
+    hour,
+    minute,
+  );
+  elements.assignmentDue.removeAttribute('aria-invalid');
+  calendarClose();
+  elements.assignmentDue.focus();
+}
+
+function calendarToday() {
+  const today = dateToJalali(new Date());
+  calendarSyncTime();
+  calendarSelect(today.year, today.month, today.day, jalaliPicker.hour, jalaliPicker.minute);
+  calendarShowAt(today.year, today.month);
+  renderCalendar();
+}
+
+function calendarClear() {
+  elements.assignmentDue.value = '';
+  elements.assignmentDue.removeAttribute('aria-invalid');
+  elements.jalaliHour.removeAttribute('aria-invalid');
+  elements.jalaliMinute.removeAttribute('aria-invalid');
+  jalaliPicker.selected = false;
+  calendarClose();
+  elements.assignmentDue.focus();
+}
+
+function wireJalaliPicker() {
+  for (let month = 1; month <= 12; month += 1) {
+    const option = document.createElement('option');
+    option.value = String(month);
+    option.textContent = JALALI_MONTHS[month - 1];
+    elements.jalaliMonth.append(option);
+  }
+  elements.assignmentCalendar.addEventListener('click', calendarToggle);
+  elements.jalaliPrev.addEventListener('click', () => calendarStep(-1));
+  elements.jalaliNext.addEventListener('click', () => calendarStep(1));
+  elements.jalaliMonth.addEventListener('change', () => {
+    jalaliPicker.selected = false;
+    jalaliPicker.viewMonth = Number(elements.jalaliMonth.value);
+    renderCalendar();
+  });
+  elements.jalaliYear.addEventListener('change', () => {
+    const year = Number(latinDigits(elements.jalaliYear.value));
+    if (Number.isInteger(year) && year >= 1200 && year <= 1700) {
+      jalaliPicker.selected = false;
+      jalaliPicker.viewYear = year;
+      renderCalendar();
+    } else {
+      renderCalendar();
+    }
+  });
+  elements.jalaliToday.addEventListener('click', calendarToday);
+  elements.jalaliClear.addEventListener('click', calendarClear);
+  elements.jalaliConfirm.addEventListener('click', calendarConfirm);
+  elements.assignmentDue.addEventListener('input', () => {
+    elements.assignmentDue.removeAttribute('aria-invalid');
+  });
+  elements.assignmentDue.addEventListener('change', () => {
+    const typed = parseJalaliInput(elements.assignmentDue.value);
+    if (typed) {
+      elements.assignmentDue.value = jalaliStamp(
+        typed.year,
+        typed.month,
+        typed.day,
+        typed.hour,
+        typed.minute,
+      );
+      elements.assignmentDue.removeAttribute('aria-invalid');
+    } else if (elements.assignmentDue.value.trim()) {
+      elements.assignmentDue.setAttribute('aria-invalid', 'true');
+    }
+  });
+  elements.assignmentDue.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      calendarOpen();
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (
+      !elements.assignmentCalendarPopover.hidden &&
+      !elements.assignmentDuePicker.contains(event.target)
+    ) {
+      calendarClose();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !elements.assignmentCalendarPopover.hidden) {
+      calendarClose();
+      elements.assignmentCalendar.focus();
+    }
+  });
+}
+
+wireJalaliPicker();
 
 function tauriInvoke() {
   const tauri = window.__TAURI__;
@@ -458,10 +927,7 @@ function render(view) {
     const assignment = device.assignment;
     card.assignmentLine.hidden = !assignment;
     if (assignment) {
-      const due = new Intl.DateTimeFormat('fa-IR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      }).format(new Date(Number(assignment.due_ms)));
+      const due = formatJalaliDateTime(assignment.due_ms);
       let answer = 'در راه';
       if (assignment.ok === true) {
         answer = 'رسید';
@@ -1013,10 +1479,11 @@ elements.sendAssignment.addEventListener('click', async () => {
   if (!invoke) {
     return;
   }
-  const when = elements.assignmentDue.value;
-  const dueMs = when ? new Date(when).getTime() : NaN;
-  if (!Number.isFinite(dueMs)) {
-    elements.assignmentStatus.textContent = 'اول مهلت را انتخاب کنید.';
+  const due = parseJalaliInput(elements.assignmentDue.value);
+  if (!due) {
+    elements.assignmentStatus.textContent =
+      'مهلت را به شکل ۱۴۰۵/۰۹/۱۵ ۱۴:۳۰ بنویسید یا از تقویم شمسی انتخاب کنید.';
+    elements.assignmentDue.setAttribute('aria-invalid', 'true');
     return;
   }
   const title = elements.assignmentTitle.value.trim();
@@ -1027,10 +1494,14 @@ elements.sendAssignment.addEventListener('click', async () => {
   }
   elements.assignmentStatus.textContent = 'در حال فرستادن تکلیف…';
   try {
-    const count = await invoke('assignment_to_online', { title, text, dueMs });
+    const count = await invoke('assignment_to_online', { title, text, dueMs: due.ms });
     elements.assignmentStatus.textContent = `تکلیف به ${count.toLocaleString('fa-IR')} دستگاه رفت.`;
     elements.assignmentTitle.value = '';
     elements.assignmentText.value = '';
+    elements.assignmentDue.value = '';
+    elements.assignmentDue.removeAttribute('aria-invalid');
+    jalaliPicker.selected = false;
+    calendarClose();
     await refresh();
   } catch (error) {
     elements.assignmentStatus.textContent = `تکلیف نرفت: ${error}`;

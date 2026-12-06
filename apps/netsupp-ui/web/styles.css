@@ -890,6 +890,154 @@ textarea {
   font-size: var(--font-caption);
 }
 
+/* --- Jalali deadline picker ----------------------------------------- */
+
+.jalali-picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jalali-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jalali-input-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.jalali-toggle {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-field);
+  background: var(--field-bg);
+  color: var(--color-text-soft);
+}
+
+.jalali-toggle[aria-expanded="true"] {
+  border-color: var(--color-brand);
+  color: var(--color-brand);
+}
+
+.jalali-popover {
+  position: absolute;
+  z-index: 40;
+  inset-inline: 0;
+  top: calc(100% + 8px);
+  padding: 12px;
+  direction: rtl;
+  background: var(--color-surface);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow-hover);
+}
+
+.jalali-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jalali-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+
+.jalali-select {
+  flex: 1;
+  min-width: 0;
+  height: 36px !important;
+  padding: 0 8px;
+}
+
+.jalali-year {
+  width: 62px !important;
+  height: 36px !important;
+  padding: 0 4px;
+  text-align: center;
+}
+
+.jalali-head .icon-btn {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+
+.jalali-weekdays,
+.jalali-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.jalali-weekdays {
+  margin-top: 10px;
+  color: var(--color-text-soft);
+  font-size: 11px;
+  text-align: center;
+}
+
+.jalali-day {
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.jalali-day:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.jalali-day.today {
+  outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.jalali-day.selected {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.jalali-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--color-text-soft);
+  font-size: 11px;
+}
+
+.jalali-time .field {
+  width: 48px !important;
+  height: 34px !important;
+  padding: 0 4px;
+  text-align: center;
+}
+
+.jalali-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.jalali-actions .button {
+  flex: 1;
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 .roster {
   display: flex;
   flex-direction: column;
