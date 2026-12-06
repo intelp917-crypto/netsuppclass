@@ -40,7 +40,7 @@ pub fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct AuditTrail {
     entries: Vec<Entry>,
 }

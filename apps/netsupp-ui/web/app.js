@@ -315,7 +315,13 @@ function createCard() {
   unlock.title = 'باز کردن دستگاه';
   unlock.setAttribute('aria-label', 'باز کردن دستگاه');
   unlock.innerHTML = ICONS.unlock;
-  actions.append(info, lock, message, unlock);
+  const approve = document.createElement('button');
+  approve.type = 'button';
+  approve.className = 'icon-btn approve-device';
+  approve.title = 'تأیید دستگاه جدید';
+  approve.setAttribute('aria-label', 'تأیید دستگاه جدید');
+  approve.textContent = '✓';
+  actions.append(info, lock, message, unlock, approve);
 
   const feed = document.createElement('div');
   feed.className = 'device-feed';
@@ -370,6 +376,7 @@ function createCard() {
     lock,
     message,
     unlock,
+    approve,
     commandLine,
     transfer,
     fill,
@@ -428,7 +435,10 @@ function render(view) {
     } else {
       addTag(card.tags, 'موجودی در راه', 'muted');
     }
+    if (device.authorized === false) addTag(card.tags, 'در انتظار تأیید', 'muted');
     card.el.dataset.online = String(device.online);
+    card.el.dataset.authorized = String(device.authorized !== false);
+    card.approve.hidden = device.authorized !== false;
     card.el.dataset.device = device.id;
     card.stateText.textContent = device.online ? 'آنلاین' : 'آفلاین';
     card.online.hidden = !device.online;
@@ -496,6 +506,15 @@ function render(view) {
       card.lock.addEventListener('click', () => send('lock', ''));
       card.unlock.addEventListener('click', () => send('unlock', ''));
       card.message.addEventListener('click', () => openCompose(device, send));
+      card.approve.addEventListener('click', async () => {
+        const invoke = tauriInvoke();
+        if (!invoke) return;
+        try {
+          await invoke('approve_device', { device: device.id });
+        } catch (error) {
+          showError(`تأیید نشد: ${error}`);
+        }
+      });
       card.el.addEventListener('click', (event) => {
         if (event.target.closest('button')) return;
         openDrawer(device.id);

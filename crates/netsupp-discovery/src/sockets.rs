@@ -151,6 +151,8 @@ mod tests {
             control_port: 47822,
             role: Some(Role::Student),
             display_name: "کلاس ۱۰۲".to_string(),
+            public_key: [0u8; 32],
+            signature: [0u8; 64],
         }
     }
 
@@ -160,6 +162,8 @@ mod tests {
             control_port: 47823,
             role: Some(Role::Teacher),
             display_name: "معلم".to_string(),
+            public_key: [0u8; 32],
+            signature: [0u8; 64],
         }
     }
 

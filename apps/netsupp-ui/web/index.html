@@ -344,9 +344,9 @@
                   <div><h3 class="tool-title">درس کلاس</h3><p class="tool-text">ذخیره در <span class="ltr">lessons/</span> شاگرد.</p></div>
                 </div>
                 <label class="field-label" for="lesson-title">عنوان درس</label>
-                <input class="field" id="lesson-title" type="text" placeholder="تمرین ۳">
+                <input class="field" id="lesson-title" type="text" maxlength="64" placeholder="تمرین ۳">
                 <label class="field-label" for="lesson-text">متن درس</label>
-                <textarea class="field area" id="lesson-text" rows="3" placeholder="چند جمله برای کلاس…"></textarea>
+                <textarea class="field area" id="lesson-text" rows="3" maxlength="1024" placeholder="چند جمله برای کلاس…"></textarea>
                 <button class="button w-full" id="send-lesson" type="button">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg>
                   ارسال درس
@@ -362,9 +362,9 @@
                   <div><h3 class="tool-title">تکلیف کلاس</h3><p class="tool-text">مهلت با تقویم شمسی روی کارت.</p></div>
                 </div>
                 <label class="field-label" for="assignment-title">عنوان تکلیف</label>
-                <input class="field" id="assignment-title" type="text" placeholder="تکلیف ۴">
+                <input class="field" id="assignment-title" type="text" maxlength="64" placeholder="تکلیف ۴">
                 <label class="field-label" for="assignment-text">متن تکلیف</label>
-                <textarea class="field area" id="assignment-text" rows="3" placeholder="شرح تکلیف…"></textarea>
+                <textarea class="field area" id="assignment-text" rows="3" maxlength="1024" placeholder="شرح تکلیف…"></textarea>
                 <label class="field-label" for="assignment-due">مهلت تکلیف</label>
                 <input class="field ltr" id="assignment-due" type="datetime-local">
                 <button class="button w-full" id="send-assignment" type="button">
@@ -526,7 +526,7 @@
       <h2 class="title">پیام برای یک دستگاه</h2>
       <p class="hint" id="compose-device">—</p>
       <label class="field-label" for="compose-text">متن پیام</label>
-      <textarea class="field area" id="compose-text" rows="4" placeholder="چند جمله برای این دستگاه…"></textarea>
+      <textarea class="field area" id="compose-text" rows="4" maxlength="255" placeholder="چند جمله برای این دستگاه…"></textarea>
       <div class="actions">
         <button class="button quiet" value="cancel" formnovalidate>بستن</button>
         <button class="button" id="compose-send" value="send">فرستادن پیام</button>

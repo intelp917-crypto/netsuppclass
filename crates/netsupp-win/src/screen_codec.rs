@@ -32,8 +32,8 @@ impl VideoEncoder {
         config.framerate = FPS;
         config.bitrate = BITRATE;
         config.gop_size = GOP;
-        let inner =
-            Encoder::new(config).map_err(|err| format!("the H.264 encoder refused {width}x{height}: {err}"))?;
+        let inner = Encoder::new(config)
+            .map_err(|err| format!("the H.264 encoder refused {width}x{height}: {err}"))?;
         Ok(Self { inner })
     }
 
@@ -115,20 +115,28 @@ fn to_yuv420(width: usize, height: usize, rgb: &[u8]) -> Option<YuvFrame> {
 
             // One chroma sample covers the 2 × 2 block it sits in.
             if row % 2 == 0 && column % 2 == 0 {
-                let r = (r + i32::from(rgb[at + 3]) + i32::from(rgb[at + width * 3])
+                let r = (r
+                    + i32::from(rgb[at + 3])
+                    + i32::from(rgb[at + width * 3])
                     + i32::from(rgb[at + width * 3 + 3]))
                     / 4;
-                let g = (g + i32::from(rgb[at + 4]) + i32::from(rgb[at + width * 3 + 1])
+                let g = (g
+                    + i32::from(rgb[at + 4])
+                    + i32::from(rgb[at + width * 3 + 1])
                     + i32::from(rgb[at + width * 3 + 4]))
                     / 4;
-                let b = (b + i32::from(rgb[at + 5]) + i32::from(rgb[at + width * 3 + 2])
+                let b = (b
+                    + i32::from(rgb[at + 5])
+                    + i32::from(rgb[at + width * 3 + 2])
                     + i32::from(rgb[at + width * 3 + 5]))
                     / 4;
                 let at_chroma = (row / 2) * chroma_width + column / 2;
-                u[at_chroma] =
-                    (128 * 256 - 38 * r - 74 * g + 112 * b + 128).div_euclid(256).clamp(0, 255) as u8;
-                v[at_chroma] =
-                    (128 * 256 + 112 * r - 94 * g - 18 * b + 128).div_euclid(256).clamp(0, 255) as u8;
+                u[at_chroma] = (128 * 256 - 38 * r - 74 * g + 112 * b + 128)
+                    .div_euclid(256)
+                    .clamp(0, 255) as u8;
+                v[at_chroma] = (128 * 256 + 112 * r - 94 * g - 18 * b + 128)
+                    .div_euclid(256)
+                    .clamp(0, 255) as u8;
             }
         }
     }
@@ -172,7 +180,10 @@ mod tests {
         let mut rgb = Vec::with_capacity(width * height * 3);
         for row in 0..height {
             for column in 0..width {
-                let inside = row > height / 4 && row < height / 2 && column > width / 4 && column < width / 2;
+                let inside = row > height / 4
+                    && row < height / 2
+                    && column > width / 4
+                    && column < width / 2;
                 if inside {
                     rgb.extend_from_slice(&[220, 30, 40]);
                 } else {
@@ -192,8 +203,7 @@ mod tests {
 
         let first = encoder.encode(width, height, &source).expect("encoded");
         assert!(is_keyframe(&first), "the first picture must stand alone");
-        let (decoded_width, decoded_height, decoded) =
-            decoder.decode(&first).expect("decoded");
+        let (decoded_width, decoded_height, decoded) = decoder.decode(&first).expect("decoded");
         assert_eq!((decoded_width, decoded_height), (width, height));
         assert_eq!(decoded.len(), source.len());
         // Lossy, so not equal: close enough that the white and the red are

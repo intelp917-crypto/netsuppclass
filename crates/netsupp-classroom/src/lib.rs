@@ -10,9 +10,9 @@ pub mod asks;
 pub mod console;
 pub mod files;
 pub mod identity;
+pub mod screen;
 pub mod state;
 pub mod transfer;
-pub mod screen;
 pub mod wire;
 
 pub use console::{ConsoleHandle, start};

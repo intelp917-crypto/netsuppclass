@@ -17,6 +17,7 @@ use netsupp_classroom::wire;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
 use netsupp_discovery::{Announce, Announcer, DISCOVERY_PORT};
+use netsupp_protocol::message::hello_payload;
 use netsupp_protocol::{Message, VERSION};
 use tracing::{info, warn};
 
@@ -92,16 +93,38 @@ fn join(
 ) -> anyhow::Result<()> {
     let announcer =
         Announcer::bind(DISCOVERY_PORT).context("an announcement port could not be bound")?;
-    let me = Announce {
-        device: identity.device_id(),
-        control_port: settings.control_port,
-        role: Some(Role::Student),
-        display_name: settings.display_name.clone(),
-    };
+    let me = Announce::signed(
+        identity,
+        settings.control_port,
+        Some(Role::Student),
+        settings.display_name.clone(),
+    );
     let teacher = loop {
         announcer.send(&me)?;
         if let Ok(Some((announce, from))) = announcer.recv(Duration::from_secs(1)) {
             if announce.role == Some(Role::Teacher) {
+                if !announce.verify() {
+                    warn!("ignored a teacher announcement with a bad signature");
+                    continue;
+                }
+                let key = public_key_hex(&announce.public_key);
+                match settings.teacher_public_key.as_deref() {
+                    Some(pinned) if pinned != key => {
+                        warn!(
+                            "a different teacher key was ignored; clear the pinned key to enroll again"
+                        );
+                        continue;
+                    }
+                    None => {
+                        settings.teacher_public_key = Some(key);
+                        if let Err(err) = settings.save() {
+                            warn!(%err, "the teacher key could not be pinned");
+                        } else {
+                            info!("the teacher key was pinned on first contact");
+                        }
+                    }
+                    Some(_) => {}
+                }
                 break SocketAddr::new(from.ip(), announce.control_port);
             }
         }
@@ -111,10 +134,24 @@ fn join(
     let mut stream = TcpStream::connect(teacher)
         .with_context(|| format!("the teacher at {teacher} could not be reached"))?;
     let _ = stream.set_nodelay(true);
+    let nonce = match Message::from_frame(&wire::read(&mut stream)?)? {
+        Message::Challenge { nonce } => nonce,
+        other => anyhow::bail!("expected a challenge, got {other:?}"),
+    };
+    let public_key = identity.public();
+    let signature = identity.sign(&hello_payload(
+        &nonce,
+        VERSION,
+        &identity.device_id(),
+        &settings.display_name,
+        &public_key,
+    ));
     let hello = Message::Hello {
         version: VERSION,
         device: identity.device_id(),
         name: settings.display_name.clone(),
+        public_key,
+        signature,
     };
     wire::write(&mut stream, &hello.to_frame()?)?;
     match Message::from_frame(&wire::read(&mut stream)?)? {
@@ -484,9 +521,7 @@ fn session(
                             let mut held = SCREEN_DECODER
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            if held.as_ref().map(|(w, h, _)| (*w, *h))
-                                != Some((width, height))
-                            {
+                            if held.as_ref().map(|(w, h, _)| (*w, *h)) != Some((width, height)) {
                                 *held = Some((
                                     width,
                                     height,
@@ -504,7 +539,8 @@ fn session(
                                     &rgb,
                                 ) {
                                     Ok(()) => {
-                                        if !SCREEN_LIVE.swap(true, std::sync::atomic::Ordering::AcqRel)
+                                        if !SCREEN_LIVE
+                                            .swap(true, std::sync::atomic::Ordering::AcqRel)
                                         {
                                             audit_event(
                                                 audit,
@@ -639,13 +675,16 @@ fn audit_event(audit: &mut Option<AuditFile>, actor: &str, action: &str, detail:
 
 fn run_command(kind: &str, text: &str, started: Instant, settings: &Settings) -> (bool, String) {
     if kind == "info" {
+        let user = std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .unwrap_or_else(|_| "unknown".to_string());
         return (
             true,
             format!(
                 "name={} uptime_secs={} user={}",
                 settings.display_name,
                 started.elapsed().as_secs(),
-                settings.display_name
+                user
             ),
         );
     }
@@ -669,6 +708,15 @@ fn run_command(kind: &str, text: &str, started: Instant, settings: &Settings) ->
         Ok(()) => (true, format!("the screen shows {kind}")),
         Err(err) => (false, format!("{kind} could not be shown: {err}")),
     }
+}
+
+fn public_key_hex(key: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(64);
+    for byte in key {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 #[cfg(test)]

@@ -33,7 +33,20 @@ fn settings_path() -> PathBuf {
 }
 
 pub(crate) fn load() -> Settings {
-    let mut settings = Settings::load_or_default(&settings_path()).unwrap_or_default();
+    let path = settings_path();
+    let mut settings = match Settings::load_or_default(&path) {
+        Ok(settings) => settings,
+        Err(err) => {
+            // Do not silently pretend this is a first run: the setup screen
+            // would overwrite a file the teacher may still want to recover.
+            log_line(&format!(
+                "settings could not be read from {}: {err}",
+                path.display()
+            ));
+            eprintln!("settings could not be read from {}: {err}", path.display());
+            Settings::at(data_dir())
+        }
+    };
     settings.data_dir = data_dir();
     settings
 }
@@ -69,6 +82,7 @@ fn main() {
             console_bridge::start_console,
             console_bridge::console_state,
             console_bridge::device_command,
+            console_bridge::approve_device,
             console_bridge::assignment_to_online,
             console_bridge::lesson_to_online,
             console_bridge::send_file_to_online,

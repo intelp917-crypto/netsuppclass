@@ -79,21 +79,23 @@ mod imp {
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    };
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateSolidBrush, DIB_RGB_COLORS,
-        EndPaint, FillRect, GetDC, ReleaseDC, SRCCOPY, StretchDIBits, CreateCompatibleDC,
-        CreateCompatibleBitmap, DeleteDC, DeleteObject, GetDIBits as ReadBits, SelectObject,
-        SetBrushOrgEx, SetStretchBltMode, HALFTONE, PAINTSTRUCT,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateCompatibleBitmap,
+        CreateCompatibleDC, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint,
+        FillRect, GetDC, GetDIBits as ReadBits, HALFTONE, PAINTSTRUCT, ReleaseDC, SRCCOPY,
+        SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchDIBits,
     };
     use windows_sys::Win32::Storage::Xps::PrintWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetMessageW, GetSystemMetrics, HWND_TOPMOST, MSG, PostMessageW, PostQuitMessage,
         RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, SW_SHOW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP,
-        WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_POPUP,
+        SM_YVIRTUALSCREEN, SW_SHOW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
+        WM_DESTROY, WM_LBUTTONDBLCLK, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
     };
 
     /// The dark token `bg` from `resources/design-tokens.json`, as COLORREF.
@@ -262,7 +264,10 @@ mod imp {
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class_name.as_ptr(),
             };
-            if RegisterClassW(&class) == 0 {
+            // The window is closed when the share ends and opened again when
+            // the next share starts; Windows refuses a second registration of
+            // the same class with 1410, which is success here.
+            if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 let _ = ready.send(Err("the viewer class could not be registered".into()));
                 return;
             }
@@ -342,9 +347,14 @@ mod imp {
                 0
             }
             WM_DESTROY => {
-                WINDOW.store(0, Ordering::Release);
-                if let Ok(mut held) = PICTURE.lock() {
-                    *held = None;
+                // A slow old window must not clear the handle of a new one.
+                if WINDOW
+                    .compare_exchange(hwnd, 0, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    if let Ok(mut held) = PICTURE.lock() {
+                        *held = None;
+                    }
                 }
                 unsafe { PostQuitMessage(0) };
                 0

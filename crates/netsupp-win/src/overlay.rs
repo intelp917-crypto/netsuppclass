@@ -91,7 +91,9 @@ mod imp {
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    };
     use windows_sys::Win32::Globalization::{
         SCRIPT_CONTROL, SCRIPT_STATE, SSA_FALLBACK, SSA_GLYPHS, SSA_RTL, ScriptString_pSize,
         ScriptStringAnalyse, ScriptStringFree, ScriptStringOut,
@@ -162,7 +164,9 @@ mod imp {
     }
 
     pub fn hide() {
-        let hwnd = WINDOW.load(Ordering::Acquire);
+        // Clear the handle before the window thread destroys it. A new show
+        // may then create the next window without racing the old WM_DESTROY.
+        let hwnd = WINDOW.swap(0, Ordering::AcqRel);
         if hwnd != 0 {
             unsafe {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -302,7 +306,7 @@ mod imp {
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class_name.as_ptr(),
             };
-            if RegisterClassW(&class) == 0 {
+            if RegisterClassW(&class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 let _ = ready.send(Err("the overlay class could not be registered".into()));
                 return;
             }
@@ -379,7 +383,7 @@ mod imp {
                 0
             }
             WM_DESTROY => {
-                WINDOW.store(0, Ordering::Release);
+                let _ = WINDOW.compare_exchange(hwnd, 0, Ordering::AcqRel, Ordering::Acquire);
                 unsafe { PostQuitMessage(0) };
                 0
             }

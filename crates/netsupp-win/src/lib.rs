@@ -9,8 +9,8 @@
 //! program still gets its output because the program attaches to the console
 //! that started it.
 
-pub mod dpapi;
 pub mod autostart;
+pub mod dpapi;
 pub mod inventory;
 pub mod jpeg;
 pub mod overlay;
@@ -36,6 +36,34 @@ pub fn attach_parent_console() {
 
 #[cfg(not(windows))]
 pub fn attach_parent_console() {}
+
+/// True when a process with this id is still alive. Used by the uninstaller's
+/// cleanup path: deleting a live database is worse than asking the person to
+/// close the class first.
+#[cfg(windows)]
+pub fn process_is_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid == 0 {
+        return false;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle == 0 {
+        return false;
+    }
+    let mut code = 0u32;
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+    unsafe { CloseHandle(handle) };
+    ok != 0 && code == STILL_ACTIVE as u32
+}
+
+#[cfg(not(windows))]
+pub fn process_is_running(_pid: u32) -> bool {
+    false
+}
 
 /// Show one message box for a failure that happened before the interface
 /// exists, so a double-click shows a sentence instead of nothing.

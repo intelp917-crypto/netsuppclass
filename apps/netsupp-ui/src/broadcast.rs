@@ -56,9 +56,7 @@ fn seen_slot() -> &'static Mutex<HashSet<String>> {
 fn command_text(share: &Share) -> String {
     format!(
         "page={};lock={};file={}",
-        share.page,
-        share.locked as u8,
-        share.name
+        share.page, share.locked as u8, share.name
     )
 }
 
@@ -76,12 +74,7 @@ fn online(handle: &ConsoleHandle) -> Result<Vec<String>, String> {
 
 /// Give one device whatever it is behind on. The bookkeeping is per device, so
 /// a page change never re-sends the file.
-fn deliver(
-    handle: &ConsoleHandle,
-    device: &str,
-    share: &Share,
-    text: &str,
-) -> Result<(), String> {
+fn deliver(handle: &ConsoleHandle, device: &str, share: &Share, text: &str) -> Result<(), String> {
     let mut sent = delivered_slot()
         .lock()
         .map_err(|_| "the delivery book is damaged".to_string())?;
@@ -111,24 +104,19 @@ pub fn share(
     locked: bool,
 ) -> Result<usize, String> {
     let devices = online(handle)?;
+    if devices.is_empty() {
+        // Do not leave a share recorded with nobody to receive it: the window
+        // would show a share that never reached a student.
+        return Err("no student is online".to_string());
+    }
     let current = {
         let mut slot = share_slot()
             .lock()
             .map_err(|_| "the share state is damaged".to_string())?;
-        let same_file = slot
-            .as_ref()
-            .map(|held| held.path == path)
-            .unwrap_or(false);
-        let file_generation = slot
-            .as_ref()
-            .map(|held| held.file_generation)
-            .unwrap_or(0)
+        let same_file = slot.as_ref().map(|held| held.path == path).unwrap_or(false);
+        let file_generation = slot.as_ref().map(|held| held.file_generation).unwrap_or(0)
             + if same_file { 0 } else { 1 };
-        let sync_generation = slot
-            .as_ref()
-            .map(|held| held.sync_generation)
-            .unwrap_or(0)
-            + 1;
+        let sync_generation = slot.as_ref().map(|held| held.sync_generation).unwrap_or(0) + 1;
         let current = Share {
             path: path.to_path_buf(),
             name: name.to_string(),
@@ -140,9 +128,6 @@ pub fn share(
         *slot = Some(current.clone());
         current
     };
-    if devices.is_empty() {
-        return Err("no student is online".to_string());
-    }
     let text = command_text(&current);
     let mut reached = 0;
     if let Ok(mut seen) = seen_slot().lock() {
@@ -155,6 +140,12 @@ pub fn share(
         }
     }
     if reached == 0 {
+        if let Ok(mut slot) = share_slot().lock() {
+            *slot = None;
+        }
+        if let Ok(mut book) = delivered_slot().lock() {
+            book.clear();
+        }
         return Err("the pdf could not be sent to anyone".to_string());
     }
     Ok(reached)

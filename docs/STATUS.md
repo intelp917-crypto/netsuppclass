@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 160 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 164 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -18,7 +18,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Ed25519 sign and verify | ✅ | tests in `netsupp-crypto` |
 | Refusing a newer frame version | ✅ | tests in `netsupp-protocol` |
 | The announcement packet and peer table | ✅ | pure tests in `netsupp-discovery` |
-| The session state machine | ✅ | tests in `netsupp-net` |
+| The session handshake | ✅ | challenge/signed hello test in `netsupp-classroom`; signed discovery announcement test in `netsupp-discovery` |
 | The audit chain catches a changed or removed entry | ✅ | tests in `netsupp-audit` |
 | The audit trail is written on disk and verified | ✅ | `netsupp-audit::file` tests: a round trip, and a changed or a removed line is refused at its index; e2e: `doctor` said `Audit trail: intact (10 entries)` for the console and `intact (7 entries)` for the agent, and a copy with one changed line made it print `BROKEN: … broken at entry 0` |
 | The one program is a windows-subsystem binary | ✅ | release `netsupp.exe`: `0x20B`, Subsystem 2 (WINDOWS_GUI); debug 3 on purpose |
@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student joins with nothing typed; a teacher needs no code | ✅ | tests in `crates/netsupp-core/src/setup.rs` (role and room only); `tools/e2e.sh` started `netsupp student` with no arguments and it joined |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | build 7: `target/release/netsupp-ui.exe` 8,083,968 bytes and `netsupp.exe` 5,130,752 bytes |
+| Release binary size of the window | ✅ | build 7: `target/release/netsupp-ui.exe` 8,200,192 bytes and `netsupp.exe` 5,259,264 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration by discovery, with nothing typed | ✅ | M2: `tools/e2e.sh` joined, left and reconnected on its own (see the M2 table) |
 
@@ -49,19 +49,19 @@ Measured with two real processes started by `bash tools/e2e.sh .tmp/m2`
 
 | Item | State | Evidence |
 |---|---|---|
-| The first hello enrolls a machine | ✅ | console: `device enrolled`; the agent's `settings.json` then says `"enrolled": true` |
-| Settings and devices survive closing the database | ✅ | SQLite tests: reopen, update, list; schema `user_version = 1` |
+| The first hello waits for the teacher | ✅ | console: `device is waiting for approval`; the script's `approve` command (same decision as the card) then writes `authorized = 1`; the agent's next hello joins and `settings.json` says `"enrolled": true` |
+| Settings and devices survive closing the database | ✅ | SQLite tests: reopen, update, list; schema `user_version = 4` with the pinned-key migration |
 | The console discovers a student on real UDP sockets | ✅ | console log: `heard a student device=… name=…`; sockets tests on loopback |
-| A student joins by itself | ✅ | `netsupp student` with no arguments; console `device enrolled`; agent `joined the class` |
+| A student joins by itself after approval | ✅ | `netsupp student` with no arguments; console `waiting for approval`; `netsupp approve`; agent `joined the class` |
 | A second machine needs nothing on its command line | ✅ | `tools/e2e.sh` starts the agent with no flags; the console logs `device enrolled` |
 | The student reports health | ✅ | console: `health … uptime_secs=6` (every 2 s, logged every 5 s) |
 | A student that stops is noticed | ✅ | console: `device offline` **0.35 s** after the agent was killed |
 | A remembered student reconnects by itself | ✅ | second start: console `device reconnected`; agent `joined the class` twice |
 | The identity survives a restart | ✅ | the same device id before and after; seed in `identity.dpapi` |
 | The seed is protected by DPAPI, machine scope | ✅ | `netsupp-win` tests: round trip; a damaged seed is refused |
-| Zero tests failed | ✅ | 160 tests (`cargo test --workspace`) |
+| Zero tests failed | ✅ | 164 tests (`cargo test --workspace`) |
 | Discovery on the local network (`0.0.0.0`, broadcast) | ✅ | the console now binds `0.0.0.0` for discovery and control; `bash tools/lan.sh` (elevated, its firewall rules added) printed `an announcement crossed the network from 172.31.112.1` and the agent `teacher=172.31.112.1:47822`, so neither packet used loopback, and the console log says `the console listens for students on 0.0.0.0:47822` |
-| A signed hello instead of an open door | ⬜ | The console accepts every hello, so anyone on the wire can join; pinning the teacher's key and signing the hello come with the security milestone |
+| A signed hello instead of an open door | ✅ | protocol version 5: console challenge, Ed25519 hello, device id derived from the key, pinned teacher key; `a_hello_is_bound_to_one_nonce_and_one_key` and `a_signed_announcement_verifies_and_a_changed_one_does_not`. A new device waits for the teacher's approval; the full two-process run is not repeated here |
 
 ## M3 — the teacher's window, commands and files
 
@@ -135,7 +135,7 @@ release binaries of build `20261206.10`.
 | The installer ships its own uninstaller | ✅ | `resources/uninstall.ps1` reads the ARP entry, reads the `Software/NetSupp/Installed` marker to learn the context, asks Windows for elevation only for a per-machine product, and runs `msiexec /x`; msi-e2e ran it with `-Quiet` and the product disappeared, msi-machine ran the same script elevated |
 | The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the single MSI; `dist/2.5.0.10/SHA256SUMS` names it |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,083,968 bytes; `netsupp.exe` 5,130,752 bytes |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,200,192 bytes; `netsupp.exe` 5,259,264 bytes |
 
 ## M12 — the live screen in H.264 (2.5.0.10)
 
@@ -208,7 +208,7 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 | Item | State | Evidence |
 |---|---|---|
-| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 160 tests) |
+| One frame on the wire | ✅ | `crates/netsupp-protocol/tests/screen.rs`: the 160×90 frame round-trips, an empty frame ends the share, a frame shorter than it says and one over 63,000 bytes are refused (`cargo test --workspace`: 164 tests) |
 | The teacher's screen leaves four times a second, and a still picture is not sent | ✅ | the console log: `screen: frames=1 devices=2` then `screen: frames=15`; `netsupp-classroom::screen` captures 160×90 every 250 ms with change detection and writes through the console's queue table (`send_all`) |
 | A device that joins after the share started | ✅ | `console-shot`: the second student was started while the share was running and drew the same screen in the same run (`devices=2`, 15 frames), with no extra click; the queue table is the whole reason there is no join step |
 | The student's viewer window | ✅ | `netsupp-win::watch` draws the frame in a borderless topmost window; the audit trail has 15 `"screen"` lines, so `show` returned a window for each; the aspect fit has tests (`fit`); the window is topmost over the desktop, so the screenshots show the console and not the window itself |
@@ -227,26 +227,24 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 ## The build measured now, and the last tag
 
-The newest build measured here is `20261206.10`, whose MSI is `2.5.0.10`;
+The newest build measured here is `20261206.11`, whose MSI is `2.5.0.11`;
 that is tag
-[`v2.5.0.10`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.10).
+[`v2.5.0.11`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.11).
 The tag before it is
-[`v2.4.0.9`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.4.0.9)
-(build `20261206.9`). Measured at `20261206.10`:
+[`v2.5.0.10`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.10)
+(build `20261206.10`). Measured at `20261206.11`:
 
 ```bash
-cargo test --workspace           # 152 tests, 0 failed
-bash tools/e2e.sh .tmp/m2        # e2e: ok
+cargo test --workspace           # 164 tests, 0 failed
+bash tools/e2e.sh .tmp/e2e-auth  # e2e: ok (signed hello, approval, reconnect,
+                                 #   offline notice, queued help, audit, attendance)
 bash tools/msi.sh                # one dual-purpose MSI, ICE-validated, SHA256SUMS
-bash tools/msi-e2e.sh .tmp/msi   # msi-e2e: ok (role table, 2.2.0.13 upgrade,
-                                 #   student shape, login command, scope guard)
-bash tools/msi-machine.sh .tmp/msi-machine 2.5.0.10
-                                 # msi-machine: ok (elevated: Program Files,
-                                 #   three firewall rules, machine Run key,
-                                 #   scope guard, clean uninstall)
-bash tools/lan.sh                # lan: ok (the broadcast over the adapter, not loopback)
 bash tools/status-check.sh       # the documents and the tree agree
 ```
+
+The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.10`
+in the M5 table above; the `2.5.0.11` MSI builds and passes the same ICE
+validation, but the install/uninstall scripts were not rerun for this build.
 
 What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a

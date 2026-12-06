@@ -18,9 +18,7 @@ pub fn pick_file(title: &str) -> Option<PathBuf> {
     let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     // The filter is a run of pairs ending in an empty pair; both halves must
     // carry their own zero.
-    let filter: Vec<u16> = "همهٔ فایل‌ها\0*.*\0PDF\0*.pdf\0\0"
-        .encode_utf16()
-        .collect();
+    let filter: Vec<u16> = "همهٔ فایل‌ها\0*.*\0PDF\0*.pdf\0\0".encode_utf16().collect();
     let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     dialog.lpstrFilter = filter.as_ptr();
@@ -31,7 +29,10 @@ pub fn pick_file(title: &str) -> Option<PathBuf> {
     if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
         return None;
     }
-    let end = name.iter().position(|unit| *unit == 0).unwrap_or(name.len());
+    let end = name
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(name.len());
     let path = String::from_utf16_lossy(&name[..end]);
     if path.is_empty() {
         None

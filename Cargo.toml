@@ -5,7 +5,6 @@ members = [
     "crates/netsupp-protocol",
     "crates/netsupp-crypto",
     "crates/netsupp-discovery",
-    "crates/netsupp-net",
     "crates/netsupp-store",
     "crates/netsupp-audit",
     "crates/netsupp-win",
@@ -28,7 +27,6 @@ netsupp-core = { path = "crates/netsupp-core" }
 netsupp-protocol = { path = "crates/netsupp-protocol" }
 netsupp-crypto = { path = "crates/netsupp-crypto" }
 netsupp-discovery = { path = "crates/netsupp-discovery" }
-netsupp-net = { path = "crates/netsupp-net" }
 netsupp-store = { path = "crates/netsupp-store" }
 netsupp-audit = { path = "crates/netsupp-audit" }
 netsupp-win = { path = "crates/netsupp-win" }
@@ -54,6 +52,7 @@ windows-sys = { version = "0.52", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_NetworkManagement_WiFi",
     "Win32_System_Power",
+    "Win32_System_Threading",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_Storage_Xps",

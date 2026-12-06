@@ -2,8 +2,8 @@
 //! its machine is. Its round trip keeps absent facts absent instead of
 //! turning them into zeroes.
 
-use netsupp_protocol::message::{Message, MAX_INVENTORY_HOSTNAME};
 use netsupp_protocol::ProtocolError;
+use netsupp_protocol::message::{MAX_INVENTORY_HOSTNAME, Message};
 
 fn round_trip(message: Message) {
     let bytes = message.encode();

@@ -96,7 +96,10 @@ impl AuditFile {
         action: &str,
         detail: &str,
     ) -> Result<&Entry, AuditFileError> {
-        let entry = self.trail.append(actor, action, detail).clone();
+        // Build the next chain on a copy. If the disk write fails, the
+        // in-memory trail must not contain an entry that never reached disk.
+        let mut next = self.trail.clone();
+        let entry = next.append(actor, action, detail).clone();
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|source| AuditFileError::Write {
                 path: self.path.clone(),
@@ -112,13 +115,15 @@ impl AuditFile {
                 path: self.path.clone(),
                 source,
             })?;
+        let mut line = line;
+        line.push('\n');
         file.write_all(line.as_bytes())
-            .and_then(|_| file.write_all(b"\n"))
-            .and_then(|_| file.flush())
+            .and_then(|_| file.sync_all())
             .map_err(|source| AuditFileError::Write {
                 path: self.path.clone(),
                 source,
             })?;
+        self.trail = next;
         Ok(self
             .trail
             .entries()

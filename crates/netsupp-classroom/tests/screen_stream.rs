@@ -6,7 +6,7 @@ use netsupp_protocol::{Frame, Message};
 
 fn moving_picture(width: usize, height: usize, step: usize) -> Vec<u8> {
     let mut rgb = Vec::with_capacity(width * height * 3);
-    for row in 0..height {
+    for _row in 0..height {
         for column in 0..width {
             let lit = (column + step) % 64 < 32;
             if lit {
@@ -36,7 +36,10 @@ fn a_live_picture_crosses_the_wire() {
             keyframe: netsupp_win::screen_codec::is_keyframe(&data),
             data,
         };
-        let bytes = message.to_frame().expect("a picture fits one body").encode();
+        let bytes = message
+            .to_frame()
+            .expect("a picture fits one body")
+            .encode();
         let (frame, used) = Frame::decode(&bytes).expect("the frame is intact");
         assert_eq!(used, bytes.len());
         let back = Message::from_frame(&frame).expect("the frame is a message");

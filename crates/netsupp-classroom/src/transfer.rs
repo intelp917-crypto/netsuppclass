@@ -5,6 +5,7 @@
 //! with `FileDone`. The student answers with one `FileResult`, and only that
 //! answer moves the card from "sending" to "delivered".
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,9 +27,10 @@ pub fn send(
     state: &Arc<Mutex<ClassroomState>>,
     data_dir: &Path,
 ) -> anyhow::Result<()> {
-    let bytes = std::fs::read(path)
-        .with_context(|| format!("the file {} could not be read", path.display()))?;
-    if bytes.len() as u64 > files::MAX_FILE {
+    let total = std::fs::metadata(path)
+        .with_context(|| format!("the file {} could not be read", path.display()))?
+        .len();
+    if total > files::MAX_FILE {
         bail!("the file is larger than the 64 MB transfer limit");
     }
     let name = path
@@ -36,8 +38,8 @@ pub fn send(
         .and_then(|name| name.to_str())
         .and_then(files::safe_name)
         .context("the file name is not a plain file name")?;
-    let total = bytes.len() as u64;
-    let sha256 = files::sha256_hex(&bytes);
+    let sha256 = files::sha256_file(path)
+        .with_context(|| format!("the file {} could not be read", path.display()))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     log_line(
         data_dir,
@@ -70,21 +72,35 @@ pub fn send(
         .send(offer)
         .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
 
+    // The file is read one chunk at a time; a 64 MB lesson never needs a 64 MB
+    // allocation just to be sent.
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("the file {} could not be read", path.display()))?;
+    let mut buffer = vec![0u8; MAX_CHUNK];
     let mut offset = 0u64;
-    for chunk in bytes.chunks(MAX_CHUNK) {
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("the file {} could not be read", path.display()))?;
+        if read == 0 {
+            break;
+        }
         let message = Message::FileChunk {
             id,
             offset,
-            data: chunk.to_vec(),
+            data: buffer[..read].to_vec(),
         };
         sender
             .send(message)
             .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
-        offset += chunk.len() as u64;
+        offset += read as u64;
         let mut state = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.transfer_progress(device, offset);
+    }
+    if offset != total {
+        bail!("the file changed while it was being sent");
     }
     sender
         .send(Message::FileDone { id })

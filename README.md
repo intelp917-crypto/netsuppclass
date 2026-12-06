@@ -7,17 +7,17 @@
 <p align="center">کنسول معلم و عامل دانش‌آموز برای کلاس آزمایشگاه ویندوز — فارسی، راست‌به‌چپ، یک MSI.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/نسخه-۲.۵.۰.۱۰-0B5D4E?style=flat-square" alt="نسخه">
+  <img src="https://img.shields.io/badge/نسخه-۲.۵.۰.۱۱-0B5D4E?style=flat-square" alt="نسخه">
   <img src="https://img.shields.io/badge/ویندوز-۱۰%20%7C%201۱-0D1B16?style=flat-square" alt="ویندوز">
 </p>
 
 ## نصب
 
-[**دانلود ۲.۵.۰.۱۰**](release/2.5.0.10/) — یک MSI و `SHA256SUMS` کنارش در همین مخزن.
+[**دانلود ۲.۵.۰.۱۱**](release/2.5.0.11/) — یک MSI و `SHA256SUMS` کنارش در همین مخزن.
 
 ```bat
-msiexec /i NetSuppClassroom-2.5.0.10.msi /qn ROLE=student ROOM=LAB3
-msiexec /i NetSuppClassroom-2.5.0.10.msi /qn ALLUSERS=1 ROLE=student
+msiexec /i NetSuppClassroom-2.5.0.11.msi /qn ROLE=student ROOM=LAB3
+msiexec /i NetSuppClassroom-2.5.0.11.msi /qn ALLUSERS=1 ROLE=student
 ```
 
 نصب تعاملی نخست نقش را می‌پرسد (معلم یا دانش‌آموز)؛ با نقش دانش‌آموز فقط عامل نصب می‌شود، همان لحظه در سینی می‌نشیند و از ویندوز بالا می‌آید.
@@ -34,7 +34,7 @@ bash tools/msi.sh
 
 ## چه چیزی کار می‌کند
 
-اشتراک صفحهٔ معلم با H.264 روی ۱۲۸۰×۷۲۰ و ده تصویر در ثانیه؛ تصویری که تغییر نکرده فرستاده نمی‌شود.
+اشتراک صفحهٔ معلم با H.264 روی ۱۲۸۰×۷۲۰ و ده تصویر در ثانیه؛ تصویری که تغییر نکرده فرستاده نمی‌شود. hello با Ed25519 امضا می‌شود، دستگاه تازه تا تأیید معلم وارد کلاس نمی‌شود و کلید معلم روی دانش‌آموز pin می‌شود.
 
 [`docs/STATUS.md`](docs/STATUS.md) — تنها فهرست صادقانهٔ چیزهای سنجیده‌شده، با دلیل هر چیزی که نیست.
 

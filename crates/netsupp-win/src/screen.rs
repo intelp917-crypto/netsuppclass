@@ -51,10 +51,7 @@ pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
     let (screen_width, screen_height) =
         unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     if screen_width <= 0 || screen_height <= 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Other,
-            "this session has no screen to capture",
-        ));
+        return Err(io::Error::other("this session has no screen to capture"));
     }
     let screen_width = screen_width as u32;
     let screen_height = screen_height as u32;
@@ -63,12 +60,13 @@ pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
     let mut scale_height = u64::from(screen_height);
     if max_width < screen_width {
         scale_width = u64::from(max_width);
-        scale_height = (u64::from(screen_height) * u64::from(max_width) + u64::from(screen_width) / 2)
+        scale_height = (u64::from(screen_height) * u64::from(max_width)
+            + u64::from(screen_width) / 2)
             / u64::from(screen_width);
     }
     if max_height != u32::MAX && scale_height > u64::from(max_height) {
         scale_height = u64::from(max_height);
-        scale_width = (u64::from(scale_width) * u64::from(max_height) + scale_height / 2) / scale_height;
+        scale_width = (scale_width * u64::from(max_height) + scale_height / 2) / scale_height;
     }
     let target_width = scale_width.max(2) as u32 & !1;
     let target_height = scale_height.max(2) as u32 & !1;
@@ -82,7 +80,8 @@ pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
         unsafe { ReleaseDC(0, screen) };
         return Err(io::Error::last_os_error());
     }
-    let bitmap = unsafe { CreateCompatibleBitmap(screen, target_width as i32, target_height as i32) };
+    let bitmap =
+        unsafe { CreateCompatibleBitmap(screen, target_width as i32, target_height as i32) };
     if bitmap == 0 {
         unsafe {
             DeleteDC(memory);

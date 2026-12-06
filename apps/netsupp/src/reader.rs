@@ -6,9 +6,10 @@
 //! loopback: the teacher sends a page number and lock flag, the page follows
 //! it, and the file itself never leaves `received/`.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const READER: &str = include_str!("../web/reader.html");
@@ -29,22 +30,25 @@ static SHARE: Mutex<Share> = Mutex::new(Share {
 
 static PORT: OnceLock<u16> = OnceLock::new();
 static OPENED: Mutex<bool> = Mutex::new(false);
+static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+const MAX_CONNECTIONS: usize = 16;
+const MAX_REQUEST_LINE: u64 = 8 * 1024;
 
 /// `page=3;lock=1;file=درس.pdf` — the small text a `pdf` command carries.
 fn parse(text: &str) -> Option<(String, u32, bool)> {
+    // `file=` is last and may itself contain `;`; a legal Windows file name
+    // can, and splitting every semicolon used to keep only the first part.
+    let (head, file) = text.split_once("file=")?;
     let mut page = None;
     let mut locked = None;
-    let mut file = None;
-    for part in text.split(';') {
+    for part in head.split(';') {
         if let Some(value) = part.strip_prefix("page=") {
             page = value.trim().parse::<u32>().ok();
         } else if let Some(value) = part.strip_prefix("lock=") {
             locked = Some(value.trim() == "1");
-        } else if let Some(value) = part.strip_prefix("file=") {
-            file = Some(value.trim().to_string());
         }
     }
-    let name = netsupp_classroom::files::safe_name(&file?)?;
+    let name = netsupp_classroom::files::safe_name(file.trim())?;
     if name.is_empty() {
         return None;
     }
@@ -84,10 +88,7 @@ pub fn apply(text: &str, received: &Path) -> (bool, String) {
     if let Some(port) = start(data_dir) {
         open_once(port);
     }
-    (
-        true,
-        format!("page={} locked={}", page, locked as u8),
-    )
+    (true, format!("page={} locked={}", page, locked as u8))
 }
 
 /// One loopback page for this run of the program.
@@ -101,8 +102,15 @@ fn start(data_dir: &Path) -> Option<u16> {
     let _ = std::fs::write(data_dir.join("reader.port"), port.to_string());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if CONNECTIONS.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+                continue;
+            }
             std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
                 let _ = serve(stream);
+                CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
             });
         }
     });
@@ -112,12 +120,27 @@ fn start(data_dir: &Path) -> Option<u16> {
 fn serve(mut stream: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
-    reader.read_line(&mut request)?;
+    // A client that never sends a newline must not grow this string without
+    // bound; the loopback page needs only a few dozen bytes.
+    reader
+        .by_ref()
+        .take(MAX_REQUEST_LINE)
+        .read_line(&mut request)?;
+    if !request.ends_with('\n') {
+        return Ok(());
+    }
     // The headers must be read before the answer is written, or the client can
     // see the response before it finished sending the request.
     loop {
         let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || line == "\r\n" || line == "\n" {
+        if reader
+            .by_ref()
+            .take(MAX_REQUEST_LINE)
+            .read_line(&mut line)?
+            == 0
+            || line == "\r\n"
+            || line == "\n"
+        {
             break;
         }
     }
@@ -132,13 +155,21 @@ fn serve(mut stream: TcpStream) -> std::io::Result<()> {
         "/" | "/index.html" => respond(&mut stream, "text/html; charset=utf-8", READER.as_bytes()),
         "/state.json" => {
             let body = state_json();
-            respond(&mut stream, "application/json; charset=utf-8", body.as_bytes())
+            respond(
+                &mut stream,
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         "/pdf" => match current_pdf() {
             Some(bytes) => respond(&mut stream, "application/pdf", &bytes),
             None => respond(&mut stream, "text/plain; charset=utf-8", b"no pdf"),
         },
-        _ => respond(&mut stream, "text/plain; charset=utf-8", "not here".as_bytes()),
+        _ => respond(
+            &mut stream,
+            "text/plain; charset=utf-8",
+            "not here".as_bytes(),
+        ),
     }
 }
 
@@ -236,6 +267,12 @@ mod tests {
     fn a_page_below_one_starts_at_one() {
         let (_, page, _) = parse("page=0;lock=1;file=a.pdf").expect("parsed");
         assert_eq!(page, 1);
+    }
+
+    #[test]
+    fn a_file_name_may_contain_a_semicolon() {
+        let (name, _, _) = parse("page=2;lock=1;file=تمرین; ۳.pdf").expect("parsed");
+        assert_eq!(name, "تمرین; ۳.pdf");
     }
 
     #[test]

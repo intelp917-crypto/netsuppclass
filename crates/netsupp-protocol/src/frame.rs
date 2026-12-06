@@ -9,7 +9,7 @@ use thiserror::Error;
 pub const MAGIC: [u8; 4] = *b"NS2\0";
 
 /// The version this build writes and the newest version it reads.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 
 pub const HEADER_LEN: usize = 10;
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -26,7 +26,7 @@ pub enum ProtocolError {
     Truncated,
     #[error("the frame does not start with the NetSupp magic")]
     Magic,
-    #[error("frame version {0} is not supported; this build speaks version 4")]
+    #[error("frame version {0} is not supported; this build speaks version 5")]
     Version(u16),
     #[error("the frame body of {0} bytes is over the {MAX_BODY}-byte limit")]
     TooLarge(usize),
@@ -64,7 +64,7 @@ impl Frame {
             return Err(ProtocolError::Magic);
         }
         let version = u16::from_be_bytes([input[4], input[5]]);
-        if version == 0 || version > VERSION {
+        if version != VERSION {
             return Err(ProtocolError::Version(version));
         }
         let length = u32::from_be_bytes([input[6], input[7], input[8], input[9]]) as usize;
@@ -129,8 +129,18 @@ mod tests {
     }
 
     #[test]
+    fn an_older_version_is_refused_instead_of_being_guessed_at() {
+        let mut bytes = Frame::new(Vec::new()).expect("an empty body").encode();
+        bytes[4..6].copy_from_slice(&(VERSION - 1).to_be_bytes());
+        assert_eq!(
+            Frame::decode(&bytes),
+            Err(ProtocolError::Version(VERSION - 1))
+        );
+    }
+
+    #[test]
     fn a_truncated_frame_is_refused() {
-        assert_eq!(Frame::decode(&[b'N', b'S']), Err(ProtocolError::Truncated));
+        assert_eq!(Frame::decode(b"NS"), Err(ProtocolError::Truncated));
 
         let bytes = Frame::new(b"four".to_vec()).expect("a small body").encode();
         assert_eq!(

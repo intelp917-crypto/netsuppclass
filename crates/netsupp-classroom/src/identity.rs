@@ -15,15 +15,23 @@ pub const SEED_FILE: &str = "identity.dpapi";
 
 pub fn load_or_create(data_dir: &Path) -> anyhow::Result<Identity> {
     let path = data_dir.join(SEED_FILE);
-    if let Ok(sealed) = std::fs::read(&path) {
-        if let Ok(plain) = dpapi::unprotect(&sealed) {
-            if let Ok(seed) = <[u8; 32]>::try_from(plain.as_slice()) {
-                return Ok(Identity::from_seed(&seed));
-            }
+    match std::fs::read(&path) {
+        Ok(sealed) => {
+            let plain = dpapi::unprotect(&sealed)
+                .context("the identity file exists but this computer cannot open it")?;
+            let seed = <[u8; 32]>::try_from(plain.as_slice())
+                .context("the identity file does not hold a 32-byte seed")?;
+            return Ok(Identity::from_seed(&seed));
         }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("the identity file could not be read"),
     }
     let identity = Identity::generate().context("the system random generator")?;
     let sealed = dpapi::protect(&identity.seed())?;
-    std::fs::write(&path, sealed).with_context(|| format!("could not write {}", path.display()))?;
+    let temporary = data_dir.join(format!("{SEED_FILE}.tmp-{}", std::process::id()));
+    std::fs::write(&temporary, sealed)
+        .with_context(|| format!("could not write {}", temporary.display()))?;
+    std::fs::rename(&temporary, &path)
+        .with_context(|| format!("could not publish {}", path.display()))?;
     Ok(identity)
 }

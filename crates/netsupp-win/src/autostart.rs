@@ -82,7 +82,15 @@ pub fn disable(machine: bool) -> io::Result<()> {
     };
 
     let mut handle = 0;
-    let status = unsafe { RegOpenKeyExW(root(machine), wide(RUN_KEY).as_ptr(), 0, KEY_SET_VALUE, &mut handle) };
+    let status = unsafe {
+        RegOpenKeyExW(
+            root(machine),
+            wide(RUN_KEY).as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut handle,
+        )
+    };
     if status == ERROR_FILE_NOT_FOUND {
         return Ok(());
     }

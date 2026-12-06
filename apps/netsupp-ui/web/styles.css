@@ -1171,6 +1171,11 @@ textarea {
   box-shadow: var(--focus-ring);
 }
 
+.approve-device {
+  color: var(--color-positive);
+  border-color: color-mix(in srgb, var(--color-positive) 40%, var(--card-border));
+}
+
 .device-feed {
   display: flex;
   flex-direction: column;

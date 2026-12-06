@@ -8,4 +8,5 @@ description = "Who is in the room: the announcement packet and the peer table"
 
 [dependencies]
 netsupp-core.workspace = true
+netsupp-crypto.workspace = true
 thiserror.workspace = true

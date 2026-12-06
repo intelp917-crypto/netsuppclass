@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -36,6 +36,9 @@ pub struct DeviceRecord {
     pub name: String,
     pub role: String,
     pub authorized: bool,
+    /// Hex Ed25519 key pinned on the first signed hello. Empty on a record
+    /// written by an older build; the signed hello fills it on first contact.
+    pub public_key: String,
     pub last_seen_ms: i64,
 }
 
@@ -44,6 +47,7 @@ pub trait Devices: Send + Sync {
     fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>, StoreError>;
     fn devices(&self) -> Result<Vec<DeviceRecord>, StoreError>;
     fn touch(&self, device_id: &str, unix_ms: i64) -> Result<(), StoreError>;
+    fn set_authorized(&self, device_id: &str, authorized: bool) -> Result<(), StoreError>;
 }
 
 /// One time a student was in the class: opened when the console accepts the
@@ -97,6 +101,9 @@ pub trait Attendance: Send + Sync {
         since_ms: i64,
     ) -> Result<Vec<SessionRecord>, StoreError>;
     fn sessions_all(&self, since_ms: i64) -> Result<Vec<SessionRecord>, StoreError>;
+    /// Close sessions a killed console left open. They are counted up to the
+    /// next start instead of looking like an endless class.
+    fn close_open_sessions(&self, left_ms: i64) -> Result<usize, StoreError>;
 }
 
 /// A store that lives only as long as the process. It is what the tests of
@@ -150,6 +157,7 @@ impl SqliteStore {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "wal")?;
         connection.pragma_update(None, "synchronous", "normal")?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS kv (
                 key TEXT PRIMARY KEY,
@@ -160,6 +168,7 @@ impl SqliteStore {
                 name TEXT NOT NULL,
                 role TEXT NOT NULL,
                 authorized INTEGER NOT NULL,
+                public_key TEXT NOT NULL DEFAULT '',
                 last_seen_ms INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS sessions (
@@ -186,10 +195,21 @@ impl SqliteStore {
              );",
         )?;
         // The schema version is checked, so a newer file is refused instead
-        // of being read with the wrong shape.
+        // of being read with the wrong shape. Version 4 adds the pinned key.
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(rusqlite::Error::InvalidQuery.into());
+        }
+        let has_key: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('devices') WHERE name = 'public_key'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_key == 0 {
+            connection.execute(
+                "ALTER TABLE devices ADD COLUMN public_key TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self {
@@ -239,18 +259,20 @@ impl Devices for SqliteStore {
     fn upsert_device(&self, record: &DeviceRecord) -> Result<(), StoreError> {
         let connection = self.connection(&record.device_id)?;
         connection.execute(
-            "INSERT INTO devices (device_id, name, role, authorized, last_seen_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO devices (device_id, name, role, authorized, public_key, last_seen_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(device_id) DO UPDATE SET
                 name = excluded.name,
                 role = excluded.role,
                 authorized = excluded.authorized,
+                public_key = CASE WHEN excluded.public_key = '' THEN devices.public_key ELSE excluded.public_key END,
                 last_seen_ms = excluded.last_seen_ms",
             (
                 &record.device_id,
                 &record.name,
                 &record.role,
                 i64::from(record.authorized),
+                &record.public_key,
                 record.last_seen_ms,
             ),
         )?;
@@ -260,7 +282,7 @@ impl Devices for SqliteStore {
     fn device(&self, device_id: &str) -> Result<Option<DeviceRecord>, StoreError> {
         let connection = self.connection(device_id)?;
         let mut statement = connection.prepare(
-            "SELECT device_id, name, role, authorized, last_seen_ms
+            "SELECT device_id, name, role, authorized, public_key, last_seen_ms
              FROM devices WHERE device_id = ?1",
         )?;
         let mut rows = statement.query([device_id])?;
@@ -270,7 +292,8 @@ impl Devices for SqliteStore {
                 name: row.get(1)?,
                 role: row.get(2)?,
                 authorized: row.get::<_, i64>(3)? != 0,
-                last_seen_ms: row.get(4)?,
+                public_key: row.get(4)?,
+                last_seen_ms: row.get(5)?,
             })),
             None => Ok(None),
         }
@@ -279,7 +302,7 @@ impl Devices for SqliteStore {
     fn devices(&self) -> Result<Vec<DeviceRecord>, StoreError> {
         let connection = self.connection("devices")?;
         let mut statement = connection.prepare(
-            "SELECT device_id, name, role, authorized, last_seen_ms
+            "SELECT device_id, name, role, authorized, public_key, last_seen_ms
              FROM devices ORDER BY name, device_id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -288,7 +311,8 @@ impl Devices for SqliteStore {
                 name: row.get(1)?,
                 role: row.get(2)?,
                 authorized: row.get::<_, i64>(3)? != 0,
-                last_seen_ms: row.get(4)?,
+                public_key: row.get(4)?,
+                last_seen_ms: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -299,6 +323,15 @@ impl Devices for SqliteStore {
         connection.execute(
             "UPDATE devices SET last_seen_ms = ?2 WHERE device_id = ?1",
             (device_id, unix_ms),
+        )?;
+        Ok(())
+    }
+
+    fn set_authorized(&self, device_id: &str, authorized: bool) -> Result<(), StoreError> {
+        let connection = self.connection(device_id)?;
+        connection.execute(
+            "UPDATE devices SET authorized = ?2 WHERE device_id = ?1",
+            (device_id, i64::from(authorized)),
         )?;
         Ok(())
     }
@@ -410,6 +443,14 @@ impl Attendance for SqliteStore {
         let rows = statement.query_map([since_ms], row_from_session)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+
+    fn close_open_sessions(&self, left_ms: i64) -> Result<usize, StoreError> {
+        let connection = self.connection("sessions")?;
+        Ok(connection.execute(
+            "UPDATE sessions SET left_ms = ?1 WHERE left_ms IS NULL",
+            [left_ms],
+        )?)
+    }
 }
 
 fn row_from_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
@@ -443,6 +484,7 @@ mod tests {
             name: "کلاس ۱۰۲".to_string(),
             role: "student".to_string(),
             authorized,
+            public_key: "".to_string(),
             last_seen_ms: 1,
         }
     }
@@ -506,7 +548,10 @@ mod tests {
         newer.battery_percent = Some(79);
         newer.updated_ms = 9;
         store.upsert_info(&newer).expect("an update");
-        let loaded = store.info("ab").expect("a readable file").expect("an inventory");
+        let loaded = store
+            .info("ab")
+            .expect("a readable file")
+            .expect("an inventory");
         assert_eq!(loaded.battery_percent, Some(79));
         assert_eq!(loaded.updated_ms, 9);
         assert_eq!(loaded.room, "آزمایشگاه ۳");

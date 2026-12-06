@@ -1,4 +1,4 @@
-# Architecture — NetSupp 2.0
+# Architecture — NetSupp 2.5
 
 ## Layers
 
@@ -6,7 +6,6 @@
 apps/netsupp ──────────────── the one program (teacher console, student agent)
    │
    ├── netsupp-discovery ───── who is in the room (announcement, peer table)
-   ├── netsupp-net ────────── one connection and its state
    ├── netsupp-store ──────── what the program remembers (settings, database)
    ├── netsupp-audit ──────── what happened, in a chain nobody can edit
    ├── netsupp-crypto ─────── the identity of one computer
@@ -21,7 +20,7 @@ apps/netsupp-ui ──────────── the window: Tauri 2 over ap
 ```
 
 `core` depends on nothing in this workspace. `protocol` depends only on `core`.
-`crypto`, `discovery`, `net`, `store` and `audit` depend on `core` (and
+`crypto`, `discovery`, `store` and `audit` depend on `core` (and
 `protocol` where they speak on the wire). `win` depends on nothing but the
 Windows SDK. The program depends on all of them; nothing depends on the
 program.

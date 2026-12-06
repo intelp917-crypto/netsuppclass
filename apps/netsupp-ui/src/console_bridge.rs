@@ -92,6 +92,7 @@ pub struct DeviceView {
     id: String,
     name: String,
     online: bool,
+    authorized: bool,
     last_seen_ms: i64,
     width: u16,
     height: u16,
@@ -155,8 +156,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
             let (width, height, jpeg) = match device.thumbnail {
                 Some(picture) => {
                     use base64::Engine;
-                    let encoded =
-                        base64::engine::general_purpose::STANDARD.encode(picture.data);
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(picture.data);
                     (
                         picture.width,
                         picture.height,
@@ -170,6 +170,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
                 id: device.id,
                 name: device.name,
                 online: device.online,
+                authorized: device.authorized,
                 last_seen_ms: device.last_seen_ms,
                 width,
                 height,
@@ -226,7 +227,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
         .collect();
     // A device that came online after the share started is caught up here, on
     // the same poll that draws the wall; the share lasts until it is stopped.
-    crate::broadcast::catch_up(&handle);
+    crate::broadcast::catch_up(handle);
     let screen = netsupp_classroom::screen::stats();
     Ok(ConsoleView {
         devices,
@@ -253,6 +254,17 @@ pub fn device_command(device: String, kind: String, text: Option<String>) -> Res
     with_console(|handle| {
         handle
             .send_command(&device, &kind, text.as_deref().unwrap_or(""))
+            .map_err(|err| err.to_string())
+    })
+}
+
+/// The teacher's one click that lets a new computer into the class. It is a
+/// deliberate action on the card, separate from the automatic discovery.
+#[tauri::command]
+pub fn approve_device(device: String) -> Result<(), String> {
+    with_console(|handle| {
+        handle
+            .approve_device(&device)
             .map_err(|err| err.to_string())
     })
 }
@@ -399,6 +411,14 @@ pub(crate) fn shutdown() {
     let Some(handle) = held.as_ref() else {
         return;
     };
+    // A lock that outlives the class would hide a student's desktop after
+    // the teacher closed the window. Send the explicit unlock first; the
+    // connection also closes right after this, which is a second signal.
+    let _ = handle.send_all(netsupp_protocol::Message::Command {
+        id: 0,
+        kind: "unlock".to_string(),
+        text: String::new(),
+    });
     let _ = netsupp_classroom::screen::stop(handle);
     let _ = crate::broadcast::stop(handle);
 }

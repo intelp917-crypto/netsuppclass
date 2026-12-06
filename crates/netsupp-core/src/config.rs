@@ -65,6 +65,9 @@ pub struct Settings {
     /// True once a student was accepted into a class, so it reconnects
     /// without the code on the next start.
     pub enrolled: bool,
+    /// The teacher's key this student pinned on first contact. A different
+    /// key is refused instead of silently becoming a new teacher.
+    pub teacher_public_key: Option<String>,
     pub discovery_port: u16,
     pub control_port: u16,
     pub http_port: u16,
@@ -83,6 +86,7 @@ impl Default for Settings {
             data_dir: default_data_dir(),
             role: None,
             enrolled: false,
+            teacher_public_key: None,
             discovery_port: DEFAULT_DISCOVERY_PORT,
             control_port: DEFAULT_CONTROL_PORT,
             http_port: DEFAULT_HTTP_PORT,
@@ -121,7 +125,33 @@ impl Settings {
             std::fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(path, text)?;
+        // A crash must leave either the old file or the new one, never a
+        // half-written JSON document that the next start reads as defaults.
+        let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&temporary, text)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&temporary)?;
+        file.sync_all()?;
+        drop(file);
+        if let Err(err) = std::fs::rename(&temporary, path) {
+            // Windows does not replace an existing file with rename. Removing
+            // the old file after the new one is complete keeps the normal
+            // crash window to "old or new", and this fallback only runs for
+            // that platform rule.
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+            ) && path.exists()
+            {
+                std::fs::remove_file(path)?;
+                std::fs::rename(&temporary, path)?;
+            } else {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(SettingsError::Io(err));
+            }
+        }
         Ok(())
     }
 

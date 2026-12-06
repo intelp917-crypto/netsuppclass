@@ -65,10 +65,19 @@ pub fn csv(reports: &[DeviceReport]) -> String {
 }
 
 fn field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", text.replace('"', "\"\""))
+    // Excel treats a cell that starts with one of these as a formula. The
+    // name comes from the network, so a quoted comma is not enough: prefix a
+    // literal apostrophe and quote the field.
+    let dangerous = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let needs_quotes = dangerous || text.contains([',', '"', '\n', '\r']);
+    let mut escaped = text.replace('"', "\"\"");
+    if dangerous {
+        escaped.insert(0, '\'');
+    }
+    if needs_quotes {
+        format!("\"{escaped}\"")
     } else {
-        text.to_string()
+        escaped
     }
 }
 
@@ -133,5 +142,17 @@ mod tests {
         assert!(text.contains("\"کلاس, ۱۰۲\",1,3"));
         assert!(text.contains("\"نام \"\"دوم\"\"\",2,4"));
         assert_eq!(text.lines().count(), 3);
+    }
+
+    #[test]
+    fn a_formula_name_cannot_start_a_spreadsheet_formula() {
+        let reports = vec![DeviceReport {
+            device_id: "aa".to_string(),
+            name: "=HYPERLINK(\"http://evil\")".to_string(),
+            sessions: 1,
+            minutes: 1,
+        }];
+        let text = csv(&reports);
+        assert!(text.contains("\"'=HYPERLINK(\"\"http://evil\"\")\""));
     }
 }

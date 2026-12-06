@@ -11,6 +11,7 @@ use crate::frame::{Frame, ProtocolError, VERSION};
 
 const KIND_PING: u8 = 1;
 const KIND_PONG: u8 = 2;
+const KIND_CHALLENGE: u8 = 3;
 const KIND_HELLO: u8 = 10;
 const KIND_WELCOME: u8 = 11;
 const KIND_HEALTH: u8 = 12;
@@ -43,6 +44,8 @@ pub const MAX_HASH: usize = 64;
 pub const MAX_KIND: usize = 32;
 pub const MAX_TEXT: usize = 255;
 pub const MAX_DETAIL: usize = 255;
+pub const MAX_PUBLIC_KEY: usize = 32;
+pub const MAX_SIGNATURE: usize = 64;
 
 /// A lesson's title and body. The body gets two length bytes, so a lesson
 /// can hold a few paragraphs instead of one line.
@@ -72,12 +75,19 @@ pub enum Message {
     Pong {
         nonce: u64,
     },
+    /// The console's one-time nonce. A hello is signed over this nonce, so a
+    /// recorded hello cannot be replayed on another connection.
+    Challenge {
+        nonce: [u8; 32],
+    },
     /// A student asks to join a class. Nothing is typed by hand: the agent
     /// announces itself and the teacher's console takes it in.
     Hello {
         version: u16,
         device: DeviceId,
         name: String,
+        public_key: [u8; 32],
+        signature: [u8; 64],
     },
     /// The teacher's answer to one hello.
     Welcome {
@@ -201,15 +211,23 @@ impl Message {
                 out.push(KIND_PONG);
                 out.extend_from_slice(&nonce.to_be_bytes());
             }
+            Message::Challenge { nonce } => {
+                out.push(KIND_CHALLENGE);
+                out.extend_from_slice(nonce);
+            }
             Message::Hello {
                 version,
                 device,
                 name,
+                public_key,
+                signature,
             } => {
                 out.push(KIND_HELLO);
                 out.extend_from_slice(&version.to_be_bytes());
                 out.extend_from_slice(device.as_bytes());
                 put_str(&mut out, name);
+                out.extend_from_slice(public_key);
+                out.extend_from_slice(signature);
             }
             Message::Welcome { accepted, reason } => {
                 out.push(KIND_WELCOME);
@@ -358,9 +376,16 @@ impl Message {
             KIND_PONG => Message::Pong {
                 nonce: number(rest, &mut at)?,
             },
+            KIND_CHALLENGE => {
+                let mut nonce = [0u8; 32];
+                for slot in &mut nonce {
+                    *slot = byte(rest, &mut at)?;
+                }
+                Message::Challenge { nonce }
+            }
             KIND_HELLO => {
                 let version = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
-                if version > VERSION {
+                if version != VERSION {
                     return Err(ProtocolError::Version(version));
                 }
                 let mut device = [0u8; DeviceId::BYTES];
@@ -368,10 +393,20 @@ impl Message {
                     *slot = byte(rest, &mut at)?;
                 }
                 let name = string(rest, &mut at, MAX_NAME)?;
+                let mut public_key = [0u8; 32];
+                for slot in &mut public_key {
+                    *slot = byte(rest, &mut at)?;
+                }
+                let mut signature = [0u8; 64];
+                for slot in &mut signature {
+                    *slot = byte(rest, &mut at)?;
+                }
                 Message::Hello {
                     version,
                     device: DeviceId::from_bytes(device),
                     name,
+                    public_key,
+                    signature,
                 }
             }
             KIND_WELCOME => {
@@ -537,12 +572,90 @@ impl Message {
     }
 
     pub fn to_frame(&self) -> Result<Frame, ProtocolError> {
+        self.validate()?;
         Frame::new(self.encode())
     }
 
     pub fn from_frame(frame: &Frame) -> Result<Self, ProtocolError> {
         Self::decode(&frame.body)
     }
+}
+
+impl Message {
+    /// Reject a message whose strings cannot be represented by their one-byte
+    /// length prefix. Encoding must never silently truncate a teacher's text.
+    fn validate(&self) -> Result<(), ProtocolError> {
+        let fits = |text: &str, max: usize| {
+            if text.len() > max {
+                Err(ProtocolError::Message("a text field is over its limit"))
+            } else {
+                Ok(())
+            }
+        };
+        match self {
+            Message::Hello { name, .. } => fits(name, MAX_NAME),
+            Message::Welcome { reason, .. } => fits(reason, MAX_REASON),
+            Message::Health { user, .. } => fits(user, MAX_NAME),
+            Message::Command { kind, text, .. } => {
+                fits(kind, MAX_KIND)?;
+                fits(text, MAX_TEXT)
+            }
+            Message::CommandResult { detail, .. }
+            | Message::FileResult { detail, .. }
+            | Message::LessonResult { detail, .. }
+            | Message::AssignmentResult { detail, .. } => fits(detail, MAX_DETAIL),
+            Message::FileOffer { name, sha256, .. } => {
+                fits(name, MAX_FILE_NAME)?;
+                fits(sha256, MAX_HASH)
+            }
+            Message::AskHelp { text } => fits(text, MAX_TEXT),
+            Message::Lesson { title, text, .. } => {
+                fits(title, MAX_LESSON_TITLE)?;
+                fits(text, MAX_LESSON_TEXT)
+            }
+            Message::Assignment { title, text, .. } => {
+                fits(title, MAX_ASSIGNMENT_TITLE)?;
+                fits(text, MAX_ASSIGNMENT_TEXT)
+            }
+            Message::Inventory {
+                hostname,
+                os,
+                ip,
+                user,
+                room,
+                wifi_ssid,
+                ..
+            } => {
+                fits(hostname, MAX_INVENTORY_HOSTNAME)?;
+                fits(os, MAX_INVENTORY_OS)?;
+                fits(ip, MAX_INVENTORY_IP)?;
+                fits(user, MAX_INVENTORY_USER)?;
+                fits(room, MAX_INVENTORY_ROOM)?;
+                fits(wifi_ssid.as_deref().unwrap_or(""), MAX_INVENTORY_SSID)
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The exact bytes a student signs for one hello. The nonce makes the
+/// signature valid for one connection only; the key and device id bind it to
+/// one computer.
+pub fn hello_payload(
+    nonce: &[u8; 32],
+    version: u16,
+    device: &DeviceId,
+    name: &str,
+    public_key: &[u8; 32],
+) -> Vec<u8> {
+    let mut out = b"NetSupp hello v5\0".to_vec();
+    out.extend_from_slice(nonce);
+    out.extend_from_slice(&version.to_be_bytes());
+    out.extend_from_slice(device.as_bytes());
+    out.extend_from_slice(public_key);
+    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+    out.extend_from_slice(name.as_bytes());
+    out
 }
 
 fn put_str(out: &mut Vec<u8>, text: &str) {
@@ -602,191 +715,4 @@ fn string(input: &[u8], at: &mut usize, max: usize) -> Result<String, ProtocolEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn device() -> DeviceId {
-        DeviceId::from_bytes([4u8; 16])
-    }
-
-    fn hello() -> Message {
-        Message::Hello {
-            version: VERSION,
-            device: device(),
-            name: "کلاس ۱۰۲".to_string(),
-        }
-    }
-
-    fn round_trip(message: Message) {
-        let frame = message.to_frame().expect("a small message");
-        let (decoded, _) = Frame::decode(&frame.encode()).expect("our own frame");
-        assert_eq!(Message::from_frame(&decoded), Ok(message));
-    }
-
-    #[test]
-    fn every_message_round_trips() {
-        round_trip(Message::Ping { nonce: 1 });
-        round_trip(Message::Pong { nonce: 2 });
-        round_trip(hello());
-        round_trip(Message::Welcome {
-            accepted: true,
-            reason: String::new(),
-        });
-        round_trip(Message::Health {
-            uptime_secs: 9,
-            user: "دانش‌آموز".to_string(),
-        });
-        round_trip(Message::Thumbnail {
-            width: 640,
-            height: 360,
-            data: vec![0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9],
-        });
-        round_trip(Message::Command {
-            id: 7,
-            kind: "info".to_string(),
-            text: String::new(),
-        });
-        round_trip(Message::CommandResult {
-            id: 7,
-            ok: true,
-            detail: "uptime=3".to_string(),
-        });
-        round_trip(Message::FileOffer {
-            id: 8,
-            name: "درس.pdf".to_string(),
-            size: 9,
-            sha256: "a".repeat(64),
-        });
-        round_trip(Message::FileChunk {
-            id: 8,
-            offset: 0,
-            data: vec![7; MAX_CHUNK],
-        });
-        round_trip(Message::FileDone { id: 8 });
-        round_trip(Message::FileResult {
-            id: 8,
-            ok: false,
-            detail: "the hash does not match".to_string(),
-        });
-        round_trip(Message::AskHelp {
-            text: "پرینتر کار نمی‌کند".to_string(),
-        });
-        round_trip(Message::Lesson {
-            id: 9,
-            title: "تمرین ۳".to_string(),
-            text: "این جمله‌ها از یک درس طولانی‌اند. ".repeat(8),
-        });
-        round_trip(Message::LessonResult {
-            id: 9,
-            ok: true,
-            detail: "lessons/9-تمرین ۳.txt".to_string(),
-        });
-        round_trip(Message::Assignment {
-            id: 10,
-            title: "تکلیف ۴".to_string(),
-            text: "این تکلیف تا پایان هفته فرصت دارد. ".repeat(10),
-            due_ms: 1_796_000_000_000,
-        });
-        round_trip(Message::AssignmentResult {
-            id: 10,
-            ok: false,
-            detail: "assignments/10-تکلیف ۴.txt (late)".to_string(),
-        });
-    }
-
-    #[test]
-    fn a_lesson_over_its_limits_is_refused() {
-        let title = Message::Lesson {
-            id: 1,
-            title: "x".repeat(MAX_LESSON_TITLE + 1),
-            text: String::new(),
-        }
-        .encode();
-        assert_eq!(
-            Message::decode(&title),
-            Err(ProtocolError::Message("a text field is over its limit"))
-        );
-
-        let text = Message::Lesson {
-            id: 1,
-            title: "درس".to_string(),
-            text: "y".repeat(MAX_LESSON_TEXT + 1),
-        }
-        .encode();
-        assert_eq!(
-            Message::decode(&text),
-            Err(ProtocolError::Message("a text field is over its limit"))
-        );
-    }
-
-    #[test]
-    fn a_chunk_over_the_limit_is_refused() {
-        let large = vec![0u8; MAX_CHUNK + 1];
-        let mut bytes = vec![KIND_FILE_CHUNK];
-        bytes.extend_from_slice(&1u64.to_be_bytes());
-        bytes.extend_from_slice(&0u64.to_be_bytes());
-        bytes.extend_from_slice(&(large.len() as u16).to_be_bytes());
-        bytes.extend_from_slice(&large);
-        assert_eq!(
-            Message::decode(&bytes),
-            Err(ProtocolError::Message("the file chunk is over its limit"))
-        );
-    }
-
-    #[test]
-    fn an_empty_thumbnail_is_refused() {
-        let empty = Message::Thumbnail { width: 0, height: 0, data: Vec::new() };
-        assert_eq!(
-            Message::decode(&empty.encode()),
-            Err(ProtocolError::Message("the thumbnail size is out of range"))
-        );
-
-        let no_picture = Message::Thumbnail { width: 640, height: 360, data: Vec::new() };
-        assert_eq!(
-            Message::decode(&no_picture.encode()),
-            Err(ProtocolError::Message("the thumbnail is over its limit"))
-        );
-    }
-    #[test]
-    fn an_empty_body_is_refused() {
-        assert_eq!(
-            Message::decode(&[]),
-            Err(ProtocolError::Message("a message has no kind byte"))
-        );
-    }
-
-    #[test]
-    fn an_unknown_kind_is_refused() {
-        assert_eq!(
-            Message::decode(&[99]),
-            Err(ProtocolError::Message("the message kind is unknown"))
-        );
-    }
-
-    #[test]
-    fn a_newer_hello_version_is_refused() {
-        let newer = VERSION + 1;
-        let body = vec![KIND_HELLO, (newer >> 8) as u8, (newer & 0xff) as u8];
-        assert_eq!(
-            Message::decode(&body),
-            Err(ProtocolError::Version(VERSION + 1)),
-            "the version is refused before the rest of the fields are read"
-        );
-    }
-
-    #[test]
-    fn a_truncated_message_is_refused() {
-        let body = vec![KIND_HELLO, 0];
-        assert!(Message::decode(&body).is_err());
-    }
-
-    #[test]
-    fn extra_bytes_are_refused() {
-        let mut body = hello().encode();
-        body.push(0);
-        assert_eq!(
-            Message::decode(&body),
-            Err(ProtocolError::Message("the message carries extra bytes"))
-        );
-    }
-}
+mod tests;

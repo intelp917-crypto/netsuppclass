@@ -97,8 +97,17 @@ for _ in $(seq 1 100); do
     sleep 0.05
 done
 agent_pid=$(cat "$DIR/agent/netsupp.pid" 2>/dev/null || true)
+# A first-seen computer waits at the door. The script makes the same decision
+# the teacher makes on the card, so the rest of the run exercises an approved
+# student instead of the old open door.
+wait_for "$DIR/console/console.log" "waiting for approval"
+"$BIN" --data-dir "$DIR/console" approve >"$DIR/approve.out" 2>&1 || {
+    echo "e2e: FAILED: the waiting device was not approved" >&2
+    cat "$DIR/approve.out" >&2 || true
+    exit 1
+}
 wait_for "$DIR/agent/agent.log" "joined the class"
-wait_for "$DIR/console/console.log" "device enrolled"
+wait_for "$DIR/console/console.log" "device reconnected"
 if [ -n "$LAN_IP" ]; then
     # The student's own copy on loopback is not the measurement: this waits for
     # a copy that arrived from an address, and names it.

@@ -9,8 +9,8 @@
 //! A capture that fails (the lock screen, a driver reset) is retried instead
 //! of ending the share. An empty frame (zero width) is the end of the share.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use netsupp_protocol::Message;
@@ -40,6 +40,12 @@ pub struct Stats {
 }
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// Every start gets a new number, so a thread from the previous share cannot
+/// keep sending after a stop/start pair.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+/// Frames and the end-of-share frame go through this lock, so the empty frame
+/// is the last thing a student receives from this share.
+static SEND_LOCK: Mutex<()> = Mutex::new(());
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICES: AtomicU64 = AtomicU64::new(0);
 /// Bytes of the last encoded picture, for the log.
@@ -62,9 +68,8 @@ pub fn stats() -> Stats {
 /// Start sharing this computer's screen. A second call is the same share, not
 /// a second thread, and the counters start again.
 pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Ok(());
-    }
+    let epoch = EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    RUNNING.store(true, Ordering::SeqCst);
     FRAMES.store(0, Ordering::Relaxed);
     DEVICES.store(0, Ordering::Relaxed);
     LAST_BYTES.store(0, Ordering::Relaxed);
@@ -75,9 +80,11 @@ pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
     let data_dir = handle.data_dir().to_path_buf();
     let spawned = std::thread::Builder::new()
         .name("netsupp-screen".to_string())
-        .spawn(move || run(senders, data_dir));
+        .spawn(move || run(senders, data_dir, epoch));
     if spawned.is_err() {
-        RUNNING.store(false, Ordering::Release);
+        if EPOCH.load(Ordering::Acquire) == epoch {
+            RUNNING.store(false, Ordering::Release);
+        }
         return Err("the screen share thread could not start".to_string());
     }
     Ok(())
@@ -88,6 +95,7 @@ fn run(
         Mutex<std::collections::HashMap<String, std::sync::mpsc::Sender<Message>>>,
     >,
     data_dir: std::path::PathBuf,
+    epoch: u64,
 ) {
     let mut failures = 0u32;
     let mut skipped = 0u64;
@@ -97,7 +105,7 @@ fn run(
     // the share is on, not for the size of the log.
     let mut last_log: Option<Instant> = None;
     loop {
-        if !RUNNING.load(Ordering::Acquire) {
+        if EPOCH.load(Ordering::Acquire) != epoch || !RUNNING.load(Ordering::Acquire) {
             break;
         }
         let frame = match netsupp_win::screen::grab_fit(WIDTH, HEIGHT) {
@@ -113,8 +121,13 @@ fn run(
                     log_line(&data_dir, &format!("the screen cannot be read yet: {err}"));
                 }
                 if failures >= GIVE_UP_AFTER {
-                    log_line(&data_dir, "the screen share stopped: no screen could be read");
-                    RUNNING.store(false, Ordering::Release);
+                    log_line(
+                        &data_dir,
+                        "the screen share stopped: no screen could be read",
+                    );
+                    if EPOCH.load(Ordering::Acquire) == epoch {
+                        RUNNING.store(false, Ordering::Release);
+                    }
                     break;
                 }
                 std::thread::sleep(FRAME_EVERY);
@@ -142,24 +155,27 @@ fn run(
                 Ok(made) => encoder = Some(made),
                 Err(err) => {
                     log_line(&data_dir, &format!("the screen share cannot start: {err}"));
-                    RUNNING.store(false, Ordering::Release);
+                    if EPOCH.load(Ordering::Acquire) == epoch {
+                        RUNNING.store(false, Ordering::Release);
+                    }
                     break;
                 }
             }
         }
         let data = match encoder.as_mut() {
-            Some(encoder) => match encoder.encode(
-                frame.width as usize,
-                frame.height as usize,
-                &frame.rgb,
-            ) {
-                Ok(data) => data,
-                Err(err) => {
-                    log_line(&data_dir, &format!("the screen picture could not be encoded: {err}"));
-                    std::thread::sleep(FRAME_EVERY);
-                    continue;
+            Some(encoder) => {
+                match encoder.encode(frame.width as usize, frame.height as usize, &frame.rgb) {
+                    Ok(data) => data,
+                    Err(err) => {
+                        log_line(
+                            &data_dir,
+                            &format!("the screen picture could not be encoded: {err}"),
+                        );
+                        std::thread::sleep(FRAME_EVERY);
+                        continue;
+                    }
                 }
-            },
+            }
             None => continue,
         };
         let encoded_size = data.len();
@@ -172,6 +188,12 @@ fn run(
             data,
         };
         seq = seq.wrapping_add(1);
+        let _send = SEND_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if EPOCH.load(Ordering::Acquire) != epoch || !RUNNING.load(Ordering::Acquire) {
+            break;
+        }
         let sent_devices = match senders.lock() {
             Ok(table) => {
                 let mut sent = 0u64;
@@ -186,7 +208,8 @@ fn run(
         };
         DEVICES.store(sent_devices, Ordering::Relaxed);
         FRAMES.fetch_add(1, Ordering::Relaxed);
-        if last_log.map_or(true, |at| at.elapsed() >= LOG_EVERY) {
+        drop(_send);
+        if last_log.is_none_or(|at| at.elapsed() >= LOG_EVERY) {
             last_log = Some(Instant::now());
             log_line(
                 &data_dir,
@@ -198,11 +221,17 @@ fn run(
         }
         std::thread::sleep(FRAME_EVERY);
     }
-    RUNNING.store(false, Ordering::Release);
+    if EPOCH.load(Ordering::Acquire) == epoch {
+        RUNNING.store(false, Ordering::Release);
+    }
 }
 
 /// End the share and close every viewer with an empty frame.
 pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
+    // Invalidate the running share first, then take the send lock. A frame
+    // already inside the lock finishes; every later frame sees the new epoch
+    // and exits. The empty frame is sent after that lock, so it is last.
+    EPOCH.fetch_add(1, Ordering::SeqCst);
     let was_running = RUNNING.swap(false, Ordering::SeqCst);
     if let Ok(mut last) = LAST.lock() {
         *last = None;
@@ -210,6 +239,9 @@ pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
     if !was_running {
         return Ok(0);
     }
+    let _send = SEND_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let told = handle.send_all(Message::Screen {
         width: 0,
         height: 0,
@@ -229,7 +261,7 @@ pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sharing, stats, FRAME_EVERY, HEIGHT, WIDTH};
+    use super::{FRAME_EVERY, HEIGHT, WIDTH, sharing, stats};
 
     #[test]
     fn a_share_that_never_started_has_no_frames() {

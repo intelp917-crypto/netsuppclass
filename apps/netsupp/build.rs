@@ -44,13 +44,21 @@ fn main() {
     resources.set_icon("../../resources/netsupp.ico");
     resources.set("ProductName", "NetSupp Classroom");
     resources.set("FileDescription", "NetSupp Classroom agent (student)");
-    resources.set("CompanyName", "National University of Skills, Karaj (Shahid Beheshti)");
-    resources.set("LegalCopyright", "Copyright (c) 2026 Siamak Royatvand Ghiasvand");
+    resources.set(
+        "CompanyName",
+        "National University of Skills, Karaj (Shahid Beheshti)",
+    );
+    resources.set(
+        "LegalCopyright",
+        "Copyright (c) 2026 Siamak Royatvand Ghiasvand",
+    );
     resources.set("OriginalFilename", "netsupp.exe");
     resources.set_language(0x0409);
     if let (Some([major, minor, patch]), Some(count)) = (version_parts(), build_count()) {
-        let packed =
-            (u64::from(major) << 48) | (u64::from(minor) << 32) | (u64::from(patch) << 16) | u64::from(count);
+        let packed = (u64::from(major) << 48)
+            | (u64::from(minor) << 32)
+            | (u64::from(patch) << 16)
+            | u64::from(count);
         let full = format!("{major}.{minor}.{patch}.{count}");
         resources.set_version_info(tauri_winres::VersionInfo::FILEVERSION, packed);
         resources.set_version_info(tauri_winres::VersionInfo::PRODUCTVERSION, packed);

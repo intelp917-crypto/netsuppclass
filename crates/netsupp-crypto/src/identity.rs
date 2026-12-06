@@ -51,7 +51,13 @@ impl Identity {
     /// The id the network knows this computer by: the first 16 bytes of the
     /// SHA-256 of the public key, so anybody holding the public key agrees.
     pub fn device_id(&self) -> DeviceId {
-        let digest = Sha256::digest(self.key.verifying_key().as_bytes());
+        Self::device_id_for(self.key.verifying_key().as_bytes())
+    }
+
+    /// The id for a public key, so a verifier can check that a claimed id
+    /// really belongs to the key that signed the message.
+    pub fn device_id_for(public: &[u8; 32]) -> DeviceId {
+        let digest = Sha256::digest(public);
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&digest[..16]);
         DeviceId::from_bytes(bytes)
@@ -128,5 +134,14 @@ mod tests {
             Ok(())
         );
         assert_ne!(identity.seed(), [0u8; 32]);
+    }
+
+    #[test]
+    fn the_id_of_a_public_key_matches_the_identity_id() {
+        let identity = Identity::from_seed(&SEED);
+        assert_eq!(
+            Identity::device_id_for(&identity.public()),
+            identity.device_id()
+        );
     }
 }

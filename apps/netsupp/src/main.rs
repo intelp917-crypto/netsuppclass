@@ -26,8 +26,8 @@ use netsupp_win::attach_parent_console;
 use tracing::{info, warn};
 
 mod agent;
-mod incoming;
 mod cleanup;
+mod incoming;
 mod logging;
 mod pid;
 mod reader;
@@ -82,6 +82,12 @@ enum Command {
     },
     /// Print the devices the console remembers
     Devices,
+    /// Approve a computer that is waiting at the class door; with no id,
+    /// approve every waiting computer
+    Approve {
+        /// The device id from the console's waiting list
+        device: Option<String>,
+    },
     /// Empty the data folder of this computer (what `REMOVEDATA=1` asks an
     /// uninstall to do)
     Cleanup,
@@ -124,6 +130,7 @@ fn main() -> anyhow::Result<()> {
         Command::Setup { role, room } => setup(&mut settings, &path, &role, room),
         Command::Autostart { off, machine } => autostart(off, machine),
         Command::Cleanup => cleanup(&settings),
+        Command::Approve { device } => approve(&settings, device.as_deref()),
         Command::Attendance { days, csv } => attendance(&settings, days, csv),
     }
 }
@@ -161,7 +168,11 @@ fn setup(
         .save_to(path)
         .with_context(|| format!("could not write {}", path.display()))?;
     let chosen = settings.role.unwrap_or(Role::Teacher);
-    println!("this computer is set up as {} ({})", chosen.as_str(), chosen.fa());
+    println!(
+        "this computer is set up as {} ({})",
+        chosen.as_str(),
+        chosen.fa()
+    );
     Ok(())
 }
 
@@ -209,6 +220,34 @@ fn devices(settings: &Settings) -> anyhow::Result<()> {
             },
             device.last_seen_ms
         );
+    }
+    Ok(())
+}
+
+/// A teacher can approve from the console window; this is the same decision
+/// from a script or a support session, before the next hello arrives.
+fn approve(settings: &Settings, device: Option<&str>) -> anyhow::Result<()> {
+    let store = SqliteStore::open(&settings.data_dir.join("console.db"))?;
+    let waiting: Vec<String> = match device {
+        Some(id) => {
+            if store.device(id)?.is_none() {
+                anyhow::bail!("device {id} is not known");
+            }
+            vec![id.to_string()]
+        }
+        None => store
+            .devices()?
+            .into_iter()
+            .filter(|record| !record.authorized)
+            .map(|record| record.device_id)
+            .collect(),
+    };
+    if waiting.is_empty() {
+        anyhow::bail!("no device is waiting for approval");
+    }
+    for id in &waiting {
+        store.set_authorized(id, true)?;
+        println!("approved {id}");
     }
     Ok(())
 }

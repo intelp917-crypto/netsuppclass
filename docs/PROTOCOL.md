@@ -1,41 +1,45 @@
-# Protocol — NetSupp 2.0
+# Protocol — NetSupp 2.5
 
 ## One frame
 
 ```text
 offset  size  field
 0       4     magic "NS2\0" (0x4E 0x53 0x32 0x00)
-4       2     version, big endian (this build writes and reads 2)
-6       2     body length, big endian, at most 65535
-8       n     body
+4       2     version, big endian (this build writes and reads 5)
+6       4     body length, big endian, at most 4 MiB
+10      n     body
 ```
 
-The body limit in this build is 64 KiB (`netsupp-protocol::frame::MAX_BODY`),
-so a frame that says a larger body is refused before it is buffered. Two
-frames in one TCP stream are read one after another: `Frame::decode` returns
-both the frame and the number of bytes it used.
+The body limit in this build is 4 MiB (`netsupp-protocol::frame::MAX_BODY`),
+so a frame that says a larger body is refused before it is buffered. The
+classroom socket also checks the magic, the version and the length in its own
+header reader before allocating the body. Two frames in one TCP stream are
+read one after another: `Frame::decode` returns both the frame and the number
+of bytes it used.
 
 ## Version policy
 
-- A frame that says a version newer than the build speaks is refused with
+- A frame whose version is not exactly 5 is refused with
   `ProtocolError::Version`, never guessed at, so an old program cannot misread
-  a newer message.
-- Version 2 is the first version of the 2.0 tree; the 1.19 wire format is not
-  read by 2.0. Version 3 dropped the class code from the hello. Version 4
+  a newer message and a newer program cannot silently accept an old one.
+- Version 2 was the first version of the 2.0 tree; the 1.19 wire format is not
+  read by 2.x. Version 3 dropped the class code from the hello. Version 4
   widened the body length to 32 bits and moved the live screen from raw RGB
-  to H.264.
+  to H.264. Version 5 adds the challenge, the Ed25519 signed hello and the
+  signed discovery announcement; it is not compatible with version 4.
 - A new message, or a change to an existing one, is a protocol change: the
   version moves and `docs/STATUS.md` records which version carries it.
 
 ## Messages
 
-Version 4 so far:
+Version 5:
 
 | kind | message | body |
 |---|---|---|
 | 1 | `Ping { nonce }` | `u8 kind`, `u64 nonce`, big endian |
 | 2 | `Pong { nonce }` | `u8 kind`, `u64 nonce`, big endian |
-| 10 | `Hello { version, device, name }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64) |
+| 3 | `Challenge { nonce }` | `u8 kind`, 32-byte nonce chosen by the console for this connection |
+| 10 | `Hello { version, device, name, public_key, signature }` | `u8 kind`, `u16 version`, device id (16), `u8 name length` + name (<=64), 32-byte Ed25519 public key, 64-byte signature |
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 | 13 | `Thumbnail { width, height, data }` | `u8 kind`, `u16 width`, `u16 height`, then one JPEG of the screen (at most 300,000 bytes) |
@@ -49,18 +53,35 @@ Version 4 so far:
 | 26 | `AskHelp { text }` | `u8 kind`, `u8 text length` + text (<=255) |
 | 27 | `Lesson { id, title, text }` | `u8 kind`, `u64 id`, `u8 title length` + title (<=64), `u16 text length` + text (<=1024) |
 | 28 | `LessonResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 29 | `Assignment { id, title, text, due_ms }` | `u8 kind`, `u64 id`, `u8 title length` + title (<=64), `u16 text length` + text (<=1024), `u64 due_ms` |
+| 30 | `AssignmentResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
+| 31 | `Inventory { hostname, os, ip, user, room, battery_percent, wifi_ssid, wifi_signal, usb_count }` | `u8 kind`, named fields with `u8` lengths, optional numbers as `u8`/255 |
 
-Nothing is typed: the agent announces itself and the console takes it in.
-Version 3 dropped the class code that version 2 carried in the hello; the
-console records the device on its first hello and greets it as a returning
-machine on every later one. A signature that lets a console turn a stranger
-away is the security milestone.
+The concrete `Command` kinds in this build are `info`, `lock`, `message`,
+`unlock` and `pdf`. A kind outside that list is refused with `ok=false`.
+
+## Handshake
+
+The console speaks first with a fresh 32-byte `Challenge`. The student signs
+`"NetSupp hello v5\0"`, the nonce, the version, the device id, the public key
+and the name with the Ed25519 key whose SHA-256 first 16 bytes are the claimed
+device id. A recorded hello cannot be replayed on another connection because
+the nonce changes. The first signed hello from an unknown computer is stored
+as **not authorized**; the teacher approves it in the window before it
+receives any picture, command or file. A later hello with a different key for
+the same device id is refused.
+
+The handshake proves which key is on the other end; it does not encrypt the
+session. Pictures, commands, files and names still cross the classroom LAN in
+plain TCP, so a program that can read that LAN can read them. Pinning the
+teacher key on the student and approving a new device on the console stop an
+unauthorized program from joining, not a network eavesdropper.
+
+## Payloads
 
 The thumbnail is a JPEG, not raw RGB: the student samples the screen to
 640 × 360, encodes it at quality 60 (about 20–30 KB) and sends one a second.
-The old raw 160 × 90 picture was 43,200 bytes; this is sixteen times the
-pixels for less traffic. A thumbnail over 300,000 bytes, or one with a zero
-size, is refused.
+A thumbnail over 300,000 bytes, or one with a zero size, is refused.
 
 The teacher's live screen is the other direction and is compressed: `Screen`
 carries one H.264 access unit, ten a second, at up to 1280 × 720. The first
@@ -77,14 +98,6 @@ the file. A chunk over 48 KiB, a chunk out of order or a hash that does not
 match refuses the file and leaves no part behind. The limit is 64 MB per file;
 a larger offer is refused before anything is written.
 
-The `Command` id lets the answer be matched to the order, and `ok=false`
-carries the reason as text the teacher reads on the device card. This
-milestone defines four kinds: `info` (name, uptime and user), `lock` and
-`message` (the teacher's text, up to 255 characters, shown on the student's
-screen until a click) and `unlock` (the window goes away). A kind outside
-these four, or a text over the limit, is refused with `ok=false`; a policy
-is a later command with its own window work.
-
 A lesson is one `Lesson` and one `LessonResult`, with the same id rule as a
 command. The title is short (64 bytes) and the body gets two length bytes
 instead of one, so a lesson can hold a few paragraphs (1024 bytes) rather
@@ -94,16 +107,16 @@ unique; it answers with the path it wrote or the reason it refused. The
 console keeps the title it sent and fills in each student's answer on its
 card, because the answer itself only carries the id.
 
-`AskHelp` is the student asking the teacher for help. A request made while
-the teacher is away waits on the student's own disk (`asks.queue`), so a
-classroom that is away for a while loses nothing; the student sends them in
-order on the next join, and the teacher shows the last one on the device
-card. The student asks; the teacher sees the request and acts.
+An assignment is the same shape with a `due_ms` deadline; the student saves
+it either way and the answer says whether it arrived in time. `AskHelp` is
+the student asking the teacher for help. A request made while the teacher is
+away waits on the student's own disk (`asks.queue`), so a classroom that is
+away for a while loses nothing; the student sends them in order on the next
+join.
 
-
-Every later message (policy, …) is added
-with its own test and its own row in this table, in the milestone that builds
-it. `docs/STATUS.md` lists what exists today.
+Every later message (policy, …) is added with its own test and its own row in
+this table, in the milestone that builds it. `docs/STATUS.md` lists what
+exists today.
 
 ## Ports
 
@@ -113,18 +126,10 @@ it. `docs/STATUS.md` lists what exists today.
 | 47822 | TCP frames | the teacher's console |
 | 47830 | HTTP (reserved) | nothing yet |
 
-In M2 the console binds discovery and control on **loopback** only, so the
-Windows Firewall is never opened by a test. Binding every address is a
-separate decision with its own firewall rule, recorded in `docs/SECURITY.md`.
-
-## Security of the class code
-
-M2 compares the six-character code as text. That is enough to keep a student
-in the wrong room out, and it is not enough against a program that reads the
-network: the code crosses the socket unencrypted and the hello is not signed.
-The security milestone pins the teacher's public key at enrollment and signs
-the hello; until `docs/STATUS.md` says that row is ✅, this paragraph is the
-honest description.
+The console binds discovery and control on every address by default, because
+a broadcast that arrived on the lab adapter is not heard on loopback. A school
+can narrow it with `listen_address`; the installer opens the firewall for the
+per-machine install.
 
 ## Discovery packet (separate from the frame)
 
@@ -132,9 +137,15 @@ Discovery uses one UDP datagram of its own, because it must be read by a
 program that does not yet know who is calling:
 
 ```text
-magic "NS2D" (4) | device id (16) | control port (2) | role (1) | name length (1) | name (<=64, UTF-8)
+magic "NS2D" (4) | device id (16) | control port (2) | role (1) | name length (1) | name (<=64, UTF-8) | public key (32) | signature (64)
 ```
 
 The role byte is 0 when the computer has not chosen a role yet, 1 for the
 teacher and 2 for the student. A peer that stops announcing for 20 seconds is
 gone from the table.
+
+The public key and the signature cover every field before them. A receiver
+verifies both `device == H(public_key)[..16]` and the signature before it
+uses the control port or the name. The student pins the first valid teacher
+key in its settings and ignores a different teacher key until the key is
+cleared on purpose.

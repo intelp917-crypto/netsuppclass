@@ -86,6 +86,7 @@ pub struct DeviceView {
     pub id: String,
     pub name: String,
     pub online: bool,
+    pub authorized: bool,
     pub last_seen_ms: i64,
     pub thumbnail: Option<Thumbnail>,
     pub transfer: Option<Transfer>,
@@ -100,6 +101,7 @@ pub struct DeviceView {
 struct DeviceEntry {
     name: String,
     online: bool,
+    authorized: bool,
     last_seen_ms: i64,
     thumbnail: Option<Thumbnail>,
     transfer: Option<Transfer>,
@@ -123,9 +125,23 @@ impl ClassroomState {
     /// Add a device or update the fields a session knows. A second call for
     /// the same id updates the row instead of adding another.
     pub fn upsert(&mut self, id: &str, name: &str, online: bool, last_seen_ms: i64) {
+        self.upsert_authorized(id, name, online, true, last_seen_ms);
+    }
+
+    /// A new computer is visible before the teacher approves it, so the
+    /// teacher can see which name is asking to join.
+    pub fn upsert_authorized(
+        &mut self,
+        id: &str,
+        name: &str,
+        online: bool,
+        authorized: bool,
+        last_seen_ms: i64,
+    ) {
         let entry = self.devices.entry(id.to_string()).or_insert(DeviceEntry {
             name: name.to_string(),
             online,
+            authorized,
             last_seen_ms,
             thumbnail: None,
             transfer: None,
@@ -137,7 +153,14 @@ impl ClassroomState {
         });
         entry.name = name.to_string();
         entry.online = online;
+        entry.authorized = authorized;
         entry.last_seen_ms = last_seen_ms;
+    }
+
+    pub fn set_authorized(&mut self, id: &str, authorized: bool) {
+        if let Some(entry) = self.devices.get_mut(id) {
+            entry.authorized = authorized;
+        }
     }
 
     pub fn set_online(&mut self, id: &str, online: bool) {
@@ -267,6 +290,7 @@ impl ClassroomState {
                 id: id.clone(),
                 name: entry.name.clone(),
                 online: entry.online,
+                authorized: entry.authorized,
                 last_seen_ms: entry.last_seen_ms,
                 thumbnail: entry.thumbnail.clone(),
                 transfer: entry.transfer.clone(),

@@ -18,9 +18,13 @@ use anyhow::Context;
 use netsupp_audit::AuditFile;
 use netsupp_core::Role;
 use netsupp_core::config::Settings;
+use netsupp_crypto::Identity;
 use netsupp_discovery::{Announce, DISCOVERY_PORT, Listener};
-use netsupp_protocol::Message;
-use netsupp_store::{Attendance, DeviceDetails, DeviceInfoRecord, DeviceRecord, Devices, SqliteStore};
+use netsupp_protocol::message::hello_payload;
+use netsupp_protocol::{Message, VERSION};
+use netsupp_store::{
+    Attendance, DeviceDetails, DeviceInfoRecord, DeviceRecord, Devices, SqliteStore,
+};
 
 use crate::identity;
 use crate::state::{ClassroomState, CommandView, DeviceInfoView, HelpView, Thumbnail};
@@ -56,7 +60,9 @@ fn audit_event(audit: Option<&Audit>, actor: &str, action: &str, detail: &str) {
     let mut audit = audit
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _ = audit.append(actor, action, detail);
+    if let Err(err) = audit.append(actor, action, detail) {
+        eprintln!("the audit entry {action} could not be written: {err}");
+    }
 }
 
 impl ConsoleHandle {
@@ -91,12 +97,16 @@ impl ConsoleHandle {
     pub fn send_command(&self, device: &str, kind: &str, text: &str) -> anyhow::Result<()> {
         let sender = self.sender(device)?;
         let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
+        let message = Message::Command {
+            id,
+            kind: kind.to_string(),
+            text: text.to_string(),
+        };
+        message
+            .to_frame()
+            .map_err(|err| anyhow::anyhow!("the command is too long: {err}"))?;
         sender
-            .send(Message::Command {
-                id,
-                kind: kind.to_string(),
-                text: text.to_string(),
-            })
+            .send(message)
             .map_err(|_| anyhow::anyhow!("the student is no longer connected"))?;
         log_line(
             &self.data_dir,
@@ -113,9 +123,33 @@ impl ConsoleHandle {
         );
         Ok(())
     }
+
+    /// The teacher approved a computer that was waiting at the door. It is
+    /// remembered on disk, so the approval survives the next restart.
+    pub fn approve_device(&self, device: &str) -> anyhow::Result<()> {
+        if self.store.device(device)?.is_none() {
+            anyhow::bail!("the device is not waiting for approval");
+        }
+        self.store.set_authorized(device, true)?;
+        {
+            let mut state = lock(&self.state);
+            state.set_authorized(device, true);
+        }
+        log_line(&self.data_dir, &format!("device approved device={device}"));
+        audit_event(
+            self.audit.as_ref(),
+            "teacher",
+            "device_approved",
+            &format!("device={device}"),
+        );
+        Ok(())
+    }
 }
 
 mod deliver;
+mod read;
+
+use read::{ReadContext, read_session};
 
 pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     std::fs::create_dir_all(&settings.data_dir)
@@ -130,6 +164,14 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         SqliteStore::open(&settings.data_dir.join("console.db"))
             .context("the console database could not be opened")?,
     );
+    if let Ok(closed) = store.close_open_sessions(now_ms()) {
+        if closed > 0 {
+            log_line(
+                &settings.data_dir,
+                &format!("closed {closed} session(s) a previous console left open"),
+            );
+        }
+    }
 
     let identity = identity::load_or_create(&settings.data_dir)?;
     let state = Arc::new(Mutex::new(ClassroomState::new()));
@@ -158,12 +200,12 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
     log_line(&settings.data_dir, "the console started");
     audit_event(audit.as_ref(), "teacher", "started", "the console started");
 
-    let reply = Announce {
-        device: identity.device_id(),
-        control_port: settings.control_port,
-        role: Some(Role::Teacher),
-        display_name: settings.display_name.clone(),
-    };
+    let reply = Announce::signed(
+        &identity,
+        settings.control_port,
+        Some(Role::Teacher),
+        settings.display_name.clone(),
+    );
     // Every address, because the console is the teacher's side of a classroom
     // on a real network: a socket bound to loopback never hears a broadcast
     // that arrived on the lab's adapter, which is exactly how students stayed
@@ -183,6 +225,13 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
         loop {
             match discovery.recv(Duration::from_secs(1)) {
                 Ok(Some((announce, from))) => {
+                    if !announce.verify() {
+                        log_line(
+                            &discovery_dir,
+                            &format!("ignored an unsigned announcement from {from}"),
+                        );
+                        continue;
+                    }
                     if announce.role == Some(Role::Teacher) {
                         continue;
                     }
@@ -242,14 +291,7 @@ pub fn start(settings: &mut Settings) -> anyhow::Result<ConsoleHandle> {
             let senders = Arc::clone(&accept_senders);
             let audit = accept_audit.clone();
             std::thread::spawn(move || {
-                if let Err(err) = session(
-                    stream,
-                    &store,
-                    &state,
-                    &dir,
-                    &senders,
-                    audit.as_ref(),
-                ) {
+                if let Err(err) = session(stream, &store, &state, &dir, &senders, audit.as_ref()) {
                     log_line(&dir, &format!("a session ended with an error: {err}"));
                 }
             });
@@ -314,26 +356,106 @@ fn session(
     senders: &Arc<Mutex<HashMap<String, mpsc::Sender<Message>>>>,
     audit: Option<&Audit>,
 ) -> anyhow::Result<()> {
-    let (device, name) = match Message::from_frame(&wire::read(&mut stream)?)? {
+    // A hello is only useful for one connection: the console chooses the
+    // nonce, the student signs it with its pinned key, and a recorded hello
+    // from another day is refused.
+    let nonce = Identity::generate()
+        .context("the system random generator")?
+        .seed();
+    wire::write(&mut stream, &Message::Challenge { nonce }.to_frame()?)?;
+    let (device, name, public_key) = match Message::from_frame(&wire::read(&mut stream)?)? {
         Message::Hello {
             version,
             device,
             name,
+            public_key,
+            signature,
         } => {
+            if version != VERSION {
+                anyhow::bail!("the student speaks version {version}, not {VERSION}");
+            }
+            if Identity::device_id_for(&public_key) != device {
+                anyhow::bail!("the hello names {device}, but the key belongs to another device");
+            }
+            Identity::verify(
+                &public_key,
+                &hello_payload(&nonce, version, &device, &name, &public_key),
+                &signature,
+            )
+            .context("the hello signature does not cover this connection")?;
             log_line(
                 data_dir,
                 &format!("a student said hello version={version} device={device} name={name}"),
             );
-            (device, name)
+            (device, name, public_key)
         }
         other => anyhow::bail!("expected a hello, got {other:?}"),
     };
 
-    // Nobody types anything: a machine that announces itself is in the class.
-    // A signature that lets a console turn a stranger away is the security
-    // milestone, and `docs/STATUS.md` keeps that row honest.
-    let known = store.device(&device.to_hex())?;
-    let returned = known.as_ref().is_some_and(|record| record.authorized);
+    let key = device.to_hex();
+    let at = now_ms();
+    let key_hex = public_key_hex(&public_key);
+    let known = store.device(&key)?;
+    if let Some(record) = &known {
+        if !record.public_key.is_empty() && record.public_key != key_hex {
+            wire::write(
+                &mut stream,
+                &Message::Welcome {
+                    accepted: false,
+                    reason: "this device key changed; ask the teacher to approve it again".into(),
+                }
+                .to_frame()?,
+            )?;
+            audit_event(
+                audit,
+                "student",
+                "key_changed",
+                &format!("device={device} name={name}"),
+            );
+            log_line(
+                data_dir,
+                &format!("device key changed device={device} name={name}"),
+            );
+            return Ok(());
+        }
+    }
+    let authorized = known.as_ref().is_some_and(|record| record.authorized);
+    if !authorized {
+        // A first run, or a device the teacher has not approved yet. It is
+        // visible in the class list, but it receives no commands or pictures.
+        store.upsert_device(&DeviceRecord {
+            device_id: key.clone(),
+            name: name.clone(),
+            role: Role::Student.as_str().to_string(),
+            authorized: false,
+            public_key: key_hex.clone(),
+            last_seen_ms: at,
+        })?;
+        {
+            let mut state = lock(state);
+            state.upsert_authorized(&key, &name, false, false, at);
+        }
+        wire::write(
+            &mut stream,
+            &Message::Welcome {
+                accepted: false,
+                reason: "teacher approval pending".into(),
+            }
+            .to_frame()?,
+        )?;
+        audit_event(
+            audit,
+            "student",
+            "approval_pending",
+            &format!("device={device} name={name}"),
+        );
+        log_line(
+            data_dir,
+            &format!("device is waiting for approval device={device} name={name}"),
+        );
+        return Ok(());
+    }
+
     wire::write(
         &mut stream,
         &Message::Welcome {
@@ -342,9 +464,6 @@ fn session(
         }
         .to_frame()?,
     )?;
-
-    let key = device.to_hex();
-    let at = now_ms();
     let session_id = store.open_session(&key, &name, at)?;
     log_line(
         data_dir,
@@ -368,35 +487,23 @@ fn session(
         name: name.clone(),
         role: Role::Student.as_str().to_string(),
         authorized: true,
+        public_key: key_hex,
         last_seen_ms: at,
     })?;
     {
         let mut state = lock(state);
         state.upsert(&key, &name, true, at);
     }
-    if !returned {
-        log_line(
-            data_dir,
-            &format!("device enrolled device={device} name={name}"),
-        );
-        audit_event(
-            audit,
-            "teacher",
-            "enrolled",
-            &format!("device={device} name={name}"),
-        );
-    } else {
-        log_line(
-            data_dir,
-            &format!("device reconnected device={device} name={name}"),
-        );
-        audit_event(
-            audit,
-            "teacher",
-            "reconnected",
-            &format!("device={device} name={name}"),
-        );
-    }
+    log_line(
+        data_dir,
+        &format!("device reconnected device={device} name={name}"),
+    );
+    audit_event(
+        audit,
+        "teacher",
+        "reconnected",
+        &format!("device={device} name={name}"),
+    );
 
     // One writer thread per session: health, pictures and the teacher's
     // commands all leave through the same queue, so two frames never
@@ -427,246 +534,13 @@ fn session(
         &key,
         &name,
         &device,
-        data_dir,
-        audit,
+        ReadContext { data_dir, audit },
     );
     senders
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&key);
     outcome
-}
-
-fn read_session(
-    stream: &mut TcpStream,
-    store: &SqliteStore,
-    state: &Arc<Mutex<ClassroomState>>,
-    key: &str,
-    name: &str,
-    device: &netsupp_core::DeviceId,
-    data_dir: &Path,
-    audit: Option<&Audit>,
-) -> anyhow::Result<()> {
-    let mut last_log = Instant::now();
-    let mut first_frame = true;
-    loop {
-        let frame = match wire::read_with(stream, HEALTH_TIMEOUT) {
-            Ok(frame) => frame,
-            Err(_) => {
-                {
-                    let mut state = lock(state);
-                    state.set_online(key, false);
-                }
-                let _ = store.touch(key, now_ms());
-                log_line(
-                    data_dir,
-                    &format!("device offline device={device} name={name}"),
-                );
-                audit_event(
-                    audit,
-                    "teacher",
-                    "offline",
-                    &format!("device={device} name={name}"),
-                );
-                return Ok(());
-            }
-        };
-        match Message::from_frame(&frame)? {
-            Message::Health { uptime_secs, user } => {
-                let at = now_ms();
-                store.touch(key, at)?;
-                {
-                    let mut state = lock(state);
-                    state.touch(key, at);
-                }
-                if last_log.elapsed() >= Duration::from_secs(5) {
-                    log_line(
-                        data_dir,
-                        &format!("health device={device} uptime_secs={uptime_secs} user={user}"),
-                    );
-                    last_log = Instant::now();
-                }
-            }
-            Message::Thumbnail {
-                width,
-                height,
-                data,
-            } => {
-                if data.is_empty() || data.len() > netsupp_protocol::message::MAX_THUMBNAIL {
-                    log_line(
-                        data_dir,
-                        &format!("a thumbnail with the wrong size was ignored device={device}"),
-                    );
-                    continue;
-                }
-                {
-                    let mut state = lock(state);
-                    state.set_thumbnail(key, Thumbnail { width, height, data });
-                }
-                if first_frame {
-                    log_line(
-                        data_dir,
-                        &format!("thumbnail device={device} {width}x{height}"),
-                    );
-                    first_frame = false;
-                }
-            }
-            Message::CommandResult { id, ok, detail } => {
-                {
-                    let mut state = lock(state);
-                    state.set_command(
-                        key,
-                        CommandView {
-                            ok,
-                            detail: detail.clone(),
-                            at_ms: now_ms(),
-                        },
-                    );
-                }
-                log_line(
-                    data_dir,
-                    &format!("command result device={device} id={id} ok={ok} {detail}"),
-                );
-                audit_event(
-                    audit,
-                    "student",
-                    "command_result",
-                    &format!("device={device} id={id} ok={ok} {detail}"),
-                );
-            }
-            Message::FileResult { id, ok, detail } => {
-                {
-                    let mut state = lock(state);
-                    state.finish_transfer(key, ok, detail.clone());
-                }
-                if ok {
-                    log_line(
-                        data_dir,
-                        &format!("file delivered device={device} id={id} {detail}"),
-                    );
-                    audit_event(
-                        audit,
-                        "student",
-                        "file_delivered",
-                        &format!("device={device} id={id} {detail}"),
-                    );
-                } else {
-                    log_line(
-                        data_dir,
-                        &format!("file failed device={device} id={id} {detail}"),
-                    );
-                    audit_event(
-                        audit,
-                        "student",
-                        "file_failed",
-                        &format!("device={device} id={id} {detail}"),
-                    );
-                }
-            }
-            Message::AssignmentResult { id, ok, detail } => {
-                lock(state).finish_assignment(key, ok, detail.clone(), now_ms());
-                log_line(
-                    data_dir,
-                    &format!("assignment result device={device} id={id} ok={ok} {detail}"),
-                );
-                audit_event(
-                    audit,
-                    "student",
-                    if ok {
-                        "assignment_saved"
-                    } else {
-                        "assignment_late"
-                    },
-                    &format!("device={device} id={id} {detail}"),
-                );
-            }
-            Message::LessonResult { id, ok, detail } => {
-                lock(state).finish_lesson(key, ok, detail.clone(), now_ms());
-                log_line(
-                    data_dir,
-                    &format!("lesson result device={device} id={id} ok={ok} {detail}"),
-                );
-                audit_event(
-                    audit,
-                    "student",
-                    if ok { "lesson_saved" } else { "lesson_refused" },
-                    &format!("device={device} id={id} {detail}"),
-                );
-            }
-            Message::Inventory {
-                hostname,
-                os,
-                ip,
-                user,
-                room,
-                battery_percent,
-                wifi_ssid,
-                wifi_signal,
-                usb_count,
-            } => {
-                let at = now_ms();
-                let record = DeviceInfoRecord {
-                    device_id: key.to_string(),
-                    hostname: hostname.clone(),
-                    os: os.clone(),
-                    ip: ip.clone(),
-                    user: user.clone(),
-                    room: room.clone(),
-                    battery_percent,
-                    wifi_ssid: wifi_ssid.clone(),
-                    wifi_signal,
-                    usb_count,
-                    updated_ms: at,
-                };
-                store.upsert_info(&record)?;
-                lock(state).set_info(
-                    key,
-                    DeviceInfoView {
-                        hostname,
-                        os,
-                        ip,
-                        user,
-                        room,
-                        battery_percent,
-                        wifi_ssid,
-                        wifi_signal,
-                        usb_count,
-                        updated_ms: at,
-                    },
-                );
-                log_line(
-                    data_dir,
-                    &format!(
-                        "inventory device={device} ip={} room={} battery={:?} usb={:?}",
-                        record.ip, record.room, record.battery_percent, record.usb_count
-                    ),
-                );
-            }
-            Message::AskHelp { text } => {
-                {
-                    let mut state = lock(state);
-                    state.set_help(
-                        key,
-                        HelpView {
-                            text: text.clone(),
-                            at_ms: now_ms(),
-                        },
-                    );
-                }
-                log_line(
-                    data_dir,
-                    &format!("help request device={device} text={text}"),
-                );
-                audit_event(
-                    audit,
-                    "student",
-                    "help",
-                    &format!("device={device} text={text}"),
-                );
-            }
-            _ => {}
-        }
-    }
 }
 
 fn inventory_view(info: DeviceInfoRecord) -> DeviceInfoView {
@@ -710,6 +584,17 @@ pub fn log_line(data_dir: &Path, text: &str) {
     }
 }
 
+/// A public key is stored as lowercase hex; the device id is a hash of these
+/// same 32 bytes, so a changed key is visible without decoding anything.
+fn public_key_hex(key: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(64);
+    for byte in key {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,5 +606,22 @@ mod tests {
         log_line(&dir, "device enrolled device=aa");
         let text = std::fs::read_to_string(dir.join("console.log")).expect("the log");
         assert!(text.contains("device enrolled device=aa"));
+    }
+
+    #[test]
+    fn a_hello_is_bound_to_one_nonce_and_one_key() {
+        let identity = Identity::from_seed(&[11u8; 32]);
+        let nonce = [12u8; 32];
+        let device = identity.device_id();
+        let name = "کلاس ۱۰۲".to_string();
+        let key = identity.public();
+        let payload = hello_payload(&nonce, VERSION, &device, &name, &key);
+        let signature = identity.sign(&payload);
+        assert!(Identity::verify(&key, &payload, &signature).is_ok());
+        assert_eq!(Identity::device_id_for(&key), device);
+
+        let another = hello_payload(&[13u8; 32], VERSION, &device, &name, &key);
+        assert!(Identity::verify(&key, &another, &signature).is_err());
+        assert_eq!(public_key_hex(&key).len(), 64);
     }
 }

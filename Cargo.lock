@@ -2122,6 +2122,7 @@ name = "netsupp-discovery"
 version = "2.5.0"
 dependencies = [
  "netsupp-core",
+ "netsupp-crypto",
  "thiserror 2.0.21",
 ]
 
@@ -2130,15 +2131,6 @@ name = "netsupp-inventory"
 version = "2.5.0"
 dependencies = [
  "netsupp-win",
-]
-
-[[package]]
-name = "netsupp-net"
-version = "2.5.0"
-dependencies = [
- "netsupp-core",
- "netsupp-protocol",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2166,6 +2158,7 @@ dependencies = [
  "netsupp-classroom",
  "netsupp-core",
  "netsupp-inventory",
+ "netsupp-protocol",
  "netsupp-store",
  "netsupp-win",
  "serde",

@@ -83,7 +83,10 @@ fn os_version() -> String {
 
     type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
 
-    let name: Vec<u16> = "ntdll.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = "ntdll.dll"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let module = unsafe { GetModuleHandleW(name.as_ptr()) };
     if module == 0 {
         return "Windows".to_string();
@@ -169,8 +172,10 @@ fn wifi() -> Option<(String, u8)> {
                 let ssid = attributes.wlanAssociationAttributes.dot11Ssid;
                 let length = (ssid.uSSIDLength as usize).min(32);
                 let name = String::from_utf8_lossy(&ssid.ucSSID[..length]).to_string();
-                let signal =
-                    attributes.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8;
+                let signal = attributes
+                    .wlanAssociationAttributes
+                    .wlanSignalQuality
+                    .min(100) as u8;
                 if !name.is_empty() {
                     result = Some((name, signal));
                 }
@@ -190,14 +195,8 @@ fn usb_count() -> Option<u8> {
         SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
     };
 
-    let set = unsafe {
-        SetupDiGetClassDevsW(
-            &GUID_DEVCLASS_USB,
-            std::ptr::null(),
-            0,
-            DIGCF_PRESENT,
-        )
-    };
+    let set =
+        unsafe { SetupDiGetClassDevsW(&GUID_DEVCLASS_USB, std::ptr::null(), 0, DIGCF_PRESENT) };
     if set == 0 || set == -1 {
         return None;
     }

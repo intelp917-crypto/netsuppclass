@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 base64 = "0.22"
 netsupp-core.workspace = true
+netsupp-protocol.workspace = true
 netsupp-classroom.workspace = true
 netsupp-inventory.workspace = true
 netsupp-audit.workspace = true
