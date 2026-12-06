@@ -64,6 +64,30 @@ foreach ($file in @($msi, $machineMsi, $upgradeMsi)) {
     if (-not (Test-Path $file)) { Fail "missing MSI: $file" }
 }
 
+function Msi-Column([string]$Path, [string]$Sql) {
+    # One column, every row. Reading the record's FieldCount through COM is
+    # unreliable, so each caller asks for exactly one column.
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.OpenDatabase($Path, 0)
+    $view = $db.OpenView($Sql)
+    $view.Execute()
+    $values = @()
+    while ($row = $view.Fetch()) { $values += $row.StringData(1) }
+    $view.Close()
+    return $values
+}
+
+# The page a person sees when the MSI is double-clicked: one question,
+# three answers, and a property that starts unset so Install cannot be
+# pressed before a role is picked.
+# The RadioButton table behind the role page: a property that starts unset,
+# three answers, and a hidden fourth entry that ICE34 needs for that default.
+$roleOptions = @(Msi-Column $msi "SELECT Value FROM RadioButton WHERE Property='ROLE'")
+foreach ($role in @('teacher', 'student', 'technician', 'unset')) {
+    if ($roleOptions -notcontains $role) { Fail "the role page does not offer $role" }
+}
+Write-Host 'msi-e2e: the package asks the role on RoleDlg (teacher, student, technician)'
+
 # A previous run may have left the product installed.
 $existing = ArpEntry
 if ($existing) {
@@ -239,6 +263,9 @@ $settings = Get-Content $settingsFile -Raw | ConvertFrom-Json
 if ($settings.role -ne 'student') { Fail "the provisioned role is '$($settings.role)'" }
 if ($settings.room -ne 'Lab3') { Fail "the provisioned room is '$($settings.room)'" }
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
+if (Test-Path (Join-Path $installDir 'netsupp-ui.exe')) { Fail 'a student install still brought the console window' }
+$studentLinks = @(Get-ChildItem -Force $shortcutDir -Filter *.lnk -ErrorAction SilentlyContinue)
+if ($studentLinks.Count -ne 1) { Fail "a student install left $($studentLinks.Count) Start Menu shortcut(s), expected only the agent" }
 if (-not $run -or -not $run.NetSuppAgent) { Fail 'the install left no login entry' }
 if ($run.NetSuppAgent -notmatch 'netsupp\.exe"? student') { Fail "the login entry is '$($run.NetSuppAgent)'" }
 $code = Run-Msi "/x `"$msi`" /qn"
@@ -248,7 +275,7 @@ if ($run -and $run.NetSuppAgent) { Fail 'the uninstall left the login entry behi
 Write-Host 'msi-e2e: the role and the room were written; the agent joined the login list and left it'
 
 Write-Host 'msi-e2e: AUTOSTART=0 keeps the agent out of the login list'
-$code = Run-Msi "/i `"$msi`" /qn AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""
+$code = Run-Msi "/i `"$msi`" /qn ROLE=student AUTOSTART=0 NETSUPP_DATA=`"$provision`" /l*v `"$Work\noautostart.log`""
 if ($code -ne 0) { Fail "the AUTOSTART=0 install returned $code" }
 $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 if ($run -and $run.NetSuppAgent) { Fail 'AUTOSTART=0 still added the login entry' }

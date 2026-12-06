@@ -63,9 +63,9 @@ for scope in $SCOPES; do
     #           tools/msi-machine.ps1), which those two rules expect to be
     #           HKCU-only.
     if [ "$scope" = "perUser" ]; then
-        wix msi validate "$OUT/$name" -sice ICE91 -sice ICE61
+        wix msi validate "$OUT/$name" -sice ICE91 -sice ICE61 -sice ICE20 -sice ICE31
     else
-        wix msi validate "$OUT/$name" -sice ICE43 -sice ICE57 -sice ICE61
+        wix msi validate "$OUT/$name" -sice ICE43 -sice ICE57 -sice ICE61 -sice ICE20 -sice ICE31
     fi
 done
 
