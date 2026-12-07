@@ -259,8 +259,19 @@ The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.13`
 in the M5 table above. The `2.5.0.13` MSI also passed both install/uninstall
 scripts on this machine: `msi-e2e: ok` for per-user/repair/upgrade/removal and
 `msi-machine: ok` for an elevated per-machine teacher install and an elevated
-per-machine student install. The `2.5.0.15` MSI was built and ICE-validated by
-`tools/msi.sh`; the install/uninstall runs were not repeated for this build.
+per-machine student install. The `2.5.0.15` MSI was built and ICE-validated by `tools/msi.sh`; its assets
+are attached to the [release](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.15).
+`bash tools/msi-e2e.sh .tmp/msi-2515` ran the per-user round again and printed
+`msi-e2e: ok`: both programs carry build `2.5.0.15`, the three Start Menu links
+and the desktop link are in place, a repair restored a deleted window, the build
+beside it (`2.5.0.16`) upgraded it, the shipped uninstaller removed files,
+shortcuts and entry, `2.2.0.13` upgraded to `2.5.0.15` with its files replaced,
+the data folder survived an uninstall and `REMOVEDATA=1` emptied it, a silent
+`ROLE`/`ROOM` install wrote `settings.json` and the login entry started the
+agent, `AUTOSTART=0` kept it out of the login list, and `ALLUSERS=1` without
+elevation was refused with 1603. The per-machine round (`tools/msi-machine.sh`,
+elevated) was not repeated for this build: the elevation prompt went
+unanswered, so `msi-machine` evidence here is still the `2.5.0.13` run above.
 
 What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a
