@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 164 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 181 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student joins with nothing typed; a teacher needs no code | ✅ | tests in `crates/netsupp-core/src/setup.rs` (role and room only); `tools/e2e.sh` started `netsupp student` with no arguments and it joined |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | the current release build: `target/release/netsupp-ui.exe` 8,211,456 bytes and `netsupp.exe` 5,262,848 bytes |
+| Release binary size of the window | ✅ | the current release build: `target/release/netsupp-ui.exe` 8,249,856 bytes and `netsupp.exe` 5,274,112 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration by discovery, with nothing typed | ✅ | M2: `tools/e2e.sh` joined, left and reconnected on its own (see the M2 table) |
 
@@ -137,24 +137,33 @@ build `20261206.13`.
 | The setup screen has the product's look | ✅ | `packaging/setup-banner.bmp` (493 × 58) puts the icon, `NetSupp Classroom` and `Classroom console` on every role/progress/finish page; the dialogs are 493 × 312 rather than the default 370 × 270. `docs/screenshots/setup-role.png` is the real page, not a mock-up |
 | The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSI and the standalone `NetSuppUninstall.exe`; `dist/2.5.0.13/SHA256SUMS` names both |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,211,456 bytes; `netsupp.exe` 5,262,848 bytes |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,249,856 bytes; `netsupp.exe` 5,274,112 bytes |
 
-## M12 — the live screen in H.264 (2.5.0.10, tuned in 2.5.0.13)
+## M12 — the live screen in H.264 (2.5.0.10, thirty a second in 2.5.0.15)
 
-Measured with `cargo run --release -p netsupp-win --example live-bench` on this
-machine's real 1600 × 900 stream, and with `cargo test --workspace`.
+Measured with `cargo run --release -p netsupp-win --example live-bench -- 1600
+900` on this machine's real desktop (2560 × 1440, i5-13420H), and with
+`cargo test --workspace`. The share now reads the desktop through Desktop
+Duplication, scales and converts it in one pass, and encodes the two halves on
+two cores; every number below is from that path.
 
 | Item | State | Evidence |
 |---|---|---|
-| The live picture is HD, not 160 × 90 | ✅ | the console captures 1600 × 900 (100 times the pixels) and sends up to fifteen pictures a second; `netsupp-classroom::screen` tests pin the size and the rate |
-| Only what changed is sent | ✅ | a still desktop costs nothing after its first picture; `screen.rs` compares the captured RGB before it encodes, and the log counts `skipped`; a newly connected student gets an on-demand keyframe instead of waiting for the GOP |
-| It is compressed between pictures | ✅ | `live-bench` at 1600 × 900: first keyframe 127,959 bytes, later pictures 8,344–15,846 bytes; encode **28.2 ms** average, p50 26.3 ms, p95 **38.9 ms**, inside the 66 ms frame budget |
-| The capture path is faster | ✅ | the reusable GDI DIB-section surface at 1600 × 900: capture p50 **39.1 ms**, p95 **49.0 ms**; `COLORONCOLOR` replaced the ~60 ms `HALFTONE` stretch, and the DIB removed the `GetDIBits` copy |
-| The student can decode it | ✅ | `live-bench` at 1600 × 900: **9.4 ms** average, p95 **13.3 ms**; `screen_codec` tests encode and decode a 160 × 96 picture and check the colours survive |
-| The picture survives the real wire | ✅ | `netsupp-classroom/tests/screen_stream.rs` encodes, wraps the access unit in the real `Message::Screen` and `Frame`, decodes the frame and the H.264; `wire` test sends a 300,000-byte keyframe over a real loopback TCP socket |
+| The live picture is HD and thirty a second | ✅ | the console sends 1600 × 900 (100 times the old 160 × 90) at thirty pictures a second; `netsupp-classroom::screen` tests pin the size, the two halves and the 33 ms interval |
+| The desktop is read fast enough for thirty | ✅ | `live-bench`: Desktop Duplication **1.7 ms** p50 / **2.0 ms** p95 for the whole 2560 × 1440 desktop. The `BitBlt` path measured **23.4 / 38.5 ms** and the old `StretchBlt` path **30.3 / 41.7 ms** on the same machine: that is why fifteen a second was the ceiling before |
+| The picture is converted once, not twice | ✅ | one fused pass scales the desktop and fills both halves' luma and chroma: **6.2 ms** p50 / **8.3 ms** p95, so capture and conversion together are **8.1 / 10.1 ms** |
+| One picture costs half the encode time | ✅ | each half encodes in **10.9 ms** p50 / **14.3 ms** p95 on its own core, against **27.1 / 40.3 ms** for the whole picture in one encoder |
+| A frame fits in a thirty-a-second budget | ✅ | `live-bench` reports the ceiling as **68 pictures a second** (the slower of capture-plus-conversion and the slowest half's encode, at p95); thirty needs 33.3 ms and the p95 frame costs about 15 ms |
+| The student decodes straight into the window's picture | ✅ | **3.3 ms** p50 / **5.5 ms** p95 per half, decoded into the BGRA buffer at the rows that half covers; `screen_codec` tests decode both halves back into one picture and check the colours and the seam |
+| Only what changed is sent | ✅ | a still desktop costs nothing after its first picture: Desktop Duplication hands over nothing at all, and the share also compares the converted halves (`Tiles::same_pixels`); the log counts `still` and `replaced` |
+| A student that lost the picture recovers at once | ✅ | `Message::ScreenKeyframe` (protocol 6) asks for a keyframe; a replaced picture, a full queue and a new student all set it, and the console answers at the next frame instead of the one-second GOP boundary. `netsupp-protocol` and `netsupp-classroom` tests cover the message and the request |
+| A slow student falls a quarter second behind, not a lesson | ✅ | each student's writer queue is bounded at eight pictures; a picture that does not fit is dropped, a keyframe is asked for at most twice a second, and the log line carries `fps` and `replaced` |
+| The picture survives the real wire | ✅ | `netsupp-classroom/tests/screen_stream.rs`: 120 whole pictures through a real loopback TCP socket, both halves decoded from every one, no picture lost; a second test runs sixty pictures of motion through the real `Message::Screen` and `Frame` |
+| The window draws the whole picture, not the background | ✅ | `watch::the_window_draws_the_whole_picture` opens the real viewer, hands it a red picture and reads the window back with `PrintWindow`/`GetDIBits`: the middle of the window is red, not the dark background. The drawing is double buffered and copied with one `BitBlt`, `WM_ERASEBKGND` is answered, and `HALFTONE` is gone |
+| No flicker while streaming thirty a second | ⬜ | this is what the change is for, but it is a thing the eye sees: neither the student's window in motion nor a second machine was watched for this build |
 | The old 64 KiB frame limit is gone | ✅ | protocol version 4, 32-bit body length, `MAX_BODY` 4 MiB; `netsupp-protocol` tests refuse one byte over the limit and round-trip a 300 KB body |
 | The student's thumbnail is readable | ✅ | 800 × 450 JPEG at quality 72, sent once a second; the console logged `thumbnail device=… 800x450` for the real agent, twenty-five times the pixels of the old 160 × 90 raw picture |
-| The share button on the real window | ✅ | `console-shot` clicked «اشتراک صفحهٔ معلم» in the real window: the console logged `screen: frames=1 devices=2` then `frames=11 devices=2` at 1600 × 900, the student audited `"action":"screen"`, and the second click produced `screen share: stopped after` and `"action":"screen_stopped"` with `page errors: 0`; the student's own window was not photographed |
+| The share button on the real window | ✅ | measured at `2.5.0.13`: `console-shot` clicked «اشتراک صفحهٔ معلم» in the real window, the console logged `screen: frames=1 devices=2` then `frames=11 devices=2` at 1600 × 900, the student audited `"action":"screen"`, and the second click produced `screen share: stopped after` and `"action":"screen_stopped"` with `page errors: 0`. Not repeated for `2.5.0.15`, whose share path changed |
 
 ## M11 — what a computer reports (2.4.0)
 
@@ -230,25 +239,27 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 ## The build measured now, and the last tag
 
-The newest build measured here is `20261207.14`, whose MSI is `2.5.0.14`;
-that is tag
-[`v2.5.0.14`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.14).
+The newest build measured here is `20261207.15`, whose MSI is `2.5.0.15` and
+sits in `release/2.5.0.15/` and `dist/2.5.0.15/`; it is not tagged yet.
 The tag before it is
 [`v2.5.0.13`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.13)
 (build `20261206.13`). Measured at `20261207.14`:
 
 ```bash
-cargo test --workspace           # 166 tests, 0 failed
+cargo test --workspace           # 181 tests, 0 failed
 bash tools/msi.sh                # one dual-purpose MSI, ICE-validated, SHA256SUMS
 bash tools/status-check.sh       # the documents and the tree agree
 ```
 
-This build adds the Jalali deadline picker and the faster live-screen path.
+This build makes the live screen smooth: thirty pictures a second read through
+Desktop Duplication, one fused conversion, two halves encoded on two cores, a
+keyframe request for a student that lost the picture, and a double-buffered
+window on the student's side.
 The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.13`
 in the M5 table above. The `2.5.0.13` MSI also passed both install/uninstall
 scripts on this machine: `msi-e2e: ok` for per-user/repair/upgrade/removal and
 `msi-machine: ok` for an elevated per-machine teacher install and an elevated
-per-machine student install. The `2.5.0.14` MSI was built and ICE-validated by
+per-machine student install. The `2.5.0.15` MSI was built and ICE-validated by
 `tools/msi.sh`; the install/uninstall runs were not repeated for this build.
 
 What the product is: the window, discovery and enrollment, the console with
