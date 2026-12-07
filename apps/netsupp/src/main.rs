@@ -33,6 +33,7 @@ mod pid;
 mod reader;
 mod report;
 mod requests;
+mod screen_view;
 
 #[derive(Parser)]
 #[command(

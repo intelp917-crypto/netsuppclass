@@ -3,7 +3,12 @@
 //! The picture used to travel as raw RGB: 160 × 90, four times a second, no
 //! compression. Here the same frames go through an H.264 encoder that only
 //! stores what changed between two pictures, and the student decodes them
-//! back to RGB for the window that already exists.
+//! back to a picture for the window that already exists.
+//!
+//! A frame is cut into two halves that are encoded on two cores at once, and
+//! the desktop's own BGRA pixels are scaled and turned into luma/chroma in one
+//! pass, so a 1600 × 900 picture goes from the screen to the wire in about the
+//! time one half used to take.
 //!
 //! The codec is `rusty_h264`, a pure-Rust encoder and decoder: no C library,
 //! no assembler, no DLL beside the program. Screen sharing is mostly integer
@@ -16,18 +21,26 @@
 
 use rusty_h264::{Decoder, Encoder, EncoderConfig, Preset, YuvFrame};
 
-/// How many pictures a second the console aims for. Fifteen is smooth enough
-/// for typing and scrolling, and lets the encoder finish inside the frame
-/// budget on a computer without a graphics card.
-pub const FPS: f32 = 15.0;
-/// The average number of bits a second one student receives. 4 Mbit/s at
-/// 1600 × 900 keeps text and diagrams readable without making a lab switch
-/// carry a video stream it cannot hold.
-pub const BITRATE: u32 = 4_000_000;
+use crate::screen::Desktop;
+
+/// How many pictures a second the console aims for. Thirty is the point where
+/// scrolling and typing stop looking stepped; it is also the most a classroom
+/// switch carries per student without giving up sharpness.
+pub const FPS: f32 = 30.0;
+/// The average number of bits a second one student receives. Seven Mbit at
+/// 1600 × 900 and thirty pictures a second is ~29 KB a picture: enough that
+/// dark areas of the interface do not turn into black blocks, and small enough
+/// that a lab of thirty students is under a gigabit.
+pub const BITRATE: u32 = 7_000_000;
 /// A fresh independently decodable picture every this many frames; a student
-/// that joins late waits at most two seconds for its first full picture, and
-/// a new student can ask for one immediately.
+/// that joins late waits at most one second for its first full picture, and a
+/// student that asks for one gets it at the next frame.
 pub const GOP: u32 = 30;
+/// How many horizontal tiles one picture is cut into. Each half is encoded on
+/// its own core, so a frame costs about the time of one half (12 ms here) and
+/// not of the whole picture (27 ms). The tiles are sent in one message, so the
+/// student never draws half of one frame and half of another.
+pub const TILES: usize = 2;
 
 /// One encoder, kept for the whole share so the codec can reference the
 /// pictures before the current one.
@@ -41,6 +54,13 @@ pub struct VideoEncoder {
 
 impl VideoEncoder {
     pub fn new(width: usize, height: usize) -> Result<Self, String> {
+        Self::with_bitrate(width, height, BITRATE)
+    }
+
+    /// An encoder for one tile of the picture, with the share of the bitrate
+    /// that tile's rows deserve. Two halves made with the full target each
+    /// would spend twice the bits the class was promised.
+    pub fn with_bitrate(width: usize, height: usize, bitrate: u32) -> Result<Self, String> {
         if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
             return Err(format!(
                 "the H.264 encoder needs a positive even picture, not {width}x{height}"
@@ -48,7 +68,7 @@ impl VideoEncoder {
         }
         let mut config = EncoderConfig::new(width, height);
         config.framerate = FPS;
-        config.bitrate = BITRATE;
+        config.bitrate = bitrate.max(250_000);
         config.gop_size = GOP;
         config.min_keyint = GOP;
         // A screen is not a film: do not spend a keyframe on every window
@@ -72,10 +92,29 @@ impl VideoEncoder {
         })
     }
 
+    /// The picture size this encoder was made for, so a share can tell when the
+    /// desktop changed size under it and a new encoder is needed.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
     /// Ask the next encoded picture to be a keyframe: a student that just
     /// connected must not wait for the regular GOP boundary.
     pub fn request_keyframe(&mut self) {
         self.inner.request_keyframe();
+    }
+
+    /// Encode one picture that is already in the encoder's own colour space.
+    /// The share converts the whole screen once and hands each tile to its own
+    /// encoder, so nothing is converted twice and no tile copies its planes.
+    pub fn encode_yuv(&mut self, frame: &YuvFrame) -> Result<Vec<u8>, String> {
+        if frame.width != self.width || frame.height != self.height {
+            return Err(format!(
+                "the picture is {}x{}, but this encoder was made for {}x{}",
+                frame.width, frame.height, self.width, self.height
+            ));
+        }
+        Ok(self.inner.encode(frame))
     }
 
     /// Encode one RGB picture into one Annex-B access unit.
@@ -119,6 +158,42 @@ impl VideoDecoder {
         let frame = self.inner.decode(data).ok().flatten()?;
         let rgb = to_rgb(&frame);
         Some((frame.width, frame.height, rgb))
+    }
+
+    /// Decode one tile straight into the student's picture: the rows of a tile
+    /// land at `top` in a BGRA buffer of `width` pixels a row. There is no
+    /// intermediate RGB copy and no per-picture allocation, which is what keeps
+    /// a thirty-a-second stream off the network thread's critical path.
+    ///
+    /// A keyframe of a tile is a complete picture of that tile, so a decoder
+    /// that missed an earlier one recovers on its own.
+    pub fn decode_bgra_into(
+        &mut self,
+        data: &[u8],
+        picture: &mut [u8],
+        width: usize,
+        top: usize,
+    ) -> Option<(usize, usize)> {
+        let frame = self.inner.decode(data).ok().flatten()?;
+        if frame.width != width || frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let stride = width * 4;
+        let end = (top + frame.height).checked_mul(stride)?;
+        if end > picture.len() {
+            return None;
+        }
+        let mut at = top * stride;
+        for row in 0..frame.height {
+            let luma = &frame.y[row * frame.width..(row + 1) * frame.width];
+            let chroma = (row / 2) * (frame.width / 2);
+            let u = &frame.u[chroma..chroma + frame.width / 2];
+            let v = &frame.v[chroma..chroma + frame.width / 2];
+            let line = &mut picture[at..at + stride];
+            write_bgra_row(luma, u, v, line);
+            at += stride;
+        }
+        Some((frame.width, frame.height))
     }
 }
 
@@ -236,6 +311,202 @@ fn to_rgb(frame: &YuvFrame) -> Vec<u8> {
     rgb
 }
 
+/// The teacher's screen as the share sends it: 1600 × 900 of I420, cut into
+/// horizontal tiles that are encoded on different cores.
+pub struct Tiles {
+    pub width: usize,
+    pub height: usize,
+    pub frames: Vec<YuvFrame>,
+}
+
+impl Tiles {
+    /// Turn the desktop's own BGRA pixels into the tiles in one pass: the
+    /// picture is scaled and split into luma and chroma at the same time, so
+    /// there is no full-size RGB buffer and no second walk over the pixels.
+    /// One core per tile runs the halves side by side.
+    pub fn from_desktop(
+        desktop: &Desktop<'_>,
+        width: usize,
+        height: usize,
+        count: usize,
+    ) -> Result<Self, String> {
+        let (src_width, src_height) = (desktop.width, desktop.height);
+        if src_width == 0 || src_height == 0 || desktop.pitch < src_width {
+            return Err("the desktop has no pixels".to_string());
+        }
+        if desktop.pixels.len() < desktop.pitch * src_height * 4 {
+            return Err(format!(
+                "the desktop is {} bytes, not {src_width}x{src_height}x4",
+                desktop.pixels.len()
+            ));
+        }
+        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
+            return Err(format!(
+                "the picture must be an even size, not {width}x{height}"
+            ));
+        }
+        if count == 0 || height % count != 0 || (height / count) % 2 != 0 {
+            return Err(format!(
+                "{height} rows cannot be cut into {count} even tiles"
+            ));
+        }
+        let rows = height / count;
+        let mut frames: Vec<YuvFrame> = (0..count).map(|_| blank_yuv(width, rows)).collect();
+        let work = |index: usize, frame: &mut YuvFrame| {
+            fill_tile(desktop, height, index * rows, frame);
+        };
+        if frames.len() == 1 {
+            work(0, &mut frames[0]);
+        } else {
+            std::thread::scope(|scope| {
+                for (index, frame) in frames.iter_mut().enumerate() {
+                    let work = &work;
+                    scope.spawn(move || work(index, frame));
+                }
+            });
+        }
+        Ok(Self {
+            width,
+            height,
+            frames,
+        })
+    }
+
+    /// True when every tile is pixel-for-pixel what `other` holds: a still
+    /// desktop is then not encoded at all.
+    pub fn same_pixels(&self, other: &Tiles) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.frames.len() == other.frames.len()
+            && self
+                .frames
+                .iter()
+                .zip(&other.frames)
+                .all(|(a, b)| a.y == b.y && a.u == b.u && a.v == b.v)
+    }
+}
+
+/// The two source positions a scaled position covers: its first and its last.
+/// At one-to-one both are the same and nothing is blurred; at 1.6× they are the
+/// two ends of the source the output pixel stands for.
+#[inline]
+fn spread(index: usize, src: usize, dst: usize) -> (usize, usize) {
+    let last_src = src - 1;
+    let first = (index * src / dst).min(last_src);
+    let last = (((index + 1) * src + dst - 1) / dst - 1).clamp(first, last_src);
+    (first, last)
+}
+
+/// Per-byte average of two packed BGRA pixels, without unpacking four
+/// channels: half of the xor carries the odd bit of each byte.
+#[inline]
+fn average(a: u32, b: u32) -> u32 {
+    // The two halves cannot share a bit: where the shifted xor puts a bit, the
+    // and of the two inputs is zero. So the sum never carries between bytes.
+    ((a ^ b) & 0xFEFE_FEFE) >> 1 | (a & b)
+}
+
+#[inline]
+fn box4(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    average(average(a, b), average(c, d))
+}
+
+#[inline]
+fn luma_of(pixel: u32) -> u8 {
+    let r = i32::from((pixel >> 16) as u8);
+    let g = i32::from((pixel >> 8) as u8);
+    let b = i32::from(pixel as u8);
+    clip((16 * 256 + 66 * r + 129 * g + 25 * b + 128) >> 8)
+}
+
+#[inline]
+fn chroma_of(pixel: u32) -> (u8, u8) {
+    let r = i32::from((pixel >> 16) as u8);
+    let g = i32::from((pixel >> 8) as u8);
+    let b = i32::from(pixel as u8);
+    (
+        clip((128 * 256 - 38 * r - 74 * g + 112 * b + 128) >> 8),
+        clip((128 * 256 + 112 * r - 94 * g - 18 * b + 128) >> 8),
+    )
+}
+
+/// Scale the desktop down into one tile's planes, one 2 × 2 block at a time.
+fn fill_tile(desktop: &Desktop<'_>, total_height: usize, first_row: usize, frame: &mut YuvFrame) {
+    let src = desktop.pixels;
+    let src_width = desktop.width;
+    let src_height = desktop.height;
+    let width = frame.width;
+    let pixels = |row: usize, column: usize| -> u32 {
+        let at = (row * desktop.pitch + column) * 4;
+        u32::from_le_bytes([src[at], src[at + 1], src[at + 2], src[at + 3]])
+    };
+    let mut luma_rows = frame.y.chunks_exact_mut(width);
+    let mut u_rows = frame.u.chunks_exact_mut(width / 2);
+    let mut v_rows = frame.v.chunks_exact_mut(width / 2);
+    for pair in 0..frame.height / 2 {
+        let (Some(top_luma), Some(bottom_luma)) = (luma_rows.next(), luma_rows.next()) else {
+            break;
+        };
+        let (Some(u_row), Some(v_row)) = (u_rows.next(), v_rows.next()) else {
+            break;
+        };
+        let row = first_row + pair * 2;
+        let (sy0, sy0b) = spread(row, src_height, total_height);
+        let (sy1, sy1b) = spread(row + 1, src_height, total_height);
+        for column in (0..width).step_by(2) {
+            let (sx0, sx0b) = spread(column, src_width, width);
+            let (sx1, sx1b) = spread(column + 1, src_width, width);
+            let p00 = box4(
+                pixels(sy0, sx0),
+                pixels(sy0, sx0b),
+                pixels(sy0b, sx0),
+                pixels(sy0b, sx0b),
+            );
+            let p01 = box4(
+                pixels(sy0, sx1),
+                pixels(sy0, sx1b),
+                pixels(sy0b, sx1),
+                pixels(sy0b, sx1b),
+            );
+            let p10 = box4(
+                pixels(sy1, sx0),
+                pixels(sy1, sx0b),
+                pixels(sy1b, sx0),
+                pixels(sy1b, sx0b),
+            );
+            let p11 = box4(
+                pixels(sy1, sx1),
+                pixels(sy1, sx1b),
+                pixels(sy1b, sx1),
+                pixels(sy1b, sx1b),
+            );
+            top_luma[column] = luma_of(p00);
+            top_luma[column + 1] = luma_of(p01);
+            bottom_luma[column] = luma_of(p10);
+            bottom_luma[column + 1] = luma_of(p11);
+            let (u, v) = chroma_of(box4(p00, p01, p10, p11));
+            u_row[column / 2] = u;
+            v_row[column / 2] = v;
+        }
+    }
+}
+
+/// I420 → BGRA straight into a line of the student's picture.
+fn write_bgra_row(luma: &[u8], u: &[u8], v: &[u8], line: &mut [u8]) {
+    let chroma_width = u.len().max(1);
+    for (index, &sample) in luma.iter().enumerate() {
+        let at_chroma = (index / 2).min(chroma_width - 1);
+        let y = i32::from(sample) - 16;
+        let u = i32::from(u[at_chroma]) - 128;
+        let v = i32::from(v[at_chroma]) - 128;
+        let at = index * 4;
+        line[at] = clip((298 * y + 516 * u + 128) >> 8);
+        line[at + 1] = clip((298 * y - 100 * u - 208 * v + 128) >> 8);
+        line[at + 2] = clip((298 * y + 409 * v + 128) >> 8);
+        line[at + 3] = 255;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +584,114 @@ mod tests {
     fn a_picture_for_another_encoder_size_is_refused() {
         let mut encoder = VideoEncoder::new(160, 96).expect("an encoder");
         assert!(encoder.encode(320, 180, &[0; 320 * 180 * 3]).is_err());
+    }
+
+    /// A desktop of `width × height` BGRA pixels, bright on top and dark
+    /// below: a share of a page with a heading over dark text.
+    fn desktop(width: usize, height: usize) -> Vec<u8> {
+        let mut bgra = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            let (r, g, b) = if row < height / 2 {
+                (240, 240, 236)
+            } else {
+                (18, 22, 30)
+            };
+            for _ in 0..width {
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
+        }
+        bgra
+    }
+
+    /// The desktop as the capture hands it over: tightly packed rows.
+    fn packed(pixels: &[u8], width: usize, height: usize) -> Desktop<'_> {
+        Desktop {
+            pixels,
+            width,
+            height,
+            pitch: width,
+        }
+    }
+
+    #[test]
+    fn the_desktop_becomes_two_halves_in_one_pass() {
+        let (width, height) = (320, 180);
+        let source = desktop(width, height);
+        let tiles = Tiles::from_desktop(&packed(&source, width, height), width, height, TILES)
+            .expect("the desktop converts");
+        assert_eq!(tiles.frames.len(), 2);
+        assert_eq!(tiles.frames[0].height, 90);
+        assert_eq!(tiles.frames[1].height, 90);
+        // The bright half and the dark half stay apart: at one-to-one the
+        // conversion must not blur the two together or shift the seam.
+        assert!(tiles.frames[0].y[0] > 200, "the top half is still light");
+        assert!(
+            tiles.frames[1].y.last().copied().unwrap_or(0) < 60,
+            "the bottom half is still dark"
+        );
+    }
+
+    #[test]
+    fn a_still_desktop_is_recognised_as_the_same_picture() {
+        let (width, height) = (160, 96);
+        let source = desktop(width, height);
+        let first = Tiles::from_desktop(&packed(&source, width, height), width, height, TILES)
+            .expect("tiles");
+        let same = Tiles::from_desktop(&packed(&source, width, height), width, height, TILES)
+            .expect("tiles");
+        assert!(first.same_pixels(&same));
+        let mut changed = source;
+        changed[0] ^= 0xff;
+        let other = Tiles::from_desktop(&packed(&changed, width, height), width, height, TILES)
+            .expect("tiles");
+        assert!(!first.same_pixels(&other));
+    }
+
+    #[test]
+    fn the_halves_decode_back_into_one_picture() {
+        let (width, height) = (320, 180);
+        let source = desktop(width, height);
+        let tiles = Tiles::from_desktop(&packed(&source, width, height), width, height, TILES)
+            .expect("tiles");
+        let mut picture = vec![0u8; width * height * 4];
+        let mut top = VideoEncoder::new(width, 90).expect("an encoder");
+        let mut bottom = VideoEncoder::new(width, 90).expect("an encoder");
+        let top_data = top.encode_yuv(&tiles.frames[0]).expect("encoded");
+        let bottom_data = bottom.encode_yuv(&tiles.frames[1]).expect("encoded");
+        assert!(is_keyframe(&top_data) && is_keyframe(&bottom_data));
+        let mut decoder = VideoDecoder::new();
+        let (decoded_width, decoded_rows) = decoder
+            .decode_bgra_into(&top_data, &mut picture, width, 0)
+            .expect("the top half decodes");
+        assert_eq!((decoded_width, decoded_rows), (width, 90));
+        decoder
+            .decode_bgra_into(&bottom_data, &mut picture, width, 90)
+            .expect("the bottom half decodes");
+        let bright = &picture[..4];
+        let dark = &picture[width * 170 * 4..width * 170 * 4 + 4];
+        assert!(bright[3] == 255 && bright[2] > 150, "the top is light");
+        assert!(dark[3] == 255 && dark[2] < 80, "the bottom is dark");
+    }
+
+    #[test]
+    fn a_tile_of_the_wrong_size_is_refused() {
+        // An odd picture, and a desktop whose byte count is not its size.
+        assert!(Tiles::from_desktop(&packed(&[0u8; 8], 2, 1), 320, 181, 2).is_err());
+        assert!(Tiles::from_desktop(&packed(&[0u8; 8], 2, 2), 320, 180, 2).is_err());
+        // A row padded by the graphics card is fine; a short one is not.
+        let padded = Desktop {
+            pixels: &[0u8; 16],
+            width: 2,
+            height: 2,
+            pitch: 2,
+        };
+        assert!(Tiles::from_desktop(&padded, 320, 180, 2).is_ok());
+        let short = Desktop {
+            pixels: &[0u8; 16],
+            width: 3,
+            height: 2,
+            pitch: 3,
+        };
+        assert!(Tiles::from_desktop(&short, 320, 180, 2).is_err());
     }
 }

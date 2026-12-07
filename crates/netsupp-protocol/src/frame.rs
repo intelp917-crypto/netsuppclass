@@ -9,7 +9,7 @@ use thiserror::Error;
 pub const MAGIC: [u8; 4] = *b"NS2\0";
 
 /// The version this build writes and the newest version it reads.
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 
 pub const HEADER_LEN: usize = 10;
 pub const MAX_BODY: usize = 4 * 1024 * 1024;

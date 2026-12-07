@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -50,22 +50,59 @@ pub enum Outbound {
 /// sender and changes when the student reconnects, so the screen share can
 /// tell a new session apart from the old one even when the device id is the
 /// same.
+///
+/// The queue is bounded: eight pictures is a quarter of a second at thirty a
+/// second. A student on a slow link falls a quarter of a second behind and then
+/// pictures are dropped for it — and a keyframe is asked for — instead of the
+/// view falling further and further behind all through the lesson.
 #[derive(Clone)]
 pub struct OutboundSender {
-    sender: mpsc::Sender<Outbound>,
+    sender: mpsc::SyncSender<Outbound>,
     session: Arc<()>,
+    keyframe: Arc<AtomicBool>,
+    asked_at: Arc<AtomicU64>,
 }
 
 impl OutboundSender {
-    fn new(sender: mpsc::Sender<Outbound>) -> Self {
+    fn new(sender: mpsc::SyncSender<Outbound>) -> Self {
         Self {
             sender,
             session: Arc::new(()),
+            keyframe: Arc::new(AtomicBool::new(false)),
+            asked_at: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    pub fn send(&self, outbound: Outbound) -> Result<(), mpsc::SendError<Outbound>> {
-        self.sender.send(outbound)
+    pub fn send(&self, outbound: Outbound) -> Result<(), mpsc::TrySendError<Outbound>> {
+        let result = self.sender.try_send(outbound);
+        if matches!(&result, Err(mpsc::TrySendError::Full(Outbound::Screen(_)))) {
+            // The picture did not fit in the queue: the student's decoder will
+            // miss it, so the next picture is a keyframe it can start from.
+            self.request_keyframe();
+        }
+        result
+    }
+
+    /// Ask for a fresh keyframe, at most twice a second: a student whose link
+    /// cannot keep up must not turn every picture into a large one.
+    pub fn request_keyframe(&self) {
+        let now = now_ms().max(0) as u64;
+        let last = self.asked_at.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < 500 {
+            return;
+        }
+        if self
+            .asked_at
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            self.keyframe.store(true, Ordering::Release);
+        }
+    }
+
+    /// True once when this student has asked for a keyframe.
+    pub fn take_keyframe_request(&self) -> bool {
+        self.keyframe.swap(false, Ordering::AcqRel)
     }
 
     pub fn same_session(&self, other: &Self) -> bool {
@@ -551,7 +588,7 @@ fn session(
     let mut writer = stream
         .try_clone()
         .context("the student connection could not be shared")?;
-    let (tx, rx) = mpsc::channel::<Outbound>();
+    let (tx, rx) = mpsc::sync_channel::<Outbound>(8);
     let tx = OutboundSender::new(tx);
     std::thread::spawn(move || {
         for outbound in rx {

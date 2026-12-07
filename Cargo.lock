@@ -2175,6 +2175,7 @@ dependencies = [
  "anyhow",
  "jpeg-encoder",
  "rusty_h264",
+ "windows",
  "windows-sys 0.52.0",
 ]
 

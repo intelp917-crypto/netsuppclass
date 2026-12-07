@@ -12,6 +12,8 @@
 //! H.264 for the live share.
 
 use std::io;
+#[cfg(windows)]
+use std::sync::atomic::Ordering;
 
 #[cfg(windows)]
 use std::cell::RefCell;
@@ -20,9 +22,9 @@ use std::ffi::c_void;
 
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
-    SetStretchBltMode, StretchBlt,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, COLORONCOLOR, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY,
+    SelectObject, SetStretchBltMode, StretchBlt,
 };
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
@@ -33,6 +35,125 @@ pub struct Frame {
     pub height: u32,
     /// Red, green, blue, row by row, top to bottom.
     pub rgb: Vec<u8>,
+}
+
+/// The desktop as it was read: its pixels, its size, and how many pixels one
+/// row occupies in memory — the graphics card pads rows to its own alignment,
+/// so a picture is not always `width` pixels wide in memory.
+pub struct Desktop<'a> {
+    pub pixels: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub pitch: usize,
+}
+
+/// How long one read waits for the desktop to change before the share decides
+/// there is nothing new to send.
+#[cfg(windows)]
+const FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Which path the pixels came through, for the share's log line.
+static BACKEND_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The desktop's own pixels, at their real size, for a share that scales them
+/// itself.
+///
+/// `StretchBlt` from the screen costs about the same whatever the destination
+/// size is — ~24 ms of a 1600 × 900 capture on a 2560 × 1440 desktop — because
+/// the expensive part is reading the composed desktop, not writing the smaller
+/// picture. A one-to-one `BitBlt` into a reusable surface plus a fused
+/// scale-and-colour conversion in this crate is what lets a lesson go out at
+/// thirty pictures a second.
+///
+/// The closure runs while the surface is borrowed, so the pixels are read once:
+/// nothing is copied out first. It runs on the calling thread, which is the
+/// thread that owns the GDI objects.
+#[cfg(windows)]
+pub fn with_native<R>(work: impl FnOnce(&Desktop<'_>) -> R) -> io::Result<Option<R>> {
+    BACKEND.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.is_none() {
+            *guard = Some(match crate::dxgi::Duplicator::new() {
+                Ok(duplicator) => {
+                    BACKEND_KIND.store(1, Ordering::Relaxed);
+                    Backend::Duplicated(duplicator)
+                }
+                Err(err) => {
+                    // A locked session, a remote desktop connection or a driver
+                    // without duplication is not a reason to stop sharing.
+                    BACKEND_KIND.store(2, Ordering::Relaxed);
+                    let _ = err;
+                    Backend::Gdi(CaptureSurface::new()?)
+                }
+            });
+        }
+        let lost = {
+            match guard.as_mut().expect("a capture backend was just made") {
+                Backend::Duplicated(duplicator) => {
+                    match duplicator.with_frame(FRAME_WAIT, |pixels, width, height, pitch| {
+                        work(&Desktop {
+                            pixels,
+                            width,
+                            height,
+                            pitch,
+                        })
+                    }) {
+                        Ok(result) => return Ok(result),
+                        Err(err) => err,
+                    }
+                }
+                Backend::Gdi(surface) => {
+                    let (width, height) = screen_size()?;
+                    surface.ensure(width, height)?;
+                    surface.copy(width, height)?;
+                    let len = (width as usize) * (height as usize) * 4;
+                    let pixels =
+                        unsafe { std::slice::from_raw_parts(surface.bits.cast::<u8>(), len) };
+                    return Ok(Some(work(&Desktop {
+                        pixels,
+                        width: width as usize,
+                        height: height as usize,
+                        pitch: width as usize,
+                    })));
+                }
+            }
+        };
+        // The next call makes a fresh duplication; this frame is lost, which a
+        // locked screen or a plugged-in projector makes normal.
+        *guard = None;
+        Err(io::Error::other(lost))
+    })
+}
+
+#[cfg(windows)]
+fn screen_size() -> io::Result<(u32, u32)> {
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if width <= 0 || height <= 0 {
+        return Err(io::Error::other("this session has no screen to capture"));
+    }
+    Ok((width as u32, height as u32))
+}
+
+/// Let go of the graphics card and the GDI surface this thread holds. A share
+/// calls this when it stops, so the duplication does not outlive the stream.
+pub fn release() {
+    #[cfg(windows)]
+    {
+        BACKEND.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+        CAPTURE.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+pub fn capture_backend() -> &'static str {
+    match BACKEND_KIND.load(Ordering::Relaxed) {
+        1 => "desktop duplication",
+        2 => "GDI",
+        _ => "not started",
+    }
 }
 
 /// Capture the primary screen, scaled down to `target_width` and keeping the
@@ -109,6 +230,19 @@ pub fn grab_fit(max_width: u32, max_height: u32) -> io::Result<Frame> {
 #[cfg(windows)]
 thread_local! {
     static CAPTURE: RefCell<Option<CaptureSurface>> = const { RefCell::new(None) };
+}
+
+#[cfg(windows)]
+thread_local! {
+    static BACKEND: RefCell<Option<Backend>> = const { RefCell::new(None) };
+}
+
+/// One thread's way of reading the desktop: the graphics card's own
+/// duplication when it works, `BitBlt` when it does not.
+#[cfg(windows)]
+enum Backend {
+    Duplicated(crate::dxgi::Duplicator),
+    Gdi(CaptureSurface),
 }
 
 /// The GDI objects one thread reuses for every picture it captures. The
@@ -192,6 +326,27 @@ impl CaptureSurface {
         Ok(())
     }
 
+    /// Copy the desktop one-to-one: no scaling, no palette, no dithering.
+    fn copy(&mut self, screen_width: u32, screen_height: u32) -> io::Result<()> {
+        let copied = unsafe {
+            BitBlt(
+                self.memory,
+                0,
+                0,
+                screen_width as i32,
+                screen_height as i32,
+                self.screen,
+                0,
+                0,
+                SRCCOPY,
+            )
+        };
+        if copied == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     fn stretch(&mut self, screen_width: u32, screen_height: u32) -> io::Result<()> {
         let copied = unsafe {
             StretchBlt(
@@ -243,6 +398,14 @@ pub fn grab(_target_width: u32) -> io::Result<Frame> {
 
 #[cfg(not(windows))]
 pub fn grab_fit(_max_width: u32, _max_height: u32) -> io::Result<Frame> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "screen capture exists only on Windows",
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn with_native<R>(_work: impl FnOnce(&Desktop<'_>) -> R) -> io::Result<Option<R>> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "screen capture exists only on Windows",

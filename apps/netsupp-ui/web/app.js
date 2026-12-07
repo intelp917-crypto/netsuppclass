@@ -1409,7 +1409,9 @@ function paintScreen(screen) {
     ? 'اشتراک صفحه روشن است'
     : 'اشتراک صفحهٔ معلم';
   if (screen.sharing) {
-    elements.shareScreenStatus.textContent = `${frames.toLocaleString('fa-IR')} تصویر برای ${devices.toLocaleString('fa-IR')} دستگاه رفته؛ دستگاه تازه از تصویر بعدی همین صفحه را می‌بیند.`;
+    const fps = Number(screen.fps || 0);
+    const rate = fps > 0 ? `، ${fps.toLocaleString('fa-IR')} تصویر در ثانیه` : '';
+    elements.shareScreenStatus.textContent = `${frames.toLocaleString('fa-IR')} تصویر برای ${devices.toLocaleString('fa-IR')} دستگاه رفته${rate}؛ دستگاه تازه از تصویر بعدی همین صفحه را می‌بیند.`;
   } else if (frames > 0 || devices > 0) {
     elements.shareScreenStatus.textContent = `اشتراک تمام شد؛ ${devices.toLocaleString('fa-IR')} دستگاه خبردار شد.`;
   } else {

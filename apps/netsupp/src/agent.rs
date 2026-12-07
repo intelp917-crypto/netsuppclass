@@ -203,6 +203,9 @@ fn session(
         .try_clone()
         .context("the teacher connection could not be shared")?;
     let (tx, rx) = mpsc::channel::<Message>();
+    // The picture thread decodes and draws; it asks for a keyframe through the
+    // same writer queue everything else uses.
+    crate::screen_view::start(tx.clone());
     std::thread::spawn(move || {
         for message in rx {
             let Ok(frame) = message.to_frame() else {
@@ -504,78 +507,39 @@ fn session(
                     width,
                     height,
                     seq: _,
-                    keyframe: _,
-                    data,
+                    keyframe,
+                    parts,
                 } => {
-                    // The teacher's screen: one H.264 picture, decoded into
-                    // the window of its own. An empty frame ends the share.
+                    // The teacher's screen: one whole picture — both halves
+                    // of a frame — handed to the thread that decodes and draws
+                    // it. An empty frame ends the share. The read loop never
+                    // decodes or paints, so a slow window cannot hold the
+                    // connection back.
                     if width == 0 || height == 0 {
-                        netsupp_win::watch::hide();
-                        if SCREEN_LIVE.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                            audit_event(audit, "student", "screen_stopped", "");
-                        }
-                        if let Ok(mut held) = SCREEN_DECODER.lock() {
-                            *held = None;
-                        }
+                        crate::screen_view::stop();
                     } else {
-                        let decoded = {
-                            let mut held = SCREEN_DECODER
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            if held.as_ref().map(|(w, h, _)| (*w, *h)) != Some((width, height)) {
-                                *held = Some((
-                                    width,
-                                    height,
-                                    netsupp_win::screen_codec::VideoDecoder::new(),
-                                ));
-                            }
-                            held.as_mut()
-                                .and_then(|(_, _, decoder)| decoder.decode(&data))
-                        };
-                        match decoded {
-                            Some((decoded_width, decoded_height, rgb)) => {
-                                match netsupp_win::watch::show(
-                                    decoded_width as u16,
-                                    decoded_height as u16,
-                                    &rgb,
-                                ) {
-                                    Ok(()) => {
-                                        if !SCREEN_LIVE
-                                            .swap(true, std::sync::atomic::Ordering::AcqRel)
-                                        {
-                                            audit_event(
-                                                audit,
-                                                "student",
-                                                "screen",
-                                                &format!(
-                                                    "width={decoded_width} height={decoded_height} h264=1"
-                                                ),
-                                            );
-                                        }
-                                    }
-                                    Err(err) => {
-                                        warn!(%err, "the teacher's screen could not be shown");
-                                        audit_event(
-                                            audit,
-                                            "student",
-                                            "screen_refused",
-                                            &format!("{err}"),
-                                        );
-                                    }
-                                }
-                            }
-                            None => {
-                                // A picture before the first keyframe cannot be
-                                // decoded; the next IDR (inside one second)
-                                // recovers and is not worth a line each time.
-                                if !SCREEN_WARNED.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                                    warn!("the first screen picture waited for a keyframe");
-                                }
-                            }
-                        }
+                        crate::screen_view::offer(crate::screen_view::Picture {
+                            width,
+                            height,
+                            keyframe,
+                            parts,
+                        });
                     }
                 }
                 _ => {}
+            }
+            let events = crate::screen_view::take_events();
+            if events.started {
+                audit_event(audit, "student", "screen", "h264=1 tiles=2");
+            }
+            if events.stopped {
+                audit_event(audit, "student", "screen_stopped", "");
+            }
+            if events.failures > 0 {
+                warn!(
+                    failures = events.failures,
+                    "a screen picture was dropped; a keyframe was asked for"
+                );
             }
         }
     })();
@@ -595,12 +559,6 @@ enum Overlay {
 /// A lesson's title becomes a file name: separators and characters Windows
 /// refuses are dropped, and the id in front keeps the name unique and never
 /// one of Windows' reserved device names.
-/// The student's decoder and window state, kept across pictures.
-static SCREEN_DECODER: std::sync::Mutex<
-    Option<(u16, u16, netsupp_win::screen_codec::VideoDecoder)>,
-> = std::sync::Mutex::new(None);
-static SCREEN_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SCREEN_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn lesson_file_name(id: u64, title: &str) -> String {
     let cleaned: String = title

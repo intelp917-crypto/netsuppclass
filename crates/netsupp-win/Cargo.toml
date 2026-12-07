@@ -13,3 +13,13 @@ jpeg-encoder = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+# The screen share reads the desktop through Desktop Duplication, which lives
+# in the `windows` crate; `windows-sys` has no DXGI or Direct3D at all.
+windows = { version = "0.61", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }

@@ -9,6 +9,8 @@ use netsupp_core::DeviceId;
 
 use crate::frame::{Frame, ProtocolError, VERSION};
 
+mod screen;
+
 const KIND_PING: u8 = 1;
 const KIND_PONG: u8 = 2;
 const KIND_CHALLENGE: u8 = 3;
@@ -29,6 +31,7 @@ const KIND_ASSIGNMENT: u8 = 29;
 const KIND_ASSIGNMENT_RESULT: u8 = 30;
 const KIND_INVENTORY: u8 = 31;
 const KIND_SCREEN: u8 = 32;
+const KIND_SCREEN_KEYFRAME: u8 = 33;
 
 const NUMBER_LEN: usize = 8;
 const MAX_NAME: usize = 64;
@@ -37,6 +40,8 @@ const MAX_REASON: usize = 255;
 /// The largest thumbnail one frame may carry: a 640 × 360 JPEG is about
 /// 30 KB, and the cap leaves room for a noisy screen.
 pub const MAX_THUMBNAIL: usize = 300_000;
+
+pub use screen::{MAX_SCREEN_PARTS, ScreenPart};
 
 /// A file name in one offer, and the SHA-256 text next to it.
 pub const MAX_FILE_NAME: usize = 128;
@@ -108,14 +113,21 @@ pub enum Message {
     },
     /// One compressed picture of the teacher's screen, in the other
     /// direction from [`Self::Thumbnail`]. A zero width is the end of the
-    /// share, not a black picture; `data` is one H.264 Annex-B access unit.
+    /// share, not a black picture. The picture arrives as one or more
+    /// horizontal tiles — each a complete H.264 Annex-B access unit of its
+    /// own small picture — so the console can encode the halves on two cores
+    /// and still give every student one whole frame per message.
     Screen {
         width: u16,
         height: u16,
         seq: u32,
         keyframe: bool,
-        data: Vec<u8>,
+        parts: Vec<ScreenPart>,
     },
+    /// A student asking for a fresh keyframe: its decoder lost the reference
+    /// picture, or a picture was dropped on the way, and it cannot wait for
+    /// the regular one-second boundary.
+    ScreenKeyframe,
     /// One order from the teacher to one student, with an id so the answer
     /// can be matched to it.
     Command {
@@ -254,15 +266,28 @@ impl Message {
                 height,
                 seq,
                 keyframe,
-                data,
+                parts,
             } => {
                 out.push(KIND_SCREEN);
                 out.extend_from_slice(&width.to_be_bytes());
                 out.extend_from_slice(&height.to_be_bytes());
                 out.extend_from_slice(&seq.to_be_bytes());
                 out.push(u8::from(*keyframe));
-                out.extend_from_slice(data);
+                // A share that ends carries no tiles — and not even a count
+                // byte, so the end of a share looks exactly as it did before
+                // pictures were cut into halves.
+                if parts.is_empty() {
+                    return out;
+                }
+                out.push(parts.len() as u8);
+                for part in parts {
+                    out.extend_from_slice(&part.top.to_be_bytes());
+                    out.extend_from_slice(&part.rows.to_be_bytes());
+                    out.extend_from_slice(&(part.data.len() as u32).to_be_bytes());
+                    out.extend_from_slice(&part.data);
+                }
             }
+            Message::ScreenKeyframe => out.push(KIND_SCREEN_KEYFRAME),
             Message::Command { id, kind, text } => {
                 out.push(KIND_COMMAND);
                 out.extend_from_slice(&id.to_be_bytes());
@@ -456,25 +481,71 @@ impl Message {
                         height: 0,
                         seq,
                         keyframe: false,
-                        data: Vec::new(),
+                        parts: Vec::new(),
                     });
                 }
                 if width > 4096 || height > 4096 {
                     return Err(ProtocolError::Message("the screen frame is out of range"));
                 }
-                if rest.len() == at {
-                    return Err(ProtocolError::Message("the screen frame carries no data"));
+                let count = byte(rest, &mut at)? as usize;
+                if count == 0 {
+                    return Err(ProtocolError::Message("a screen picture carries no tiles"));
                 }
-                let data = rest[at..].to_vec();
-                at = rest.len();
+                if count > MAX_SCREEN_PARTS {
+                    return Err(ProtocolError::Message(
+                        "the screen picture is cut into too many tiles",
+                    ));
+                }
+                let mut parts = Vec::with_capacity(count);
+                // The tiles must cover the picture from row zero, in order and
+                // without a gap: a student that draws them as they come would
+                // otherwise leave a band of the old frame showing.
+                let mut next_row = 0u16;
+                for _ in 0..count {
+                    let top = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                    let rows = u16::from_be_bytes([byte(rest, &mut at)?, byte(rest, &mut at)?]);
+                    let length = u32::from_be_bytes([
+                        byte(rest, &mut at)?,
+                        byte(rest, &mut at)?,
+                        byte(rest, &mut at)?,
+                        byte(rest, &mut at)?,
+                    ]) as usize;
+                    if rows == 0 {
+                        return Err(ProtocolError::Message("a screen tile is empty"));
+                    }
+                    if top != next_row || top.saturating_add(rows) > height {
+                        return Err(ProtocolError::Message(
+                            "the screen tiles do not cover the picture",
+                        ));
+                    }
+                    next_row = top + rows;
+                    let end = at + length;
+                    let data = rest
+                        .get(at..end)
+                        .ok_or(ProtocolError::Message(
+                            "a screen tile is shorter than it says",
+                        ))?
+                        .to_vec();
+                    if data.is_empty() {
+                        return Err(ProtocolError::Message("a screen tile carries no data"));
+                    }
+                    at = end;
+                    parts.push(ScreenPart { top, rows, data });
+                }
+                if next_row != height {
+                    return Err(ProtocolError::Message(
+                        "the screen tiles do not cover the picture",
+                    ));
+                }
                 Message::Screen {
                     width,
                     height,
                     seq,
                     keyframe,
-                    data,
+                    parts,
                 }
             }
+            KIND_SCREEN_KEYFRAME => Message::ScreenKeyframe,
             KIND_COMMAND => Message::Command {
                 id: number(rest, &mut at)?,
                 kind: string(rest, &mut at, MAX_KIND)?,
@@ -648,7 +719,7 @@ pub fn hello_payload(
     name: &str,
     public_key: &[u8; 32],
 ) -> Vec<u8> {
-    let mut out = b"NetSupp hello v5\0".to_vec();
+    let mut out = b"NetSupp hello v6\0".to_vec();
     out.extend_from_slice(nonce);
     out.extend_from_slice(&version.to_be_bytes());
     out.extend_from_slice(device.as_bytes());

@@ -11,6 +11,8 @@
 
 pub mod autostart;
 pub mod dpapi;
+#[cfg(windows)]
+mod dxgi;
 pub mod inventory;
 pub mod jpeg;
 pub mod overlay;

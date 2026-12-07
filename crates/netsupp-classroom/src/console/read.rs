@@ -217,6 +217,13 @@ pub(super) fn read_session(
                     ),
                 );
             }
+            Message::ScreenKeyframe => {
+                // The student's decoder lost the picture: the next frame is a
+                // keyframe rather than up to a second of smeared blocks. The
+                // share's own log line already says `keyframe=true`, so this
+                // is not a line per request.
+                crate::screen::request_keyframe();
+            }
             Message::AskHelp { text } => {
                 {
                     let mut state = lock(state);

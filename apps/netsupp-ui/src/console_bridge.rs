@@ -119,6 +119,8 @@ pub struct ScreenView {
     sharing: bool,
     frames: u64,
     devices: u64,
+    /// Pictures a second the share is sending right now.
+    fps: u64,
 }
 
 /// Start the teacher's console for this computer, or return the one already
@@ -235,6 +237,7 @@ pub fn console_state() -> Result<ConsoleView, String> {
             sharing: screen.sharing,
             frames: screen.frames,
             devices: screen.devices,
+            fps: screen.fps,
         },
     })
 }
@@ -387,6 +390,7 @@ pub fn screen_share(on: bool) -> Result<ScreenView, String> {
             sharing: stats.sharing,
             frames: stats.frames,
             devices: stats.devices,
+            fps: stats.fps,
         })
     })
 }

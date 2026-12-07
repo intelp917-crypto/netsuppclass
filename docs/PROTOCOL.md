@@ -19,20 +19,22 @@ of bytes it used.
 
 ## Version policy
 
-- A frame whose version is not exactly 5 is refused with
+- A frame whose version is not exactly 6 is refused with
   `ProtocolError::Version`, never guessed at, so an old program cannot misread
   a newer message and a newer program cannot silently accept an old one.
 - Version 2 was the first version of the 2.0 tree; the 1.19 wire format is not
   read by 2.x. Version 3 dropped the class code from the hello. Version 4
   widened the body length to 32 bits and moved the live screen from raw RGB
   to H.264. Version 5 adds the challenge, the Ed25519 signed hello and the
-  signed discovery announcement; it is not compatible with version 4.
+  signed discovery announcement; it is not compatible with version 4. Version
+  6 cuts the live screen into horizontal tiles carried in one message and adds
+  the student's keyframe request; it is not compatible with version 5.
 - A new message, or a change to an existing one, is a protocol change: the
   version moves and `docs/STATUS.md` records which version carries it.
 
 ## Messages
 
-Version 5:
+Version 6:
 
 | kind | message | body |
 |---|---|---|
@@ -43,7 +45,8 @@ Version 5:
 | 11 | `Welcome { accepted, reason }` | `u8 kind`, `u8 accepted`, `u8 reason length` + reason (<=255) |
 | 12 | `Health { uptime_secs, user }` | `u8 kind`, `u64 uptime`, `u8 name length` + user (<=64) |
 | 13 | `Thumbnail { width, height, data }` | `u8 kind`, `u16 width`, `u16 height`, then one JPEG of the screen (at most 300,000 bytes) |
-| 32 | `Screen { width, height, seq, keyframe, data }` | `u8 kind`, `u16 width`, `u16 height`, `u32 seq`, `u8 keyframe`, then one H.264 Annex-B access unit to the end of the body; zero width is the end of a share and carries no data |
+| 32 | `Screen { width, height, seq, keyframe, parts }` | `u8 kind`, `u16 width`, `u16 height`, `u32 seq`, `u8 keyframe`, `u8 tile count`, then for each tile `u16 top`, `u16 rows`, `u32 length` and that many bytes of one H.264 Annex-B access unit; zero width is the end of a share and carries no data and no tile count |
+| 33 | `ScreenKeyframe` | `u8 kind` only: the student's decoder lost the picture and asks the console for a fresh keyframe |
 | 20 | `Command { id, kind, text }` | `u8 kind`, `u64 id`, `u8 kind length` + kind (<=32), `u8 text length` + text (<=255) |
 | 21 | `CommandResult { id, ok, detail }` | `u8 kind`, `u64 id`, `u8 ok`, `u8 detail length` + detail (<=255) |
 | 22 | `FileOffer { id, name, size, sha256 }` | `u8 kind`, `u64 id`, `u8 name length` + name (<=128), `u64 size`, `u8 hash length` + hex hash (64) |
@@ -84,12 +87,16 @@ The thumbnail is a JPEG, not raw RGB: the student samples the screen to
 A thumbnail over 300,000 bytes, or one with a zero size, is refused.
 
 The teacher's live screen is the other direction and is compressed: `Screen`
-carries one H.264 access unit, fifteen a second, at 1600 × 900 and a 4 Mbit/s
-target. The first picture of a share and every thirtieth picture are keyframes,
-and a newly connected student asks for one immediately (the `keyframe` flag is
-a hint; a student can also find the IDR by its NAL type), so a late student
-does not wait for the GOP boundary. A picture that does not change is not sent
-at all, and an empty frame ends the share.
+carries one picture as two H.264 access units, thirty a second, at 1600 × 900
+with a 7 Mbit/s target. Each half is a complete picture of 1600 × 450 encoded on
+its own core, and the halves are sent together so a student draws a whole frame
+or nothing. The first picture of a share and every thirtieth picture are
+keyframes; a student that joins asks for one immediately, and a student whose
+decoder lost the chain — a replaced picture, a corrupt one — sends
+`ScreenKeyframe` and gets one at the next frame instead of waiting for the GOP
+boundary. The `keyframe` flag is a hint: a student can also find the IDR by its
+NAL type. A picture that does not change is not sent at all, and an empty frame
+ends the share.
 
 A file is one offer, many chunks and one `FileDone`, and the student answers
 exactly once with `FileResult`. The offer's `size` and `sha256` are the
