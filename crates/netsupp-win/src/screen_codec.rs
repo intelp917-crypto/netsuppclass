@@ -7,8 +7,8 @@
 //!
 //! A frame is cut into two halves that are encoded on two cores at once, and
 //! the desktop's own BGRA pixels are scaled and turned into luma/chroma in one
-//! pass, so a 1600 × 900 picture goes from the screen to the wire in about the
-//! time one half used to take.
+//! pass, so a 1080p picture goes from the screen to the wire in about the time
+//! one half used to take.
 //!
 //! The codec is `rusty_h264`, a pure-Rust encoder and decoder: no C library,
 //! no assembler, no DLL beside the program. Screen sharing is mostly integer
@@ -27,11 +27,22 @@ use crate::screen::Desktop;
 /// scrolling and typing stop looking stepped; it is also the most a classroom
 /// switch carries per student without giving up sharpness.
 pub const FPS: f32 = 30.0;
-/// The average number of bits a second one student receives. Seven Mbit at
-/// 1600 × 900 and thirty pictures a second is ~29 KB a picture: enough that
-/// dark areas of the interface do not turn into black blocks, and small enough
-/// that a lab of thirty students is under a gigabit.
-pub const BITRATE: u32 = 7_000_000;
+/// Bits a second one student receives for each pixel of its picture. A fifth
+/// of a bit per pixel per picture is what small text needs to stay readable;
+/// the first release's seven Mbit was that much at 1600 × 900 and too little at
+/// the larger picture the share sends now.
+pub const BITS_PER_PIXEL: f64 = 0.20;
+/// The quietest and the loudest a share goes, whatever its picture size: a
+/// small screen still gets a clean picture, and one teacher's uplink still
+/// carries a lab of thirty at the top of the range.
+pub const MIN_BITRATE: u32 = 4_000_000;
+pub const MAX_BITRATE: u32 = 16_000_000;
+/// The box the live picture fits in: a 1080p screen. The teacher's desktop is
+/// scaled into it and never up, so the picture keeps the screen's own shape,
+/// a small screen travels at its own size, and a 1440p screen arrives at
+/// 1920 × 1080 instead of the 1600 × 900 of the first release.
+pub const MAX_WIDTH: usize = 1920;
+pub const MAX_HEIGHT: usize = 1080;
 /// A fresh independently decodable picture every this many frames; a student
 /// that joins late waits at most one second for its first full picture, and a
 /// student that asks for one gets it at the next frame.
@@ -52,9 +63,46 @@ pub struct VideoEncoder {
     frame: Option<YuvFrame>,
 }
 
+/// The bitrate one student's picture deserves at this size: its own pixels a
+/// second at `BITS_PER_PIXEL`, inside the limits above.
+pub fn bitrate_for(width: usize, height: usize) -> u32 {
+    let bits = width as f64 * height as f64 * f64::from(FPS) * BITS_PER_PIXEL;
+    (bits.round() as u32).clamp(MIN_BITRATE, MAX_BITRATE)
+}
+
+/// The picture size for a desktop of `src_width` × `src_height`: its own shape
+/// inside the box, even on both sides, and cut into `tiles` tiles of an even
+/// number of rows. A desktop that already fits the box comes through with its
+/// own pixels.
+pub fn picture_size(src_width: usize, src_height: usize, tiles: usize) -> (usize, usize) {
+    let tiles = tiles.max(1);
+    if src_width < 2 || src_height < 2 {
+        return (0, 0);
+    }
+    // The smaller of the two scales that fit the box, and never above one: the
+    // share does not invent pixels the desktop does not have.
+    let fit_width = MAX_WIDTH.min(src_width);
+    let fit_height = MAX_HEIGHT.min(src_height);
+    let (mut width, mut height);
+    if fit_width * src_height <= fit_height * src_width {
+        width = fit_width;
+        height = (src_height * width / src_width).max(2);
+    } else {
+        height = fit_height;
+        width = (src_width * height / src_height).max(2);
+    }
+    width -= width % 2;
+    height -= height % 2;
+    // Every tile is a whole number of even rows: the rows that do not divide
+    // are dropped, so both halves are the same size and the seam is straight.
+    let step = 2 * tiles;
+    height -= height % step;
+    (width.max(2), height.max(step))
+}
+
 impl VideoEncoder {
     pub fn new(width: usize, height: usize) -> Result<Self, String> {
-        Self::with_bitrate(width, height, BITRATE)
+        Self::with_bitrate(width, height, bitrate_for(width, height))
     }
 
     /// An encoder for one tile of the picture, with the share of the bitrate
@@ -311,8 +359,9 @@ fn to_rgb(frame: &YuvFrame) -> Vec<u8> {
     rgb
 }
 
-/// The teacher's screen as the share sends it: 1600 × 900 of I420, cut into
-/// horizontal tiles that are encoded on different cores.
+/// The teacher's screen as the share sends it: the desktop's own shape inside
+/// the 1080p box, in I420, cut into horizontal tiles that are encoded on
+/// different cores.
 pub struct Tiles {
     pub width: usize,
     pub height: usize,
@@ -693,5 +742,48 @@ mod tests {
             pitch: 3,
         };
         assert!(Tiles::from_desktop(&short, 320, 180, 2).is_err());
+    }
+
+    #[test]
+    fn the_picture_keeps_the_screen_shape_inside_the_box() {
+        // The measured 1440p desktop arrives as a full 1080p picture, not the
+        // 1600 × 900 of the first release.
+        assert_eq!(picture_size(2560, 1440, TILES), (1920, 1080));
+        // A desktop that already fits comes through with its own pixels.
+        assert_eq!(picture_size(1366, 768, TILES), (1366, 768));
+        assert_eq!(picture_size(1280, 1024, TILES), (1280, 1024));
+        assert_eq!(picture_size(800, 600, TILES), (800, 600));
+        // An ultrawide and a portrait screen lose their excess side, not
+        // their shape.
+        assert_eq!(picture_size(3440, 1440, TILES), (1920, 800));
+        assert_eq!(picture_size(1080, 1920, TILES), (606, 1080));
+        // Every size is even, cuts into even tiles, and stays in the box.
+        for (source_width, source_height) in [
+            (2560, 1440),
+            (3440, 1440),
+            (1920, 1080),
+            (1366, 768),
+            (1080, 1920),
+            (1441, 901),
+            (800, 600),
+        ] {
+            let (width, height) = picture_size(source_width, source_height, TILES);
+            assert_eq!(width % 2, 0, "{width} is odd");
+            assert_eq!(height % TILES, 0, "{height} does not cut into tiles");
+            assert_eq!((height / TILES) % 2, 0, "a tile of {height} is odd");
+            assert!(width <= MAX_WIDTH && height <= MAX_HEIGHT);
+            assert!(width <= source_width && height <= source_height);
+        }
+    }
+
+    #[test]
+    fn the_bitrate_follows_the_picture_and_stays_in_range() {
+        // The first release gave 1600 × 900 seven Mbit; a fifth of a bit per
+        // pixel is a quarter more at the same size, and a 1080p picture gets
+        // the extra bits its extra pixels need. No size runs away.
+        assert!((8_000_000..10_000_000).contains(&bitrate_for(1600, 900)));
+        assert!((11_000_000..13_000_000).contains(&bitrate_for(1920, 1080)));
+        assert_eq!(bitrate_for(320, 180), MIN_BITRATE);
+        assert_eq!(bitrate_for(3840, 2160), MAX_BITRATE);
     }
 }

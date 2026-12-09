@@ -35,11 +35,6 @@ use crate::console::{ConsoleHandle, Outbound, OutboundSender, SenderTable, log_l
 /// scrolling and typing stop looking stepped.
 pub const FRAME_EVERY: Duration =
     Duration::from_nanos(1_000_000_000 / netsupp_win::screen_codec::FPS as u64);
-/// The live picture fits this box; the screen's own shape is kept. 1600 × 900
-/// is the best balance for a 1080p lab screen: text is sharp, and the two
-/// halves encode in about 11 ms each on a laptop core.
-pub const WIDTH: u32 = 1600;
-pub const HEIGHT: u32 = 900;
 /// How many halves the picture is cut into. Each one is a picture of its own,
 /// encoded on its own core.
 pub const TILES: usize = netsupp_win::screen_codec::TILES;
@@ -119,9 +114,7 @@ pub fn start(handle: &ConsoleHandle) -> Result<(), String> {
     log_line(
         &data_dir,
         &format!(
-            "screen: sharing {}x{} in {TILES} tiles at {} pictures a second through {}",
-            WIDTH,
-            HEIGHT,
+            "screen: sharing the screen's own shape at {} pictures a second through {}",
             netsupp_win::screen_codec::FPS,
             netsupp_win::screen::capture_backend()
         ),
@@ -229,7 +222,18 @@ fn run(senders: SenderTable, data_dir: std::path::PathBuf, epoch: u64) {
             let mut made = Vec::with_capacity(tiles.frames.len());
             // Each half is given its share of the bitrate: two encoders with
             // the whole target would spend twice what the class was promised.
-            let share = netsupp_win::screen_codec::BITRATE / tiles.frames.len().max(1) as u32;
+            let bitrate = netsupp_win::screen_codec::bitrate_for(tiles.width, tiles.height);
+            let share = bitrate / tiles.frames.len().max(1) as u32;
+            log_line(
+                &data_dir,
+                &format!(
+                    "screen: picture {}x{} in {} halves, {} Mbit a second for each student",
+                    tiles.width,
+                    tiles.height,
+                    tiles.frames.len(),
+                    bitrate / 1_000_000
+                ),
+            );
             for frame in &tiles.frames {
                 match netsupp_win::screen_codec::VideoEncoder::with_bitrate(
                     frame.width,
@@ -382,12 +386,12 @@ fn capture_loop(
         }
         let started = Instant::now();
         let read = netsupp_win::screen::with_native(|desktop| {
-            netsupp_win::screen_codec::Tiles::from_desktop(
-                desktop,
-                WIDTH as usize,
-                HEIGHT as usize,
-                TILES,
-            )
+            // The picture keeps the screen's own shape inside the 1080p box,
+            // so a lab screen is sent at its own size and a 1440p one at
+            // 1920 × 1080 instead of the smaller picture of the first release.
+            let (width, height) =
+                netsupp_win::screen_codec::picture_size(desktop.width, desktop.height, TILES);
+            netsupp_win::screen_codec::Tiles::from_desktop(desktop, width, height, TILES)
         });
         match read {
             Ok(Some(Ok(tiles))) => {
@@ -480,7 +484,8 @@ pub fn stop(handle: &ConsoleHandle) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FRAME_EVERY, HEIGHT, TILES, WIDTH, sharing, stats};
+    use super::{FRAME_EVERY, TILES, sharing, stats};
+    use netsupp_win::screen_codec::picture_size;
 
     #[test]
     fn a_share_that_never_started_has_no_frames() {
@@ -493,17 +498,21 @@ mod tests {
 
     #[test]
     fn the_live_picture_is_sharp_and_reaches_thirty_a_second() {
-        assert_eq!(WIDTH, 1600);
-        assert_eq!(HEIGHT, 900);
-        assert_eq!(WIDTH % 2, 0);
-        assert_eq!(HEIGHT % 2, 0);
+        // The measured 1440p desktop travels as a full 1080p picture, and a
+        // lab screen travels at its own pixels.
+        assert_eq!(picture_size(2560, 1440, TILES), (1920, 1080));
+        assert_eq!(picture_size(1366, 768, TILES), (1366, 768));
         // Every tile is an even number of rows, and the tiles are even in
         // number so both halves are the same size.
         assert_eq!(TILES, 2);
-        assert_eq!(HEIGHT as usize % TILES, 0);
-        assert_eq!((HEIGHT as usize / TILES) % 2, 0);
+        for (width, height) in [
+            picture_size(2560, 1440, TILES),
+            picture_size(1366, 768, TILES),
+        ] {
+            assert_eq!(width % 2, 0);
+            assert_eq!(height % TILES, 0);
+            assert_eq!((height / TILES) % 2, 0);
+        }
         assert!(FRAME_EVERY <= std::time::Duration::from_millis(34));
-        // The old raw picture was 160 × 90: this is 100 times the pixels.
-        assert_eq!((WIDTH * HEIGHT) / (160 * 90), 100);
     }
 }

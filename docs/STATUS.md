@@ -10,7 +10,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | Item | State | Evidence |
 |---|---|---|
 | The workspace builds | ✅ | `cargo build --workspace` |
-| Every test passes | ✅ | `cargo test --workspace`: 181 tests, none failed |
+| Every test passes | ✅ | `cargo test --workspace`: 183 tests, none failed |
 | No file passes 800 lines | ✅ | `crates/netsupp-core/tests/size_guard.rs` fails on a larger file |
 | The program reports its state | ✅ | `cargo run -p netsupp -- run`: wrote `settings.json` and `netsupp.log` |
 | `settings.json` round-trips | ✅ | round-trip test in `netsupp-core` |
@@ -38,7 +38,7 @@ Measured on Windows 11 build 26300, Rust 1.99.1 (MSVC), debug build.
 | A second start reads that choice | ✅ | the second run shows the saved panel and says it read `settings.json` |
 | A student joins with nothing typed; a teacher needs no code | ✅ | tests in `crates/netsupp-core/src/setup.rs` (role and room only); `tools/e2e.sh` started `netsupp student` with no arguments and it joined |
 | One UI stack, decided with a measurement | ✅ | Tauri 2; Rune's clone did not finish in 295 s and it has no release (see `DESIGN.md`) |
-| Release binary size of the window | ✅ | the current release build: `target/release/netsupp-ui.exe` 8,249,856 bytes and `netsupp.exe` 5,274,112 bytes |
+| Release binary size of the window | ✅ | the current release build: `target/release/netsupp-ui.exe` 8,251,392 bytes and `netsupp.exe` 5,274,112 bytes |
 | Tray icon, overlay, other screens | ✅ | M4: the tray test and the 2560×1440 lock/message screenshots |
 | Registration by discovery, with nothing typed | ✅ | M2: `tools/e2e.sh` joined, left and reconnected on its own (see the M2 table) |
 
@@ -137,24 +137,27 @@ build `20261206.13`.
 | The setup screen has the product's look | ✅ | `packaging/setup-banner.bmp` (493 × 58) puts the icon, `NetSupp Classroom` and `Classroom console` on every role/progress/finish page; the dialogs are 493 × 312 rather than the default 370 × 270. `docs/screenshots/setup-role.png` is the real page, not a mock-up |
 | The download can be checked | ✅ | `tools/msi.sh` writes `SHA256SUMS` beside the MSI and the standalone `NetSuppUninstall.exe`; `dist/2.5.0.13/SHA256SUMS` names both |
 | A signed MSI | ⬜ | there is no code-signing certificate; Windows SmartScreen may warn on the first run |
-| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,249,856 bytes; `netsupp.exe` 5,274,112 bytes |
+| Release binary size | ✅ | `target/release/netsupp-ui.exe` 8,251,392 bytes; `netsupp.exe` 5,274,112 bytes |
 
-## M12 — the live screen in H.264 (2.5.0.10, thirty a second in 2.5.0.15)
+## M12 — the live screen in H.264 (2.5.0.10, thirty a second in 2.5.0.15, full HD in 2.5.0.16)
 
-Measured with `cargo run --release -p netsupp-win --example live-bench -- 1600
-900` on this machine's real desktop (2560 × 1440, i5-13420H), and with
+Measured with `cargo run --release -p netsupp-win --example live-bench -- 1920
+1080` on this machine's real desktop (2560 × 1440, i5-13420H), and with
 `cargo test --workspace`. The share now reads the desktop through Desktop
 Duplication, scales and converts it in one pass, and encodes the two halves on
-two cores; every number below is from that path.
+two cores; every number below is from that path at the 1080p picture of
+`2.5.0.16`.
 
 | Item | State | Evidence |
 |---|---|---|
-| The live picture is HD and thirty a second | ✅ | the console sends 1600 × 900 (100 times the old 160 × 90) at thirty pictures a second; `netsupp-classroom::screen` tests pin the size, the two halves and the 33 ms interval |
-| The desktop is read fast enough for thirty | ✅ | `live-bench`: Desktop Duplication **1.7 ms** p50 / **2.0 ms** p95 for the whole 2560 × 1440 desktop. The `BitBlt` path measured **23.4 / 38.5 ms** and the old `StretchBlt` path **30.3 / 41.7 ms** on the same machine: that is why fifteen a second was the ceiling before |
-| The picture is converted once, not twice | ✅ | one fused pass scales the desktop and fills both halves' luma and chroma: **6.2 ms** p50 / **8.3 ms** p95, so capture and conversion together are **8.1 / 10.1 ms** |
-| One picture costs half the encode time | ✅ | each half encodes in **10.9 ms** p50 / **14.3 ms** p95 on its own core, against **27.1 / 40.3 ms** for the whole picture in one encoder |
-| A frame fits in a thirty-a-second budget | ✅ | `live-bench` reports the ceiling as **68 pictures a second** (the slower of capture-plus-conversion and the slowest half's encode, at p95); thirty needs 33.3 ms and the p95 frame costs about 15 ms |
-| The student decodes straight into the window's picture | ✅ | **3.3 ms** p50 / **5.5 ms** p95 per half, decoded into the BGRA buffer at the rows that half covers; `screen_codec` tests decode both halves back into one picture and check the colours and the seam |
+| The live picture is full HD and thirty a second | ✅ | the console sends the desktop's own shape inside a 1080p box: a 2560 × 1440 screen travels as **1920 × 1080** (1.44 times the 1600 × 900 of `2.5.0.15`), a 1366 × 768 lab screen as **1366 × 768** with no invented pixels, at thirty pictures a second. `screen_codec::picture_size` and `netsupp-classroom::screen` tests pin the shape, the even sides, the two halves and the 33 ms interval |
+| The bitrate follows the picture, not the release | ✅ | **0.20 bit per pixel per picture** inside 4–16 Mbit: **12.4 Mbit** for 1920 × 1080 and 8.6 Mbit for 1600 × 900, against the flat 7 Mbit of `2.5.0.15`. Half of that goes to each tile. `the_bitrate_follows_the_picture_and_stays_in_range` pins the range |
+| The student's window shows it at the screen's own size | ✅ | the viewer opens at 96 % of the desktop instead of 80 %, so a 1080p picture on a 1080p screen is drawn almost pixel for pixel instead of three quarters of the size |
+| The desktop is read fast enough for thirty | ✅ | `live-bench`: Desktop Duplication **1.7 ms** p50 / **9.6 ms** p95 for the whole 2560 × 1440 desktop. The `BitBlt` path measured **23.4 / 38.5 ms** and the old `StretchBlt` path **30.3 / 41.7 ms** on the same machine: that is why fifteen a second was the ceiling before |
+| The picture is converted once, not twice | ✅ | one fused pass scales the desktop and fills both halves' luma and chroma: **8.7 ms** p50 / **9.7 ms** p95, so capture and conversion together are **10.4 / 19.3 ms** |
+| One picture costs half the encode time | ✅ | each half encodes in **17.3 ms** p50 / **24.9 ms** p95 on its own core, against **27.1 / 40.3 ms** for the whole 1600 × 900 picture in one encoder |
+| A frame fits in a thirty-a-second budget | ✅ | `live-bench` reports the ceiling as **40 pictures a second** (the slower of capture-plus-conversion and the slowest half's encode, at p95); thirty needs 33.3 ms and the p95 frame costs about 25 ms |
+| The student decodes straight into the window's picture | ✅ | **5.3 ms** p50 / **10.1 ms** p95 per half at 1920 × 540, decoded into the BGRA buffer at the rows that half covers; `screen_codec` tests decode both halves back into one picture and check the colours and the seam |
 | Only what changed is sent | ✅ | a still desktop costs nothing after its first picture: Desktop Duplication hands over nothing at all, and the share also compares the converted halves (`Tiles::same_pixels`); the log counts `still` and `replaced` |
 | A student that lost the picture recovers at once | ✅ | `Message::ScreenKeyframe` (protocol 6) asks for a keyframe; a replaced picture, a full queue and a new student all set it, and the console answers at the next frame instead of the one-second GOP boundary. `netsupp-protocol` and `netsupp-classroom` tests cover the message and the request |
 | A slow student falls a quarter second behind, not a lesson | ✅ | each student's writer queue is bounded at eight pictures; a picture that does not fit is dropped, a keyframe is asked for at most twice a second, and the log line carries `fps` and `replaced` |
@@ -239,22 +242,24 @@ share was running — both on this machine, so both say `DESKTOP-3U3020C`.
 
 ## The build measured now, and the last tag
 
-The newest build measured here is `20261207.15`, whose MSI is `2.5.0.15` and
-sits in `release/2.5.0.15/` and `dist/2.5.0.15/`; it is not tagged yet.
+The newest build measured here is `20261209.16`, whose MSI is `2.5.0.16` and
+sits in `release/2.5.0.16/` and `dist/2.5.0.16/`; it is not tagged yet.
 The tag before it is
-[`v2.5.0.13`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.13)
-(build `20261206.13`). Measured at `20261207.14`:
+[`v2.5.0.15`](https://github.com/intelp917-crypto/netsuppclass/releases/tag/v2.5.0.15)
+(build `20261207.15`). A release command measured at `20261207.14`:
 
 ```bash
-cargo test --workspace           # 181 tests, 0 failed
+cargo test --workspace           # 183 tests, 0 failed
 bash tools/msi.sh                # one dual-purpose MSI, ICE-validated, SHA256SUMS
 bash tools/status-check.sh       # the documents and the tree agree
 ```
 
-This build makes the live screen smooth: thirty pictures a second read through
-Desktop Duplication, one fused conversion, two halves encoded on two cores, a
-keyframe request for a student that lost the picture, and a double-buffered
-window on the student's side.
+This build answers the report that the live picture was not sharp: the
+picture now keeps the screen's own shape inside a 1080p box (a 1440p desktop
+travels as 1920 × 1080 instead of 1600 × 900), the bitrate follows the pixel
+count at a fifth of a bit per pixel per picture (12.4 Mbit instead of 7), and
+the student's window opens at 96 % of the desktop instead of 80 %, so the
+picture is drawn almost pixel for pixel.
 The installer screens and the 2.2.0.13 upgrade were measured at `2.5.0.13`
 in the M5 table above. The `2.5.0.13` MSI also passed both install/uninstall
 scripts on this machine: `msi-e2e: ok` for per-user/repair/upgrade/removal and
@@ -272,6 +277,11 @@ agent, `AUTOSTART=0` kept it out of the login list, and `ALLUSERS=1` without
 elevation was refused with 1603. The per-machine round (`tools/msi-machine.sh`,
 elevated) was not repeated for this build: the elevation prompt went
 unanswered, so `msi-machine` evidence here is still the `2.5.0.13` run above.
+The `2.5.0.16` MSI passed the same per-user round (`bash tools/msi-e2e.sh
+.tmp/msi-2516` printed `msi-e2e: ok`): install, repair, an upgrade from the
+build beside it (`2.5.0.17`), the shipped uninstaller, the `2.2.0.13`
+upgrade, the data folder rule, a silent role and room, the login entry, and
+the refusal of a per-machine install without elevation.
 
 What the product is: the window, discovery and enrollment, the console with
 devices and the 1 fps picture, `info`/`lock`/`message`/`unlock`, files with a

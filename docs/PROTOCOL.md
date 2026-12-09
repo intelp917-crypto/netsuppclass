@@ -87,10 +87,12 @@ The thumbnail is a JPEG, not raw RGB: the student samples the screen to
 A thumbnail over 300,000 bytes, or one with a zero size, is refused.
 
 The teacher's live screen is the other direction and is compressed: `Screen`
-carries one picture as two H.264 access units, thirty a second, at 1600 × 900
-with a 7 Mbit/s target. Each half is a complete picture of 1600 × 450 encoded on
-its own core, and the halves are sent together so a student draws a whole frame
-or nothing. The first picture of a share and every thirtieth picture are
+carries one picture as two H.264 access units, thirty a second, at the
+screen's own shape inside a 1920 × 1080 box (a 1440p desktop travels as
+1920 × 1080, a lab screen at its own size), with 0.2 bit per pixel per picture
+as the bitrate target — 12.4 Mbit/s at 1920 × 1080. Each half is a complete
+picture of 1920 × 540 encoded on its own core, and the halves are sent together
+so a student draws a whole frame or nothing. The first picture of a share and every thirtieth picture are
 keyframes; a student that joins asks for one immediately, and a student whose
 decoder lost the chain — a replaced picture, a corrupt one — sends
 `ScreenKeyframe` and gets one at the next frame instead of waiting for the GOP

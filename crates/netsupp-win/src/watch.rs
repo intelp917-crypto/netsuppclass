@@ -304,15 +304,17 @@ mod imp {
                 let _ = ready.send(Err("the viewer class could not be registered".into()));
                 return;
             }
-            // Four fifths of the desktop, centred, and the picture keeps its
-            // shape inside it.
+            // All but a small margin of the desktop, centred, and the picture
+            // keeps its shape inside it: a 1080p picture on a 1080p screen is
+            // then drawn almost pixel for pixel instead of three quarters of
+            // the size, which softened small text.
             let screen_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
             let screen_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
             let (_, _, drawn_width, drawn_height) = super::fit(
                 width,
                 height,
-                (screen_width as f32 * 0.8) as i32,
-                (screen_height as f32 * 0.8) as i32,
+                (screen_width as f32 * 0.96) as i32,
+                (screen_height as f32 * 0.96) as i32,
             );
             let window_width = drawn_width.max(480);
             let window_height = drawn_height.max(320);
